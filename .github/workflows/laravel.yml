@@ -20,7 +20,7 @@ jobs:
     - name: Setup PHP
       uses: shivammathur/setup-php@v2
       with:
-        php-version: '8.2'
+        php-version: '8.4'
         extensions: mbstring, dom, fileinfo, mysql, pdo_mysql, sqlite, pdo_sqlite, zip, gd, exif
         coverage: xdebug
 
@@ -107,7 +107,7 @@ jobs:
     - name: Setup PHP
       uses: shivammathur/setup-php@v2
       with:
-        php-version: '8.2'
+        php-version: '8.4'
         extensions: mbstring, dom, fileinfo, mysql, pdo_mysql, sqlite, zip, gd
 
     - name: Install Composer Dependencies
@@ -152,7 +152,7 @@ jobs:
     - name: Setup PHP
       uses: shivammathur/setup-php@v2
       with:
-        php-version: '8.2'
+        php-version: '8.4'
         extensions: mbstring, dom, fileinfo, mysql, pdo_mysql, sqlite, zip, gd
 
     - name: Install Composer Dependencies
