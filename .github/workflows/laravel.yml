@@ -46,7 +46,7 @@ jobs:
       run: composer install --prefer-dist --no-interaction --no-progress
 
     - name: Install NPM Dependencies
-      run: npm ci
+      run: npm ci --legacy-peer-deps
 
     - name: Build Frontend Assets
       run: npm run build
@@ -121,7 +121,7 @@ jobs:
 
     - name: Install NPM Dependencies & Build
       run: |
-        npm ci
+        npm ci --legacy-peer-deps
         npm run build
       working-directory: backend
 
@@ -166,7 +166,7 @@ jobs:
 
     - name: Install NPM Dependencies & Build
       run: |
-        npm ci
+        npm ci --legacy-peer-deps
         npm run build
       working-directory: backend
 
