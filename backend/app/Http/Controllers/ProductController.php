@@ -1,0 +1,311 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Category;
+use App\Models\Modifier;
+use App\Models\Product;
+use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class ProductController extends Controller
+{
+    /**
+     * Display a listing of the resource.
+     */
+    public function index(Request $request): Response
+    {
+        $user = $request->user();
+
+        $query = Product::where('store_id', $user->store_id)
+            ->with(['category:id,name']);
+
+        // Search
+        if ($search = $request->get('search')) {
+            $query->search($search);
+        }
+
+        // Filter by category
+        if ($categoryId = $request->get('category')) {
+            $query->where('category_id', $categoryId);
+        }
+
+        // Filter by status
+        if ($request->has('active')) {
+            $query->where('is_active', $request->boolean('active'));
+        }
+
+        // Filter by stock
+        if ($request->get('low_stock')) {
+            $query->lowStock();
+        }
+
+        $products = $query->orderBy('name')
+            ->paginate(20)
+            ->withQueryString();
+
+        $categories = Category::where('store_id', $user->store_id)
+            ->active()
+            ->ordered()
+            ->get(['id', 'name']);
+
+        return Inertia::render('Products/Index', [
+            'products' => $products,
+            'categories' => $categories,
+            'filters' => [
+                'search' => $request->get('search', ''),
+                'category' => $request->get('category', ''),
+                'active' => $request->get('active', ''),
+                'low_stock' => $request->boolean('low_stock'),
+            ],
+        ]);
+    }
+
+    /**
+     * Show the form for creating a new resource.
+     */
+    public function create(Request $request): Response
+    {
+        $user = $request->user();
+
+        $categories = Category::where('store_id', $user->store_id)
+            ->active()
+            ->ordered()
+            ->get(['id', 'name']);
+
+        $modifiers = Modifier::where('store_id', $user->store_id)
+            ->with('options')
+            ->get(['id', 'name', 'is_required']);
+
+        return Inertia::render('Products/Create', [
+            'categories' => $categories,
+            'modifiers' => $modifiers,
+        ]);
+    }
+
+    /**
+     * Store a newly created resource in storage.
+     */
+    public function store(Request $request)
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'category_id' => ['nullable', 'exists:categories,id'],
+            'sku' => ['nullable', 'string', 'max:100'],
+            'barcode' => ['nullable', 'string', 'max:100'],
+            'description' => ['nullable', 'string'],
+            'price' => ['required', 'numeric', 'min:0'],
+            'cost_price' => ['nullable', 'numeric', 'min:0'],
+            'unit' => ['required', 'string', 'max:50'],
+            'track_stock' => ['boolean'],
+            'stock_quantity' => ['nullable', 'integer', 'min:0'],
+            'low_stock_threshold' => ['nullable', 'integer', 'min:0'],
+            'is_active' => ['boolean'],
+            'is_featured' => ['boolean'],
+            'image' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp', 'max:2048'],
+            'modifier_ids' => ['nullable', 'array'],
+            'modifier_ids.*' => ['exists:modifiers,id'],
+        ]);
+
+        $user = $request->user();
+
+        // Handle image upload
+        $imagePath = null;
+        if ($request->hasFile('image')) {
+            $file = $request->file('image');
+            $filename = 'products/' . Str::slug($validated['name']) . '_' . time() . '.' . $file->getClientOriginalExtension();
+            $file->storeAs('public', $filename);
+            $imagePath = $filename;
+        }
+
+        $product = Product::create([
+            'store_id' => $user->store_id,
+            'name' => $validated['name'],
+            'slug' => Str::slug($validated['name']),
+            'category_id' => $validated['category_id'] ?? null,
+            'sku' => $validated['sku'] ?? strtoupper(Str::random(8)),
+            'barcode' => $validated['barcode'] ?? null,
+            'description' => $validated['description'] ?? null,
+            'image' => $imagePath,
+            'price' => $validated['price'],
+            'cost_price' => $validated['cost_price'] ?? null,
+            'unit' => $validated['unit'],
+            'track_stock' => $validated['track_stock'] ?? true,
+            'stock_quantity' => $validated['stock_quantity'] ?? 0,
+            'low_stock_threshold' => $validated['low_stock_threshold'] ?? 10,
+            'is_active' => $validated['is_active'] ?? true,
+            'is_featured' => $validated['is_featured'] ?? false,
+        ]);
+
+        // Sync modifiers
+        if (!empty($validated['modifier_ids'])) {
+            $product->modifiers()->sync($validated['modifier_ids']);
+        }
+
+        // Create initial stock ledger entry
+        if ($product->stock_quantity > 0) {
+            $product->adjustStock(
+                $product->stock_quantity,
+                'in',
+                'Stok awal',
+                $user->id
+            );
+        }
+
+        return redirect()->route('products.index')
+            ->with('success', 'Produk berhasil dibuat.');
+    }
+
+    /**
+     * Display the specified resource.
+     */
+    public function show(Request $request, Product $product): Response
+    {
+        $user = $request->user();
+
+        if ($product->store_id !== $user->store_id) {
+            abort(403);
+        }
+
+        $product->load(['category', 'variants', 'modifiers.options', 'taxes']);
+
+        // Recent stock movements
+        $stockMovements = $product->stockLedgers()
+            ->with('user:id,name')
+            ->orderBy('created_at', 'desc')
+            ->limit(10)
+            ->get();
+
+        return Inertia::render('Products/Show', [
+            'product' => $product,
+            'stockMovements' => $stockMovements,
+        ]);
+    }
+
+    /**
+     * Show the form for editing the specified resource.
+     */
+    public function edit(Request $request, Product $product): Response
+    {
+        $user = $request->user();
+
+        if ($product->store_id !== $user->store_id) {
+            abort(403);
+        }
+
+        $categories = Category::where('store_id', $user->store_id)
+            ->active()
+            ->ordered()
+            ->get(['id', 'name']);
+
+        $modifiers = Modifier::where('store_id', $user->store_id)
+            ->with('options')
+            ->get(['id', 'name', 'is_required']);
+
+        // Load product's current modifiers
+        $product->load('modifiers');
+
+        return Inertia::render('Products/Edit', [
+            'product' => $product,
+            'categories' => $categories,
+            'modifiers' => $modifiers,
+        ]);
+    }
+
+    /**
+     * Update the specified resource in storage.
+     */
+    public function update(Request $request, Product $product)
+    {
+        $user = $request->user();
+
+        if ($product->store_id !== $user->store_id) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'category_id' => ['nullable', 'exists:categories,id'],
+            'sku' => ['nullable', 'string', 'max:100'],
+            'barcode' => ['nullable', 'string', 'max:100'],
+            'description' => ['nullable', 'string'],
+            'price' => ['required', 'numeric', 'min:0'],
+            'cost_price' => ['nullable', 'numeric', 'min:0'],
+            'unit' => ['required', 'string', 'max:50'],
+            'track_stock' => ['boolean'],
+            'low_stock_threshold' => ['nullable', 'integer', 'min:0'],
+            'is_active' => ['boolean'],
+            'is_featured' => ['boolean'],
+            'modifier_ids' => ['nullable', 'array'],
+            'modifier_ids.*' => ['exists:modifiers,id'],
+        ]);
+
+        $product->update([
+            'name' => $validated['name'],
+            'slug' => Str::slug($validated['name']),
+            'category_id' => $validated['category_id'] ?? null,
+            'sku' => $validated['sku'] ?? $product->sku,
+            'barcode' => $validated['barcode'] ?? null,
+            'description' => $validated['description'] ?? null,
+            'price' => $validated['price'],
+            'cost_price' => $validated['cost_price'] ?? null,
+            'unit' => $validated['unit'],
+            'track_stock' => $validated['track_stock'] ?? true,
+            'low_stock_threshold' => $validated['low_stock_threshold'] ?? 10,
+            'is_active' => $validated['is_active'] ?? true,
+            'is_featured' => $validated['is_featured'] ?? false,
+        ]);
+
+        // Sync modifiers
+        $product->modifiers()->sync($validated['modifier_ids'] ?? []);
+
+        return redirect()->route('products.index')
+            ->with('success', 'Produk berhasil diupdate.');
+    }
+
+    /**
+     * Remove the specified resource from storage.
+     */
+    public function destroy(Request $request, Product $product)
+    {
+        $user = $request->user();
+
+        if ($product->store_id !== $user->store_id) {
+            abort(403);
+        }
+
+        $product->delete();
+
+        return redirect()->route('products.index')
+            ->with('success', 'Produk berhasil dihapus.');
+    }
+
+    /**
+     * Adjust product stock
+     */
+    public function adjustStock(Request $request, Product $product)
+    {
+        $user = $request->user();
+
+        if ($product->store_id !== $user->store_id) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'quantity' => ['required', 'integer'],
+            'type' => ['required', 'in:in,out,adjustment'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $product->adjustStock(
+            $validated['type'] === 'out' ? -abs($validated['quantity']) : $validated['quantity'],
+            $validated['type'],
+            $validated['notes'],
+            $user->id
+        );
+
+        return back()->with('success', 'Stok berhasil diupdate.');
+    }
+}

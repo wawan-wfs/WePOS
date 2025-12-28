@@ -1,0 +1,204 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
+
+class Product extends Model
+{
+    use HasFactory, SoftDeletes;
+
+    protected $fillable = [
+        'store_id',
+        'category_id',
+        'name',
+        'slug',
+        'sku',
+        'barcode',
+        'description',
+        'image',
+        'price',
+        'cost_price',
+        'unit',
+        'track_stock',
+        'stock_quantity',
+        'low_stock_threshold',
+        'is_active',
+        'is_featured',
+        'has_variants',
+        'has_modifiers',
+    ];
+
+    protected $casts = [
+        'price' => 'decimal:2',
+        'cost_price' => 'decimal:2',
+        'track_stock' => 'boolean',
+        'is_active' => 'boolean',
+        'is_featured' => 'boolean',
+        'has_variants' => 'boolean',
+        'has_modifiers' => 'boolean',
+    ];
+
+    protected $appends = ['formatted_price', 'is_low_stock'];
+
+    protected static function boot()
+    {
+        parent::boot();
+
+        static::creating(function ($product) {
+            if (empty($product->slug)) {
+                $product->slug = Str::slug($product->name);
+            }
+            if (empty($product->sku)) {
+                $product->sku = strtoupper(Str::random(8));
+            }
+        });
+    }
+
+    /**
+     * Store relationship
+     */
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class);
+    }
+
+    /**
+     * Category relationship
+     */
+    public function category(): BelongsTo
+    {
+        return $this->belongsTo(Category::class);
+    }
+
+    /**
+     * Variants relationship
+     */
+    public function variants(): HasMany
+    {
+        return $this->hasMany(ProductVariant::class);
+    }
+
+    /**
+     * Modifiers relationship
+     */
+    public function modifiers(): BelongsToMany
+    {
+        return $this->belongsToMany(Modifier::class, 'product_modifier');
+    }
+
+    /**
+     * Taxes relationship
+     */
+    public function taxes(): BelongsToMany
+    {
+        return $this->belongsToMany(Tax::class, 'product_tax');
+    }
+
+    /**
+     * Stock ledgers relationship
+     */
+    public function stockLedgers(): HasMany
+    {
+        return $this->hasMany(StockLedger::class);
+    }
+
+    /**
+     * Order items relationship (for reports)
+     */
+    public function orderItems(): HasMany
+    {
+        return $this->hasMany(OrderItem::class);
+    }
+
+    /**
+     * Formatted price accessor
+     */
+    public function getFormattedPriceAttribute(): string
+    {
+        return 'Rp ' . number_format($this->price, 0, ',', '.');
+    }
+
+    /**
+     * Check if stock is low
+     */
+    public function getIsLowStockAttribute(): bool
+    {
+        return $this->track_stock && $this->stock_quantity <= $this->low_stock_threshold;
+    }
+
+    /**
+     * Calculate profit margin
+     */
+    public function getProfitMarginAttribute(): ?float
+    {
+        if (!$this->cost_price || $this->cost_price == 0) {
+            return null;
+        }
+        return (($this->price - $this->cost_price) / $this->price) * 100;
+    }
+
+    /**
+     * Adjust stock
+     */
+    public function adjustStock(int $quantity, string $type, ?string $notes = null, ?int $userId = null): void
+    {
+        $before = $this->stock_quantity;
+        $this->stock_quantity += $quantity;
+        $this->save();
+
+        StockLedger::create([
+            'store_id' => $this->store_id,
+            'product_id' => $this->id,
+            'user_id' => $userId ?? auth()->id(),
+            'type' => $type,
+            'quantity' => $quantity,
+            'quantity_before' => $before,
+            'quantity_after' => $this->stock_quantity,
+            'notes' => $notes,
+        ]);
+    }
+
+    /**
+     * Scope for active products
+     */
+    public function scopeActive($query)
+    {
+        return $query->where('is_active', true);
+    }
+
+    /**
+     * Scope for featured products
+     */
+    public function scopeFeatured($query)
+    {
+        return $query->where('is_featured', true);
+    }
+
+    /**
+     * Scope for low stock
+     */
+    public function scopeLowStock($query)
+    {
+        return $query->where('track_stock', true)
+            ->whereRaw('stock_quantity <= low_stock_threshold');
+    }
+
+    /**
+     * Search scope
+     */
+    public function scopeSearch($query, string $search)
+    {
+        return $query->where(function ($q) use ($search) {
+            $q->where('name', 'like', "%{$search}%")
+                ->orWhere('sku', 'like', "%{$search}%")
+                ->orWhere('barcode', 'like', "%{$search}%");
+        });
+    }
+}
