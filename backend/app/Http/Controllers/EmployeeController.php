@@ -36,7 +36,7 @@ class EmployeeController extends Controller
         }
 
         // Filter by status
-        if ($request->has('is_active')) {
+        if (in_array($request->get('is_active'), ['true', 'false'], true)) {
             $query->where('is_active', $request->get('is_active') === 'true');
         }
 
@@ -46,9 +46,21 @@ class EmployeeController extends Controller
 
         $roles = Role::where('guard_name', 'web')->get(['id', 'name']);
 
+        $all = fn () => User::where('store_id', $user->store_id);
+        $stats = [
+            'total' => $all()->count(),
+            'active' => $all()->where('is_active', true)->count(),
+            'inactive' => $all()->where('is_active', false)->count(),
+            'by_role' => Role::where('guard_name', 'web')->withCount(['users' => fn ($q) => $q->where('store_id', $user->store_id)])->get()->pluck('users_count', 'name'),
+        ];
+
         return Inertia::render('Employees/Index', [
             'employees' => $employees,
             'roles' => $roles,
+            'stats' => $stats,
+            'intent' => $request->boolean('new') ? 'new' : null,
+            'editId' => $request->integer('edit') ?: null,
+            'canAssignOwner' => $user->hasRole('owner'),
             'filters' => [
                 'search' => $request->get('search', ''),
                 'role' => $request->get('role', ''),
@@ -58,15 +70,11 @@ class EmployeeController extends Controller
     }
 
     /**
-     * Show the form for creating a new employee
+     * Creating happens in a modal on the list; keep the old URL working.
      */
-    public function create(Request $request): Response
+    public function create()
     {
-        $roles = Role::where('guard_name', 'web')->get(['id', 'name']);
-
-        return Inertia::render('Employees/Create', [
-            'roles' => $roles,
-        ]);
+        return redirect()->route('employees.index', ['new' => 1]);
     }
 
     /**
@@ -85,6 +93,10 @@ class EmployeeController extends Controller
 
         $user = $request->user();
 
+        if ($validated['role'] === 'owner' && !$user->hasRole('owner')) {
+            return back()->withErrors(['role' => 'Hanya pemilik yang dapat membuat akun pemilik.']);
+        }
+
         $employee = User::create([
             'store_id' => $user->store_id,
             'name' => $validated['name'],
@@ -101,23 +113,13 @@ class EmployeeController extends Controller
     }
 
     /**
-     * Show the form for editing an employee
+     * Editing happens in a modal on the list; keep the old URL working.
      */
-    public function edit(Request $request, User $employee): Response
+    public function edit(Request $request, User $employee)
     {
-        $user = $request->user();
+        abort_unless($employee->store_id === $request->user()->store_id, 403);
 
-        if ($employee->store_id !== $user->store_id) {
-            abort(403);
-        }
-
-        $employee->load('roles');
-        $roles = Role::where('guard_name', 'web')->get(['id', 'name']);
-
-        return Inertia::render('Employees/Edit', [
-            'employee' => $employee,
-            'roles' => $roles,
-        ]);
+        return redirect()->route('employees.index', ['edit' => $employee->id]);
     }
 
     /**
@@ -139,6 +141,10 @@ class EmployeeController extends Controller
             'phone' => ['nullable', 'string', 'max:20'],
             'is_active' => ['boolean'],
         ]);
+
+        if ($error = $this->guardOwnerChanges($user, $employee, $validated['role'], $validated['is_active'] ?? true)) {
+            return back()->with('error', $error);
+        }
 
         $employee->update([
             'name' => $validated['name'],
@@ -173,6 +179,14 @@ class EmployeeController extends Controller
             return back()->with('error', 'Anda tidak dapat menghapus akun sendiri.');
         }
 
+        if ($employee->hasRole('owner') && !$user->hasRole('owner')) {
+            return back()->with('error', 'Hanya pemilik yang dapat menghapus akun pemilik.');
+        }
+
+        if ($employee->hasRole('owner') && $this->isLastActiveOwner($employee)) {
+            return back()->with('error', 'Tidak bisa menghapus pemilik terakhir yang aktif.');
+        }
+
         $employee->delete();
 
         return redirect()->route('employees.index')
@@ -190,8 +204,59 @@ class EmployeeController extends Controller
             abort(403);
         }
 
+        if ($employee->id === $user->id) {
+            return back()->with('error', 'Anda tidak dapat menonaktifkan akun sendiri.');
+        }
+
+        if ($employee->hasRole('owner') && $employee->is_active) {
+            if (!$user->hasRole('owner')) {
+                return back()->with('error', 'Hanya pemilik yang dapat menonaktifkan akun pemilik.');
+            }
+            if ($this->isLastActiveOwner($employee)) {
+                return back()->with('error', 'Tidak bisa menonaktifkan pemilik terakhir yang aktif.');
+            }
+        }
+
         $employee->update(['is_active' => !$employee->is_active]);
 
-        return back()->with('success', 'Status karyawan berhasil diubah.');
+        return back()->with('success', $employee->is_active ? 'Karyawan diaktifkan.' : 'Karyawan dinonaktifkan.');
+    }
+
+    /**
+     * Owner accounts are protected: only an owner may promote to / edit / demote one, you cannot
+     * demote or deactivate yourself, and the store must always keep one active owner.
+     */
+    private function guardOwnerChanges(User $actor, User $target, string $newRole, bool $willBeActive): ?string
+    {
+        $targetIsOwner = $target->hasRole('owner');
+        $actorIsOwner = $actor->hasRole('owner');
+
+        if (($targetIsOwner || $newRole === 'owner') && !$actorIsOwner) {
+            return 'Hanya pemilik yang dapat mengubah atau membuat akun pemilik.';
+        }
+
+        if ($target->id === $actor->id) {
+            if ($newRole !== $actor->roles->first()?->name) {
+                return 'Anda tidak dapat mengubah peran akun sendiri.';
+            }
+            if (!$willBeActive) {
+                return 'Anda tidak dapat menonaktifkan akun sendiri.';
+            }
+        }
+
+        if ($targetIsOwner && ($newRole !== 'owner' || !$willBeActive) && $this->isLastActiveOwner($target)) {
+            return 'Toko harus memiliki minimal satu pemilik aktif.';
+        }
+
+        return null;
+    }
+
+    private function isLastActiveOwner(User $owner): bool
+    {
+        return User::where('store_id', $owner->store_id)
+            ->where('is_active', true)
+            ->where('id', '!=', $owner->id)
+            ->role('owner')
+            ->doesntExist();
     }
 }

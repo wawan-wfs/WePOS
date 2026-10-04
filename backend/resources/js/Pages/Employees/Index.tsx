@@ -1,81 +1,105 @@
-import React, { useState } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
-import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardBody, Badge, Table, Button, Input, Select, Modal, useToast } from '@/Components/ui';
-import { Users, Plus, Edit, Trash2, Search, Shield, ToggleLeft, ToggleRight } from 'lucide-react';
-import type { User, PaginatedData } from '@/types';
+import React, { useEffect, useState } from 'react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
+import SettingsLayout from '@/Layouts/SettingsLayout';
+import { Avatar, Badge, Button, Card, CardBody, Dropdown, FilterChips, Input, Modal, Pagination, SearchInput, Select, Stagger, StatCard, Switch, Table, useConfirm } from '@/Components/ui';
+import { Edit, Eye, EyeOff, KeyRound, MoreVertical, Plus, ShieldCheck, Trash2, UserCheck, UserX, Users } from 'lucide-react';
+import { useFilters } from '@/hooks/useUtility';
+import { formatDate } from '@/lib/format';
+import type { PageProps, PaginatedData, User } from '@/types';
 
-interface Role {
+interface RoleOption {
     id: number;
     name: string;
 }
 
 interface EmployeesIndexProps {
-    employees: PaginatedData<User>;
-    roles: Role[];
-    filters: {
-        search: string;
-        role: string;
-        is_active: string;
-    };
+    employees: PaginatedData<User & { phone?: string | null }>;
+    roles: RoleOption[];
+    stats: { total: number; active: number; inactive: number; by_role: Record<string, number> };
+    filters: { search: string; role: string; is_active: string };
+    intent: 'new' | null;
+    editId: number | null;
+    canAssignOwner: boolean;
 }
 
-export default function EmployeesIndex({ employees, roles, filters }: EmployeesIndexProps) {
-    const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-    const [employeeToDelete, setEmployeeToDelete] = useState<User | null>(null);
-    const [isDeleting, setIsDeleting] = useState(false);
+type Employee = EmployeesIndexProps['employees']['data'][number];
 
-    const toast = useToast();
+const roleLabel: Record<string, string> = { owner: 'Pemilik', manager: 'Manajer', cashier: 'Kasir', inventory: 'Inventori', finance: 'Keuangan', viewer: 'Pengamat' };
+const roleTone: Record<string, 'primary' | 'success' | 'warning' | 'info' | 'neutral'> = { owner: 'primary', manager: 'success', cashier: 'warning', inventory: 'info', finance: 'info', viewer: 'neutral' };
+const labelOf = (name: string) => roleLabel[name] ?? name.charAt(0).toUpperCase() + name.slice(1);
 
-    const handleDelete = () => {
-        if (!employeeToDelete) return;
-        setIsDeleting(true);
-        router.delete(`/employees/${employeeToDelete.id}`, {
-            onFinish: () => {
-                setIsDeleting(false);
-                setIsDeleteModalOpen(false);
-                setEmployeeToDelete(null);
+export default function EmployeesIndex({ employees, roles, stats, filters: initial, intent, editId, canAssignOwner }: EmployeesIndexProps) {
+    const confirm = useConfirm();
+    const meId = usePage<PageProps>().props.auth?.user?.id;
+    const { filters, setFilter, setFilters } = useFilters('/employees', initial, { only: ['employees', 'filters', 'stats'] });
+    const [modalOpen, setModalOpen] = useState(false);
+    const [editing, setEditing] = useState<Employee | null>(null);
+    const [showPw, setShowPw] = useState(false);
+
+    const form = useForm({ name: '', email: '', phone: '', role: 'cashier', password: '', is_active: true });
+    const assignable = roles.filter((r) => canAssignOwner || r.name !== 'owner');
+
+    const openCreate = () => {
+        setEditing(null);
+        form.reset();
+        form.clearErrors();
+        setShowPw(false);
+        setModalOpen(true);
+    };
+
+    const openEdit = (e: Employee) => {
+        setEditing(e);
+        form.clearErrors();
+        setShowPw(false);
+        form.setData({ name: e.name, email: e.email, phone: e.phone ?? '', role: e.roles?.[0]?.name ?? 'cashier', password: '', is_active: e.is_active !== false });
+        setModalOpen(true);
+    };
+
+    // legacy /employees/create and /employees/{id}/edit land here with a hint
+    useEffect(() => {
+        if (intent === 'new') openCreate();
+        else if (editId) {
+            const target = employees.data.find((e) => e.id === editId);
+            if (target) openEdit(target);
+        }
+        if (intent || editId) window.history.replaceState({}, '', '/employees');
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        const options = {
+            preserveScroll: true,
+            onSuccess: () => {
+                setModalOpen(false);
+                setEditing(null);
             },
-            onSuccess: () => toast.success('Karyawan berhasil dihapus'),
-            onError: () => toast.error('Gagal menghapus karyawan'),
-        });
+        };
+        if (editing) form.put(`/employees/${editing.id}`, options);
+        else form.post('/employees', options);
     };
 
-    const handleToggleStatus = (employee: User) => {
-        router.post(`/employees/${employee.id}/toggle-status`, {}, {
-            onSuccess: () => toast.success('Status karyawan diperbarui'),
-        });
+    const toggle = (e: Employee) => router.post(`/employees/${e.id}/toggle-status`, {}, { preserveScroll: true });
+
+    const remove = async (e: Employee) => {
+        const ok = await confirm({ title: `Hapus ${e.name}?`, message: 'Akun akan dihapus permanen dan tidak bisa login lagi. Riwayat transaksi tetap tersimpan.', confirmText: 'Ya, hapus' });
+        if (ok) router.delete(`/employees/${e.id}`, { preserveScroll: true });
     };
 
-    const roleColors: Record<string, string> = {
-        owner: '#6366f1',
-        manager: '#10b981',
-        cashier: '#f59e0b',
-        staff: '#8b5cf6',
-    };
+    const hasFilters = !!(filters.search || filters.role || filters.is_active);
 
     const columns = [
         {
             key: 'name',
             header: 'Karyawan',
-            render: (employee: User) => (
+            render: (e: Employee) => (
                 <div className="flex items-center gap-3">
-                    <div style={{
-                        width: '40px',
-                        height: '40px',
-                        background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                        borderRadius: '50%',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: 'white',
-                        fontWeight: 'bold'
-                    }}>
-                        {employee.name.charAt(0).toUpperCase()}
-                    </div>
-                    <div>
-                        <p className="font-medium">{employee.name}</p>
-                        <p className="text-xs text-muted">{employee.email}</p>
+                    <Avatar fallback={e.name} />
+                    <div className="min-w-0">
+                        <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            {e.name}
+                        </p>
+                        <p className="text-xs text-muted">{e.email}</p>
                     </div>
                 </div>
             ),
@@ -83,240 +107,138 @@ export default function EmployeesIndex({ employees, roles, filters }: EmployeesI
         {
             key: 'role',
             header: 'Peran',
-            render: (employee: User) => {
-                const roleName = employee.roles?.[0]?.name || 'staff';
+            render: (e: Employee) => {
+                const r = e.roles?.[0]?.name ?? '—';
                 return (
-                    <div className="flex items-center gap-2">
-                        <Shield size={14} style={{ color: roleColors[roleName] || '#6b7280' }} />
-                        <span className="capitalize">{roleName}</span>
-                    </div>
+                    <Badge variant={roleTone[r] ?? 'neutral'}>
+                        <ShieldCheck size={12} /> {labelOf(r)}
+                    </Badge>
                 );
             },
         },
+        { key: 'phone', header: 'Telepon', render: (e: Employee) => <span className="text-sm">{e.phone || '—'}</span> },
         {
             key: 'status',
-            header: 'Status',
-            render: (employee: User) => (
-                <button
-                    onClick={() => handleToggleStatus(employee)}
-                    className="flex items-center gap-2 cursor-pointer"
-                    title={employee.is_active !== false ? 'Klik untuk nonaktifkan' : 'Klik untuk aktifkan'}
-                >
-                    {employee.is_active !== false ? (
-                        <>
-                            <ToggleRight size={20} style={{ color: '#10b981' }} />
-                            <Badge variant="success">Aktif</Badge>
-                        </>
-                    ) : (
-                        <>
-                            <ToggleLeft size={20} style={{ color: '#6b7280' }} />
-                            <Badge variant="neutral">Nonaktif</Badge>
-                        </>
-                    )}
-                </button>
+            header: 'Aktif',
+            render: (e: Employee) => (
+                <div onClick={(ev) => ev.stopPropagation()}>
+                    <Switch checked={e.is_active !== false} onChange={() => toggle(e)} disabled={e.id === meId || (e.roles?.[0]?.name === 'owner' && !canAssignOwner)} />
+                </div>
             ),
         },
-        {
-            key: 'created_at',
-            header: 'Bergabung',
-            render: (employee: User) => (
-                <span className="text-sm text-muted">
-                    {new Date(employee.created_at).toLocaleDateString('id-ID', {
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric'
-                    })}
-                </span>
-            ),
-        },
+        { key: 'joined', header: 'Bergabung', render: (e: Employee) => <span className="text-sm text-muted">{formatDate(e.created_at, { day: 'numeric', month: 'short', year: 'numeric' })}</span> },
         {
             key: 'actions',
             header: '',
             className: 'text-right',
-            render: (employee: User) => (
-                <div className="flex items-center justify-end gap-2">
-                    <Link href={`/employees/${employee.id}/edit`}>
-                        <Button variant="ghost" size="sm" className="btn-icon">
-                            <Edit size={16} />
-                        </Button>
-                    </Link>
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        className="btn-icon"
-                        onClick={() => {
-                            setEmployeeToDelete(employee);
-                            setIsDeleteModalOpen(true);
-                        }}
-                    >
-                        <Trash2 size={16} style={{ color: '#ef4444' }} />
-                    </Button>
+            render: (e: Employee) => (
+                <div onClick={(ev) => ev.stopPropagation()}>
+                    <Dropdown
+                        trigger={
+                            <span className="icon-btn" style={{ width: 34, height: 34 }} aria-label={`Menu ${e.name}`}>
+                                <MoreVertical size={16} />
+                            </span>
+                        }
+                        items={[
+                            { label: 'Ubah', icon: <Edit size={16} />, onClick: () => openEdit(e) },
+                            { label: 'Hapus', icon: <Trash2 size={16} />, onClick: () => remove(e), variant: 'danger' as const, divider: true, disabled: e.id === meId },
+                        ]}
+                    />
                 </div>
             ),
         },
     ];
 
-    // Stats
-    const totalEmployees = employees.total || 0;
-    const activeEmployees = employees.data?.filter(e => e.is_active !== false).length || 0;
-
     return (
-        <AuthenticatedLayout
+        <SettingsLayout
             title="Karyawan"
-            header={
-                <div className="flex justify-between items-center">
-                    <div>
-                        <h1 className="page-title">Karyawan</h1>
-                        <p className="page-subtitle">Kelola karyawan dan akses pengguna</p>
-                    </div>
-                    <Link href="/employees/create">
-                        <Button leftIcon={<Plus size={18} />}>
-                            Tambah Karyawan
-                        </Button>
-                    </Link>
-                </div>
+            subtitle="Akun pengguna dan hak aksesnya"
+            icon={<Users size={24} />}
+            actions={
+                <Button leftIcon={<Plus size={18} />} onClick={openCreate}>
+                    Tambah karyawan
+                </Button>
             }
         >
             <Head title="Karyawan" />
 
-            {/* Stats */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-                <Card>
-                    <CardBody style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(99, 102, 241, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                        }}>
-                            <Users size={24} style={{ color: '#818cf8' }} />
-                        </div>
-                        <div>
-                            <p className="text-2xl font-bold">{totalEmployees}</p>
-                            <p className="text-sm text-muted">Total Karyawan</p>
-                        </div>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(16, 185, 129, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                        }}>
-                            <Users size={24} style={{ color: '#10b981' }} />
-                        </div>
-                        <div>
-                            <p className="text-2xl font-bold">{activeEmployees}</p>
-                            <p className="text-sm text-muted">Aktif</p>
-                        </div>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(139, 92, 246, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                        }}>
-                            <Shield size={24} style={{ color: '#8b5cf6' }} />
-                        </div>
-                        <div>
-                            <p className="text-2xl font-bold">{roles.length}</p>
-                            <p className="text-sm text-muted">Peran</p>
-                        </div>
-                    </CardBody>
-                </Card>
-            </div>
+            <Stagger className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+                <StatCard label="Total akun" count={stats.total} icon={<Users size={22} />} iconColor="primary" />
+                <StatCard label="Aktif" count={stats.active} icon={<UserCheck size={22} />} iconColor="success" />
+                <StatCard label="Nonaktif" count={stats.inactive} icon={<UserX size={22} />} iconColor="danger" hint="tidak bisa login" />
+            </Stagger>
 
-            {/* Filters */}
-            <Card className="mb-6">
-                <CardBody>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <Input
-                            placeholder="Cari karyawan..."
-                            leftAddon={<Search size={18} />}
-                            defaultValue={filters.search}
-                            onChange={(e) => {
-                                router.get('/employees', { ...filters, search: e.target.value }, { preserveState: true });
-                            }}
-                        />
-                        <Select
-                            options={[
-                                { value: '', label: 'Semua Peran' },
-                                ...roles.map(r => ({ value: r.name, label: r.name.charAt(0).toUpperCase() + r.name.slice(1) }))
-                            ]}
-                            value={filters.role}
-                            onChange={(e) => {
-                                router.get('/employees', { ...filters, role: e.target.value }, { preserveState: true });
-                            }}
-                        />
-                        <Select
-                            options={[
-                                { value: '', label: 'Semua Status' },
-                                { value: 'true', label: 'Aktif' },
-                                { value: 'false', label: 'Nonaktif' },
-                            ]}
-                            value={filters.is_active}
-                            onChange={(e) => {
-                                router.get('/employees', { ...filters, is_active: e.target.value }, { preserveState: true });
-                            }}
-                        />
-                    </div>
-                </CardBody>
-            </Card>
-
-            {/* Table */}
             <Card>
                 <CardBody>
-                    <Table
-                        columns={columns}
-                        data={employees.data || []}
-                        keyExtractor={(e) => e.id}
-                        emptyMessage="Belum ada karyawan"
-                    />
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4" style={{ alignItems: 'end' }}>
+                        <div className="md:col-span-2">
+                            <SearchInput placeholder="Cari nama atau email…" value={filters.search} onChange={(e) => setFilter('search', e.target.value)} onClear={() => setFilter('search', '')} />
+                        </div>
+                        <Select value={filters.role} onChange={(e) => setFilter('role', e.target.value)} options={[{ value: '', label: 'Semua peran' }, ...roles.map((r) => ({ value: r.name, label: `${labelOf(r.name)} (${stats.by_role[r.name] ?? 0})` }))]} />
+                    </div>
+                    <div className="flex items-center justify-between gap-4 flex-wrap mt-4">
+                        <FilterChips
+                            value={filters.is_active}
+                            onChange={(v) => setFilter('is_active', v)}
+                            options={[
+                                { value: '', label: 'Semua', count: stats.total },
+                                { value: 'true', label: 'Aktif', count: stats.active },
+                                { value: 'false', label: 'Nonaktif', count: stats.inactive },
+                            ]}
+                        />
+                        {hasFilters && (
+                            <Button variant="ghost" size="sm" onClick={() => setFilters({ search: '', role: '', is_active: '' })}>
+                                Reset filter
+                            </Button>
+                        )}
+                    </div>
                 </CardBody>
             </Card>
 
-            {/* Pagination info */}
-            {employees.total > 0 && (
-                <div className="mt-4 text-sm text-muted text-center">
-                    Menampilkan {employees.data?.length || 0} dari {employees.total} karyawan
-                </div>
-            )}
+            <Table columns={columns} data={employees.data} keyExtractor={(e) => e.id} onRowClick={openEdit} emptyMessage={hasFilters ? 'Tidak ada karyawan yang cocok' : 'Belum ada karyawan'} emptyIcon={<Users size={30} />} />
+            <Pagination links={employees.links} from={employees.from} to={employees.to} total={employees.total} noun="karyawan" />
 
-            {/* Delete Modal */}
             <Modal
-                isOpen={isDeleteModalOpen}
-                onClose={() => setIsDeleteModalOpen(false)}
-                title="Hapus Karyawan"
-            >
-                <div className="space-y-4">
-                    <p>
-                        Apakah Anda yakin ingin menghapus karyawan{' '}
-                        <strong>{employeeToDelete?.name}</strong>?
-                    </p>
-                    <div className="flex gap-3 justify-end">
-                        <Button variant="secondary" onClick={() => setIsDeleteModalOpen(false)}>
+                isOpen={modalOpen}
+                onClose={() => setModalOpen(false)}
+                title={editing ? 'Ubah karyawan' : 'Tambah karyawan'}
+                size="md"
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setModalOpen(false)}>
                             Batal
                         </Button>
-                        <Button variant="danger" onClick={handleDelete} isLoading={isDeleting}>
-                            Hapus
+                        <Button onClick={submit} isLoading={form.processing}>
+                            {editing ? 'Simpan perubahan' : 'Tambah'}
                         </Button>
+                    </>
+                }
+            >
+                <form onSubmit={submit}>
+                    <Input label="Nama lengkap" value={form.data.name} onChange={(e) => form.setData('name', e.target.value)} error={form.errors.name} autoFocus />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <Input label="Email (untuk login)" type="email" autoComplete="off" value={form.data.email} onChange={(e) => form.setData('email', e.target.value)} error={form.errors.email} />
+                        <Input label="Telepon" type="tel" inputMode="tel" value={form.data.phone} onChange={(e) => form.setData('phone', e.target.value)} error={form.errors.phone} />
                     </div>
-                </div>
+                    <Select label="Peran" value={form.data.role} onChange={(e) => form.setData('role', e.target.value)} error={form.errors.role} options={assignable.map((r) => ({ value: r.name, label: labelOf(r.name) }))} />
+                    <Input
+                        label={editing ? 'Password baru (kosongkan jika tidak diubah)' : 'Password'}
+                        type={showPw ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        value={form.data.password}
+                        onChange={(e) => form.setData('password', e.target.value)}
+                        error={form.errors.password}
+                        leftAddon={<KeyRound size={16} />}
+                        rightAddon={
+                            <button type="button" className="input-clear" onClick={() => setShowPw((v) => !v)} aria-label={showPw ? 'Sembunyikan password' : 'Tampilkan password'}>
+                                {showPw ? <EyeOff size={17} /> : <Eye size={17} />}
+                            </button>
+                        }
+                    />
+                    <Switch checked={form.data.is_active} onChange={(v) => form.setData('is_active', v)} label="Akun aktif" description="Akun nonaktif tidak bisa login." />
+                    <button type="submit" hidden />
+                </form>
             </Modal>
-        </AuthenticatedLayout>
+        </SettingsLayout>
     );
 }

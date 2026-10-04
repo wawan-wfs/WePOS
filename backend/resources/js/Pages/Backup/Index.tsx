@@ -1,216 +1,165 @@
 import React from 'react';
 import { Head, router } from '@inertiajs/react';
-import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardHeader, CardTitle, CardBody, Badge, Button } from '@/Components/ui';
-import { Database, Download, Upload, Trash2, Clock, HardDrive, RefreshCw, Shield } from 'lucide-react';
+import SettingsLayout from '@/Layouts/SettingsLayout';
+import { Badge, Button, Card, CardBody, CardHeader, CardTitle, Dropdown, EmptyState, Stagger, StatCard, Table, useConfirm } from '@/Components/ui';
+import { AlertTriangle, Archive, CalendarClock, Database, Download, HardDrive, History, MoreVertical, Plus, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react';
+import { formatDateTime, timeAgo } from '@/lib/format';
 
 interface Backup {
     id: string;
     filename: string;
     size: number;
-    type: string;
+    type: 'manual' | 'auto' | 'pre-restore';
     created_at: string;
     status: string;
 }
 
 interface BackupIndexProps {
     backups: Backup[];
-    stats: {
-        total_backups: number;
-        total_size: number;
-        last_backup?: string;
-        next_backup?: string;
-    };
+    stats: { total_backups: number; total_size: number; last_backup: string | null; next_backup: string | null };
+    supported: boolean;
+    driver: string;
 }
 
 const formatBytes = (bytes: number) => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    if (!bytes) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+    return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 };
 
-const formatDateTime = (dateString: string) => {
-    return new Date(dateString).toLocaleString('id-ID', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    });
+const typeMeta: Record<Backup['type'], { label: string; variant: 'neutral' | 'info' | 'warning' }> = {
+    manual: { label: 'Manual', variant: 'neutral' },
+    auto: { label: 'Otomatis', variant: 'info' },
+    'pre-restore': { label: 'Pengaman restore', variant: 'warning' },
 };
 
-export default function BackupIndex({ backups, stats }: BackupIndexProps) {
+export default function BackupIndex({ backups, stats, supported, driver }: BackupIndexProps) {
+    const confirm = useConfirm();
+    const [busy, setBusy] = React.useState(false);
 
-    const handleCreateBackup = () => {
-        router.post('/backup/create', {}, { preserveScroll: true });
+    const create = () => router.post('/backup/create', {}, { preserveScroll: true, onStart: () => setBusy(true), onFinish: () => setBusy(false) });
+
+    const restore = async (b: Backup) => {
+        const ok = await confirm({
+            title: 'Pulihkan dari backup ini?',
+            message: (
+                <>
+                    Seluruh data saat ini (pesanan, produk, pengguna) akan <strong>diganti</strong> dengan isi backup <strong>{formatDateTime(b.created_at)}</strong>. Transaksi setelah waktu itu akan hilang. Salinan pengaman otomatis dibuat sebelum proses berjalan.
+                </>
+            ),
+            confirmText: 'Ya, pulihkan',
+            variant: 'danger',
+            icon: <RotateCcw size={22} />,
+        });
+        if (ok) router.post(`/backup/${b.id}/restore`, {}, { preserveScroll: true });
     };
 
-    const handleDownload = (id: string) => {
-        window.location.href = `/backup/${id}/download`;
+    const remove = async (b: Backup) => {
+        const ok = await confirm({ title: 'Hapus backup?', message: b.filename, confirmText: 'Ya, hapus' });
+        if (ok) router.delete(`/backup/${b.id}`, { preserveScroll: true });
     };
 
-    const handleRestore = (id: string) => {
-        if (confirm('Apakah Anda yakin ingin restore dari backup ini? Data saat ini akan ditimpa.')) {
-            router.post(`/backup/${id}/restore`, {}, { preserveScroll: true });
-        }
-    };
-
-    const handleDelete = (id: string) => {
-        if (confirm('Hapus backup ini?')) {
-            router.delete(`/backup/${id}`, { preserveScroll: true });
-        }
-    };
+    const columns = [
+        {
+            key: 'file',
+            header: 'Backup',
+            render: (b: Backup) => (
+                <div className="flex items-center gap-3">
+                    <div className="icon-tile icon-tile-primary" style={{ width: 40, height: 40 }}>
+                        <Archive size={18} />
+                    </div>
+                    <div className="min-w-0">
+                        <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            {formatDateTime(b.created_at)}
+                        </p>
+                        <p className="text-xs text-muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {b.filename}
+                        </p>
+                    </div>
+                </div>
+            ),
+        },
+        { key: 'type', header: 'Jenis', render: (b: Backup) => <Badge variant={typeMeta[b.type].variant}>{typeMeta[b.type].label}</Badge> },
+        { key: 'size', header: 'Ukuran', render: (b: Backup) => <span className="tabular-nums text-sm">{formatBytes(b.size)}</span> },
+        { key: 'age', header: 'Umur', render: (b: Backup) => <span className="text-sm text-muted">{timeAgo(b.created_at)}</span> },
+        {
+            key: 'actions',
+            header: '',
+            className: 'text-right',
+            render: (b: Backup) => (
+                <Dropdown
+                    trigger={
+                        <span className="icon-btn" style={{ width: 34, height: 34 }} aria-label="Aksi backup">
+                            <MoreVertical size={16} />
+                        </span>
+                    }
+                    items={[
+                        { label: 'Unduh', icon: <Download size={16} />, onClick: () => (window.location.href = `/backup/${b.id}/download`) },
+                        { label: 'Pulihkan', icon: <RotateCcw size={16} />, onClick: () => restore(b) },
+                        { label: 'Hapus', icon: <Trash2 size={16} />, onClick: () => remove(b), variant: 'danger' as const, divider: true },
+                    ]}
+                />
+            ),
+        },
+    ];
 
     return (
-        <AuthenticatedLayout
-            title="Backup & Restore"
-            header={
-                <div className="flex justify-between items-center">
-                    <div className="flex items-center gap-3">
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            color: 'white'
-                        }}>
-                            <Database size={24} />
-                        </div>
-                        <div>
-                            <h1 className="page-title">Backup & Restore</h1>
-                            <p className="page-subtitle">Kelola backup data sistem</p>
-                        </div>
-                    </div>
-                    <Button leftIcon={<RefreshCw size={18} />} onClick={handleCreateBackup}>
-                        Buat Backup
+        <SettingsLayout
+            title="Backup & restore"
+            subtitle="Cadangan database dan foto produk"
+            icon={<Database size={24} />}
+            actions={
+                supported ? (
+                    <Button leftIcon={<Plus size={18} />} onClick={create} isLoading={busy}>
+                        Buat backup
                     </Button>
-                </div>
+                ) : undefined
             }
         >
-            <Head title="Backup & Restore" />
+            <Head title="Backup & restore" />
 
-            {/* Stats */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
-                <Card>
-                    <CardBody className="text-center p-4">
-                        <Database size={24} style={{ color: '#6366f1', margin: '0 auto' }} />
-                        <p className="text-2xl font-bold mt-2">{stats.total_backups}</p>
-                        <p className="text-sm text-muted">Total Backup</p>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody className="text-center p-4">
-                        <HardDrive size={24} style={{ color: '#f59e0b', margin: '0 auto' }} />
-                        <p className="text-2xl font-bold mt-2">{formatBytes(stats.total_size)}</p>
-                        <p className="text-sm text-muted">Total Ukuran</p>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody className="text-center p-4">
-                        <Clock size={24} style={{ color: '#10b981', margin: '0 auto' }} />
-                        <p className="text-lg font-bold mt-2">
-                            {stats.last_backup ? formatDateTime(stats.last_backup) : '-'}
-                        </p>
-                        <p className="text-sm text-muted">Backup Terakhir</p>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody className="text-center p-4">
-                        <Shield size={24} style={{ color: '#8b5cf6', margin: '0 auto' }} />
-                        <p className="text-lg font-bold mt-2">
-                            {stats.next_backup ? formatDateTime(stats.next_backup) : '-'}
-                        </p>
-                        <p className="text-sm text-muted">Backup Berikutnya</p>
-                    </CardBody>
-                </Card>
-            </div>
+            {!supported && (
+                <div className="backup-warning anim-fade-up">
+                    <AlertTriangle size={20} />
+                    <div>
+                        <strong>Backup bawaan hanya untuk SQLite</strong>
+                        <span>Server ini memakai database “{driver}”. Gunakan mysqldump / pg_dump (atau snapshot dari penyedia hosting) untuk mencadangkan data.</span>
+                    </div>
+                </div>
+            )}
 
-            {/* Backup List */}
+            <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <StatCard label="Jumlah backup" count={stats.total_backups} icon={<Archive size={22} />} iconColor="primary" />
+                <StatCard label="Ukuran total" value={formatBytes(stats.total_size)} icon={<HardDrive size={22} />} iconColor="warning" />
+                <StatCard label="Terakhir" value={stats.last_backup ? timeAgo(stats.last_backup) : 'Belum ada'} icon={<History size={22} />} iconColor={stats.last_backup ? 'success' : 'danger'} />
+                <StatCard label="Berikutnya" value={stats.next_backup ? formatDateTime(stats.next_backup).split(',').pop()?.trim() ?? '—' : '—'} icon={<CalendarClock size={22} />} iconColor="primary" hint={stats.next_backup ? 'otomatis tiap malam' : undefined} />
+            </Stagger>
+
             <Card>
                 <CardHeader>
-                    <CardTitle>Riwayat Backup</CardTitle>
+                    <CardTitle>
+                        <ShieldCheck size={18} className="title-icon" /> Cara kerja
+                    </CardTitle>
                 </CardHeader>
                 <CardBody>
-                    {backups.length === 0 ? (
-                        <div className="text-center py-12">
-                            <Database size={48} style={{ color: '#6b7280', margin: '0 auto' }} />
-                            <p className="text-muted mt-4">Belum ada backup</p>
-                            <Button className="mt-4" onClick={handleCreateBackup}>
-                                Buat Backup Pertama
-                            </Button>
-                        </div>
-                    ) : (
-                        <div className="space-y-3">
-                            {backups.map((backup) => (
-                                <div
-                                    key={backup.id}
-                                    className="flex items-center justify-between p-4 rounded-lg"
-                                    style={{ background: 'var(--bg-tertiary)' }}
-                                >
-                                    <div className="flex items-center gap-4">
-                                        <div style={{
-                                            width: '44px',
-                                            height: '44px',
-                                            background: 'rgba(99, 102, 241, 0.15)',
-                                            borderRadius: '10px',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center'
-                                        }}>
-                                            <Database size={22} style={{ color: '#6366f1' }} />
-                                        </div>
-                                        <div>
-                                            <p className="font-medium">{backup.filename}</p>
-                                            <div className="flex items-center gap-3 text-sm text-muted">
-                                                <span>{formatBytes(backup.size)}</span>
-                                                <span>•</span>
-                                                <span>{formatDateTime(backup.created_at)}</span>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <Badge variant={backup.status === 'completed' ? 'success' : 'warning'}>
-                                            {backup.status === 'completed' ? 'Selesai' : 'Proses'}
-                                        </Badge>
-                                        <Button variant="ghost" size="sm" onClick={() => handleDownload(backup.id)}>
-                                            <Download size={16} />
-                                        </Button>
-                                        <Button variant="ghost" size="sm" onClick={() => handleRestore(backup.id)}>
-                                            <Upload size={16} style={{ color: '#f59e0b' }} />
-                                        </Button>
-                                        <Button variant="ghost" size="sm" onClick={() => handleDelete(backup.id)}>
-                                            <Trash2 size={16} style={{ color: '#ef4444' }} />
-                                        </Button>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
+                    <ul className="backup-notes">
+                        <li>Backup berisi snapshot database yang konsisten (aman dibuat saat kasir sedang bertransaksi) dan folder foto produk.</li>
+                        <li>
+                            Backup otomatis berjalan setiap pukul 02.00 dan menyimpan 14 terbaru. Butuh scheduler aktif: <code>* * * * * php artisan schedule:run</code>.
+                        </li>
+                        <li>Unduh backup secara berkala dan simpan di luar server (Google Drive, flashdisk) — backup yang hanya ada di server ikut hilang bila server rusak.</li>
+                    </ul>
                 </CardBody>
             </Card>
 
-            {/* Info */}
-            <Card className="mt-6">
-                <CardBody>
-                    <div className="flex items-start gap-4">
-                        <Shield size={24} style={{ color: '#6366f1', flexShrink: 0 }} />
-                        <div>
-                            <h4 className="font-semibold mb-2">Tentang Backup</h4>
-                            <ul className="text-sm text-muted space-y-1">
-                                <li>• Backup otomatis dilakukan setiap hari pukul 12:00</li>
-                                <li>• Backup mencakup semua data transaksi, produk, dan pengaturan</li>
-                                <li>• Backup disimpan selama 30 hari terakhir</li>
-                                <li>• Restore akan menimpa semua data saat ini</li>
-                            </ul>
-                        </div>
-                    </div>
-                </CardBody>
-            </Card>
-        </AuthenticatedLayout>
+            {backups.length === 0 ? (
+                <Card>
+                    <EmptyState icon={<Archive size={30} />} title="Belum ada backup" description="Buat backup pertama sekarang agar data aman." action={supported ? <Button leftIcon={<Plus size={18} />} onClick={create}>Buat backup</Button> : undefined} />
+                </Card>
+            ) : (
+                <Table columns={columns} data={backups} keyExtractor={(b) => b.id} />
+            )}
+        </SettingsLayout>
     );
 }

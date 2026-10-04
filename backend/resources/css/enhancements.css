@@ -2065,3 +2065,36 @@ a.ops-tile:hover { transform: translateY(-2px); border-color: var(--border-secon
 .accent-bar { width: 120px; height: 8px; overflow: hidden; background: var(--bg-secondary); border-radius: 9999px; }
 .accent-bar i { display: block; width: 65%; height: 100%; background: linear-gradient(90deg, var(--color-primary-500), var(--color-primary-300)); border-radius: 9999px; }
 @media (max-width: 640px) { .theme-choices { grid-template-columns: 1fr; } }
+
+/* ============================================
+   Roles
+   ============================================ */
+.role-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.role-head h3 { font-size: var(--font-size-base); font-weight: 600; color: var(--text-primary); }
+.role-head small { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.role-meter { display: grid; gap: 6px; margin-bottom: 14px; font-size: 12px; color: var(--text-muted); }
+.role-modules { display: flex; flex-wrap: wrap; gap: 6px; }
+.role-module { padding: 2px 10px; font-size: 11px; font-weight: 600; color: var(--text-secondary); background: var(--bg-tertiary); border-radius: 9999px; }
+.role-module.is-full { color: var(--color-primary-300); background: rgba(99, 102, 241, 0.16); }
+.perm-matrix { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 12px; }
+.perm-group { padding: 14px; background: var(--bg-tertiary); border-radius: 16px; }
+.perm-group header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.perm-group header strong { font-size: var(--font-size-sm); color: var(--text-primary); }
+.perm-group header button { font-size: 12px; font-weight: 600; color: var(--color-primary-400); background: transparent; border: 0; cursor: pointer; }
+.perm-group header button:disabled { color: var(--text-muted); cursor: default; }
+.perm-group > div { display: grid; gap: 6px; }
+.perm-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; font-size: 13px; text-align: left; color: var(--text-secondary); background: var(--bg-secondary); border: 1.5px solid transparent; border-radius: 10px; cursor: pointer; transition: border-color 140ms, background 140ms, color 140ms; }
+.perm-item:hover:not(:disabled) { border-color: var(--border-secondary); }
+.perm-item.is-on { color: var(--text-primary); border-color: rgba(99, 102, 241, 0.55); background: rgba(99, 102, 241, 0.12); }
+.perm-item:disabled { opacity: 0.55; cursor: not-allowed; }
+.perm-check { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 18px; height: 18px; color: #fff; border: 1.5px solid var(--border-secondary); border-radius: 6px; transition: background 140ms, border-color 140ms; }
+.perm-item.is-on .perm-check { background: var(--color-primary-500); border-color: var(--color-primary-500); }
+@media (max-width: 760px) { .perm-matrix { grid-template-columns: 1fr; } }
+
+/* Backup */
+.backup-warning { display: flex; align-items: flex-start; gap: 14px; padding: 14px 18px; color: var(--color-warning-500); background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 16px; }
+.backup-warning > div { display: flex; flex-direction: column; gap: 2px; }
+.backup-warning strong { color: var(--text-primary); }
+.backup-warning span { font-size: 13px; color: var(--text-secondary); }
+.backup-notes { display: grid; gap: 10px; padding-left: 18px; font-size: var(--font-size-sm); color: var(--text-secondary); }
+.backup-notes code { padding: 1px 6px; font-size: 12px; background: var(--bg-tertiary); border-radius: 6px; color: var(--color-primary-300); }
