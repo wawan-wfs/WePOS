@@ -2155,3 +2155,18 @@ a.ops-tile:hover { transform: translateY(-2px); border-color: var(--border-secon
   .rcp-page { min-height: 0; padding: 0; background: #fff; }
   .rcp-paper { width: 80mm; margin: 0; padding: 4mm; border-radius: 0; box-shadow: none; animation: none; page-break-inside: avoid; }
 }
+
+/* ============================================
+   Error pages
+   ============================================ */
+.error-page { position: relative; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 24px; overflow: hidden; background: var(--bg-primary); }
+.error-card { position: relative; z-index: 1; width: min(460px, 100%); padding: 40px 32px 32px; text-align: center; background: var(--bg-elevated); backdrop-filter: blur(18px); border: 1px solid var(--border-primary); border-radius: 28px; box-shadow: 0 30px 70px rgba(0, 0, 0, 0.35); }
+.error-icon { display: inline-flex; align-items: center; justify-content: center; width: 72px; height: 72px; margin-bottom: 8px; color: #fff; background: linear-gradient(135deg, var(--color-primary-500), #8b5cf6); border-radius: 22px; box-shadow: 0 14px 34px rgba(99, 102, 241, 0.45); }
+.error-code { margin: 8px 0 0; font-size: 4.5rem; font-weight: 800; line-height: 1; letter-spacing: -0.04em; background: linear-gradient(135deg, var(--color-primary-400), #c084fc); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.error-card h1 { margin: 8px 0 10px; font-size: 1.4rem; color: var(--text-primary); }
+.error-text { margin: 0 0 24px; font-size: var(--font-size-sm); line-height: 1.6; color: var(--text-secondary); }
+.error-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.error-btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; font-size: 14px; font-weight: 600; color: var(--text-primary); text-decoration: none; background: var(--bg-tertiary); border: 1px solid var(--border-primary); border-radius: 14px; cursor: pointer; transition: transform 160ms var(--ease-out-expo), box-shadow 160ms; }
+.error-btn:hover { transform: translateY(-2px); }
+.error-btn.is-primary { color: #fff; background: linear-gradient(135deg, var(--color-primary-500), var(--color-primary-600)); border-color: transparent; box-shadow: 0 10px 24px rgba(99, 102, 241, 0.4); }
+.error-help { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 22px 0 0; font-size: 12px; color: var(--text-muted); }

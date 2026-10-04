@@ -1,4 +1,5 @@
 import './bootstrap.js';
+import '@fontsource-variable/inter';
 import '../css/app.css';
 import '../css/motion.css';
 import '../css/enhancements.css';

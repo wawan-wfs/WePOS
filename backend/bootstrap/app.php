@@ -23,5 +23,24 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        // Friendly branded error pages instead of the framework's bare ones (JSON/API callers keep JSON)
+        $exceptions->respond(function (\Symfony\Component\HttpFoundation\Response $response, \Throwable $e, \Illuminate\Http\Request $request) {
+            if ($request->expectsJson() && !$request->header('X-Inertia')) {
+                return $response;
+            }
+
+            $status = $response->getStatusCode();
+
+            if ($status === 419) {
+                return back()->with('error', 'Sesi Anda berakhir. Muat ulang halaman lalu ulangi aksi tersebut.');
+            }
+
+            // With APP_DEBUG on, keep Laravel's detailed 500 page for developers
+            $branded = app()->hasDebugModeEnabled() ? [403, 404] : [403, 404, 500, 503];
+            if (in_array($status, $branded, true)) {
+                return \Inertia\Inertia::render('Error', ['status' => $status])->toResponse($request)->setStatusCode($status);
+            }
+
+            return $response;
+        });
     })->create();

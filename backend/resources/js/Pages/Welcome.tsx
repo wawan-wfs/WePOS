@@ -104,8 +104,8 @@ export default function Welcome() {
                                 Mulai Sekarang
                             </Link>
                             <div className="hero-tags">
-                                <span><Check size={14} /> Gratis setup</span>
-                                <span><Check size={14} /> Support 24/7</span>
+                                <span><Check size={14} /> Siap pakai dalam hitungan menit</span>
+                                <span><Check size={14} /> Open source</span>
                             </div>
                         </div>
                     </div>
@@ -200,8 +200,8 @@ export default function Welcome() {
                         </div>
                         <div className="benefit-card bc-2">
                             <Shield size={32} />
-                            <h3>100% Aman</h3>
-                            <p>Data terenkripsi & backup otomatis</p>
+                            <h3>Data Terjaga</h3>
+                            <p>Hak akses per peran, jejak audit, dan backup otomatis</p>
                         </div>
                         <div className="benefit-card bc-3">
                             <TrendingUp size={32} />
@@ -216,7 +216,7 @@ export default function Welcome() {
                     <div className="cta-card">
                         <div className="cta-glow" />
                         <h2>Siap Memulai?</h2>
-                        <p>Bergabung dengan ribuan bisnis yang menggunakan WePOS</p>
+                        <p>Masuk dan mulai mencatat transaksi pertama Anda hari ini</p>
                         <Link href="/login" className="btn-primary large">
                             <Check size={20} />
                             Masuk ke Dashboard
@@ -231,7 +231,7 @@ export default function Welcome() {
                             <Sparkles size={16} />
                             <span>WePOS</span>
                         </div>
-                        <p>© 2024 WePOS. Modern Point of Sale System.</p>
+                        <p>© {new Date().getFullYear()} WePOS. Sistem Point of Sale untuk restoran, kafe, dan retail.</p>
                     </div>
                 </footer>
             </div>
