@@ -1,208 +1,151 @@
 import React, { useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardHeader, CardTitle, CardBody, Badge, Button, Input, Select, Modal, Table, useToast } from '@/Components/ui';
-import { Users, Plus, Edit, Trash2, Search, Star, Gift, TrendingUp, Eye, Phone, Mail } from 'lucide-react';
+import { Avatar, Button, Card, CardBody, Dropdown, FilterChips, Input, Modal, PageHeader, Pagination, SearchInput, Select, Stagger, StatCard, Table, Textarea, useConfirm } from '@/Components/ui';
+import { Cake, Crown, Edit, Eye, FilterX, Mail, MoreVertical, Phone, Plus, Repeat, Star, Trash2, UserPlus, Users } from 'lucide-react';
+import { TierBadge, tierOf } from '@/Components/TierBadge';
+import { useFilters } from '@/hooks/useUtility';
+import { formatCurrency, formatNumber } from '@/lib/format';
 import type { Customer, PaginatedData } from '@/types';
 
 interface CustomersIndexProps {
     customers: PaginatedData<Customer>;
-    stats: {
-        total: number;
-        new_this_month: number;
-        total_points: number;
-        top_spender: string;
-    };
-    filters: {
-        search: string;
-        tier: string;
-        sort: string;
-        dir: string;
-    };
+    tierCounts: Record<'bronze' | 'silver' | 'gold' | 'platinum', number>;
+    stats: { total: number; new_this_month: number; total_points: number; top_spender: string; repeat_rate: number };
+    filters: { search: string; tier: string; sort: string; dir: string };
 }
 
-const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-    }).format(amount);
-};
+const sortOptions = [
+    { value: 'name:asc', label: 'Nama A–Z' },
+    { value: 'total_spent:desc', label: 'Belanja terbesar' },
+    { value: 'loyalty_points:desc', label: 'Poin terbanyak' },
+    { value: 'total_transactions:desc', label: 'Paling sering datang' },
+    { value: 'created_at:desc', label: 'Terbaru' },
+];
 
-const getTier = (points: number) => {
-    if (points >= 10000) return { name: 'Platinum', color: '#a855f7', bg: 'rgba(168, 85, 247, 0.15)' };
-    if (points >= 5000) return { name: 'Gold', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)' };
-    if (points >= 1000) return { name: 'Silver', color: '#6b7280', bg: 'rgba(107, 114, 128, 0.15)' };
-    return { name: 'Bronze', color: '#cd7c32', bg: 'rgba(205, 124, 50, 0.15)' };
-};
+export default function CustomersIndex({ customers, tierCounts, stats, filters: initial }: CustomersIndexProps) {
+    const confirm = useConfirm();
+    const { filters, setFilter, setFilters } = useFilters('/customers', initial, { only: ['customers', 'filters', 'tierCounts', 'stats'] });
+    const [modalOpen, setModalOpen] = useState(false);
+    const [editing, setEditing] = useState<Customer | null>(null);
+    const hasFilters = !!(filters.search || filters.tier);
 
-export default function CustomersIndex({ customers, stats, filters }: CustomersIndexProps) {
-    const [isModalOpen, setIsModalOpen] = useState(false);
-    const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-    const [customerToDelete, setCustomerToDelete] = useState<Customer | null>(null);
-    const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+    const form = useForm({ name: '', phone: '', email: '', address: '', notes: '', birthday: '' });
 
-    const { data, setData, post, put, processing, errors, reset } = useForm({
-        name: '',
-        phone: '',
-        email: '',
-        address: '',
-        notes: '',
-        birthday: '',
-    });
+    const openCreate = () => {
+        setEditing(null);
+        form.reset();
+        form.clearErrors();
+        setModalOpen(true);
+    };
 
-    const toast = useToast();
+    const openEdit = (c: Customer) => {
+        setEditing(c);
+        form.clearErrors();
+        form.setData({ name: c.name, phone: c.phone || '', email: c.email || '', address: c.address || '', notes: c.notes || '', birthday: c.birthday || '' });
+        setModalOpen(true);
+    };
 
-    const handleSubmit = (e: React.FormEvent) => {
+    const submit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (editingCustomer) {
-            put(`/customers/${editingCustomer.id}`, {
-                onSuccess: () => {
-                    setIsModalOpen(false);
-                    reset();
-                    setEditingCustomer(null);
-                    toast.success('Pelanggan berhasil diperbarui');
-                },
-                onError: () => toast.error('Gagal memperbarui pelanggan'),
-            });
-        } else {
-            post('/customers', {
-                onSuccess: () => {
-                    setIsModalOpen(false);
-                    reset();
-                    toast.success('Pelanggan berhasil ditambahkan');
-                },
-                onError: () => toast.error('Gagal menambahkan pelanggan'),
-            });
-        }
-    };
-
-    const handleEdit = (customer: Customer) => {
-        setEditingCustomer(customer);
-        setData({
-            name: customer.name,
-            phone: customer.phone || '',
-            email: customer.email || '',
-            address: customer.address || '',
-            notes: customer.notes || '',
-            birthday: '',
-        });
-        setIsModalOpen(true);
-    };
-
-    const handleDelete = () => {
-        if (!customerToDelete) return;
-        router.delete(`/customers/${customerToDelete.id}`, {
+        const options = {
+            preserveScroll: true,
             onSuccess: () => {
-                setIsDeleteModalOpen(false);
-                setCustomerToDelete(null);
+                setModalOpen(false);
+                form.reset();
+                setEditing(null);
             },
-        });
+        };
+        if (editing) form.put(`/customers/${editing.id}`, options);
+        else form.post('/customers', options);
     };
 
-    const openCreateModal = () => {
-        setEditingCustomer(null);
-        reset();
-        setIsModalOpen(true);
+    const remove = async (c: Customer) => {
+        const ok = await confirm({
+            title: `Hapus ${c.name}?`,
+            message: 'Data pelanggan dan poin loyalitasnya akan dihapus. Riwayat order tetap tersimpan.',
+            confirmText: 'Ya, hapus',
+        });
+        if (ok) router.delete(`/customers/${c.id}`, { preserveScroll: true });
     };
 
     const columns = [
         {
             key: 'name',
             header: 'Pelanggan',
-            render: (customer: Customer) => {
-                const tier = getTier(customer.loyalty_points);
-                return (
-                    <div className="flex items-center gap-3">
-                        <div style={{
-                            width: '44px',
-                            height: '44px',
-                            background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                            borderRadius: '50%',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            color: 'white',
-                            fontWeight: 'bold',
-                            fontSize: '16px'
-                        }}>
-                            {customer.name.charAt(0).toUpperCase()}
+            render: (c: Customer) => (
+                <div className="flex items-center gap-3">
+                    <Avatar fallback={c.name} />
+                    <div className="min-w-0">
+                        <div className="cust-name">
+                            <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                {c.name}
+                            </p>
+                            <TierBadge tier={c.tier ?? tierOf(c.loyalty_points)} />
                         </div>
-                        <div>
-                            <div className="flex items-center gap-2">
-                                <p className="font-medium">{customer.name}</p>
-                                <span
-                                    className="text-xs px-2 py-0.5 rounded-full"
-                                    style={{ background: tier.bg, color: tier.color }}
-                                >
-                                    {tier.name}
+                        <div className="cust-contact">
+                            {c.phone && (
+                                <span>
+                                    <Phone size={12} /> {c.phone}
                                 </span>
-                            </div>
-                            <div className="flex items-center gap-3 text-xs text-muted">
-                                {customer.phone && (
-                                    <span className="flex items-center gap-1">
-                                        <Phone size={12} /> {customer.phone}
-                                    </span>
-                                )}
-                                {customer.email && (
-                                    <span className="flex items-center gap-1">
-                                        <Mail size={12} /> {customer.email}
-                                    </span>
-                                )}
-                            </div>
+                            )}
+                            {c.email && (
+                                <span>
+                                    <Mail size={12} /> {c.email}
+                                </span>
+                            )}
+                            {c.birthday && (
+                                <span>
+                                    <Cake size={12} /> {new Date(c.birthday).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}
+                                </span>
+                            )}
                         </div>
                     </div>
-                );
-            },
-        },
-        {
-            key: 'points',
-            header: 'Poin',
-            render: (customer: Customer) => (
-                <div className="flex items-center gap-2">
-                    <Star size={16} style={{ color: '#f59e0b' }} />
-                    <span className="font-semibold">{customer.loyalty_points.toLocaleString()}</span>
                 </div>
             ),
         },
         {
-            key: 'transactions',
-            header: 'Transaksi',
-            render: (customer: Customer) => (
-                <span>{customer.total_transactions}</span>
+            key: 'points',
+            header: 'Poin',
+            render: (c: Customer) => (
+                <span className="inline-flex items-center gap-2 font-semibold tabular-nums">
+                    <Star size={15} style={{ color: 'var(--color-warning-500)' }} />
+                    {formatNumber(c.loyalty_points)}
+                </span>
             ),
         },
+        { key: 'transactions', header: 'Kunjungan', render: (c: Customer) => <span className="tabular-nums">{c.total_transactions}×</span> },
         {
             key: 'total_spent',
-            header: 'Total Belanja',
-            render: (customer: Customer) => (
-                <span className="font-medium">{formatCurrency(customer.total_spent)}</span>
+            header: 'Total belanja',
+            render: (c: Customer) => (
+                <span className="font-bold tabular-nums" style={{ color: 'var(--color-success-500)' }}>
+                    {formatCurrency(c.total_spent)}
+                </span>
             ),
         },
         {
             key: 'actions',
             header: '',
             className: 'text-right',
-            render: (customer: Customer) => (
-                <div className="flex items-center justify-end gap-2">
-                    <Link href={`/customers/${customer.id}`}>
-                        <Button variant="ghost" size="sm">
+            render: (c: Customer) => (
+                <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                    <Link href={`/customers/${c.id}`}>
+                        <Button variant="ghost" size="sm" className="btn-icon" aria-label={`Detail ${c.name}`}>
                             <Eye size={16} />
                         </Button>
                     </Link>
-                    <Button variant="ghost" size="sm" onClick={() => handleEdit(customer)}>
-                        <Edit size={16} />
-                    </Button>
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                            setCustomerToDelete(customer);
-                            setIsDeleteModalOpen(true);
-                        }}
-                    >
-                        <Trash2 size={16} style={{ color: '#ef4444' }} />
-                    </Button>
+                    <Dropdown
+                        trigger={
+                            <span className="icon-btn" style={{ width: 34, height: 34 }} aria-label={`Menu ${c.name}`}>
+                                <MoreVertical size={16} />
+                            </span>
+                        }
+                        items={[
+                            { label: 'Ubah data', icon: <Edit size={16} />, onClick: () => openEdit(c) },
+                            { label: 'Hapus', icon: <Trash2 size={16} />, onClick: () => remove(c), variant: 'danger' as const, divider: true },
+                        ]}
+                    />
                 </div>
             ),
         },
@@ -212,242 +155,102 @@ export default function CustomersIndex({ customers, stats, filters }: CustomersI
         <AuthenticatedLayout
             title="Pelanggan"
             header={
-                <div className="flex justify-between items-center">
-                    <div>
-                        <h1 className="page-title">Pelanggan</h1>
-                        <p className="page-subtitle">Kelola data dan loyalty pelanggan</p>
-                    </div>
-                    <Button leftIcon={<Plus size={18} />} onClick={openCreateModal}>
-                        Tambah Pelanggan
-                    </Button>
-                </div>
+                <PageHeader
+                    icon={<Users size={24} />}
+                    title="Pelanggan"
+                    subtitle="Data pelanggan dan program loyalitas"
+                    actions={
+                        <Button leftIcon={<Plus size={18} />} onClick={openCreate}>
+                            Tambah pelanggan
+                        </Button>
+                    }
+                />
             }
         >
             <Head title="Pelanggan" />
 
-            {/* Stats */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                <Card>
-                    <CardBody style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(99, 102, 241, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                        }}>
-                            <Users size={24} style={{ color: '#818cf8' }} />
-                        </div>
-                        <div>
-                            <p className="text-2xl font-bold">{stats.total}</p>
-                            <p className="text-sm text-muted">Total Pelanggan</p>
-                        </div>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(16, 185, 129, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                        }}>
-                            <TrendingUp size={24} style={{ color: '#10b981' }} />
-                        </div>
-                        <div>
-                            <p className="text-2xl font-bold">{stats.new_this_month}</p>
-                            <p className="text-sm text-muted">Baru Bulan Ini</p>
-                        </div>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(245, 158, 11, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                        }}>
-                            <Star size={24} style={{ color: '#f59e0b' }} />
-                        </div>
-                        <div>
-                            <p className="text-2xl font-bold">{stats.total_points.toLocaleString()}</p>
-                            <p className="text-sm text-muted">Total Poin</p>
-                        </div>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(139, 92, 246, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                        }}>
-                            <Gift size={24} style={{ color: '#8b5cf6' }} />
-                        </div>
-                        <div>
-                            <p className="text-lg font-bold truncate" style={{ maxWidth: '150px' }}>
-                                {stats.top_spender}
-                            </p>
-                            <p className="text-sm text-muted">Top Spender</p>
-                        </div>
-                    </CardBody>
-                </Card>
-            </div>
+            <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                <StatCard label="Total pelanggan" count={stats.total} icon={<Users size={22} />} iconColor="primary" hint={`${stats.new_this_month} baru bulan ini`} />
+                <StatCard label="Pelanggan setia" count={stats.repeat_rate} format={(n) => `${n}%`} icon={<Repeat size={22} />} iconColor="success" hint="datang lebih dari sekali" />
+                <StatCard label="Total poin beredar" count={stats.total_points} icon={<Star size={22} />} iconColor="warning" />
+                <StatCard label="Pelanggan terbaik" value={stats.top_spender} icon={<Crown size={22} />} iconColor="primary" hint="belanja terbesar" />
+            </Stagger>
 
-            {/* Filters */}
             <Card className="mb-6">
                 <CardBody>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <Input
-                            placeholder="Cari pelanggan..."
-                            leftAddon={<Search size={18} />}
-                            defaultValue={filters.search}
-                            onChange={(e) => {
-                                router.get('/customers', { ...filters, search: e.target.value }, { preserveState: true });
-                            }}
-                        />
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4" style={{ alignItems: 'end' }}>
+                        <div className="md:col-span-2">
+                            <SearchInput placeholder="Cari nama, telepon, atau email…" value={filters.search} onChange={(e) => setFilter('search', e.target.value)} onClear={() => setFilter('search', '')} />
+                        </div>
                         <Select
-                            options={[
-                                { value: '', label: 'Semua Tier' },
-                                { value: 'platinum', label: '💎 Platinum (10k+)' },
-                                { value: 'gold', label: '🥇 Gold (5k-10k)' },
-                                { value: 'silver', label: '🥈 Silver (1k-5k)' },
-                                { value: 'bronze', label: '🥉 Bronze (<1k)' },
-                            ]}
+                            value={`${filters.sort}:${filters.dir}`}
+                            onChange={(e) => {
+                                const [sort, dir] = e.target.value.split(':');
+                                setFilters({ ...filters, sort, dir });
+                            }}
+                            options={sortOptions}
+                        />
+                    </div>
+                    <div className="flex items-center justify-between gap-4 flex-wrap mt-4">
+                        <FilterChips
                             value={filters.tier}
-                            onChange={(e) => {
-                                router.get('/customers', { ...filters, tier: e.target.value }, { preserveState: true });
-                            }}
-                        />
-                        <Select
+                            onChange={(v) => setFilter('tier', v)}
                             options={[
-                                { value: 'name', label: 'Urutkan: Nama' },
-                                { value: 'loyalty_points', label: 'Urutkan: Poin' },
-                                { value: 'total_spent', label: 'Urutkan: Total Belanja' },
-                                { value: 'created_at', label: 'Urutkan: Terbaru' },
+                                { value: '', label: 'Semua tier' },
+                                { value: 'platinum', label: 'Platinum', count: tierCounts.platinum },
+                                { value: 'gold', label: 'Gold', count: tierCounts.gold },
+                                { value: 'silver', label: 'Silver', count: tierCounts.silver },
+                                { value: 'bronze', label: 'Bronze', count: tierCounts.bronze },
                             ]}
-                            value={filters.sort}
-                            onChange={(e) => {
-                                router.get('/customers', { ...filters, sort: e.target.value, dir: 'desc' }, { preserveState: true });
-                            }}
                         />
+                        {hasFilters && (
+                            <Button variant="ghost" size="sm" leftIcon={<FilterX size={16} />} onClick={() => setFilters({ ...filters, search: '', tier: '' })}>
+                                Reset filter
+                            </Button>
+                        )}
                     </div>
                 </CardBody>
             </Card>
 
-            {/* Table */}
-            <Card>
-                <CardBody>
-                    <Table
-                        columns={columns}
-                        data={customers.data || []}
-                        keyExtractor={(c) => c.id}
-                        emptyMessage="Belum ada pelanggan"
-                    />
-                </CardBody>
-            </Card>
+            <Table
+                columns={columns}
+                data={customers.data}
+                keyExtractor={(c) => c.id}
+                onRowClick={(c) => router.visit(`/customers/${c.id}`)}
+                emptyMessage={hasFilters ? 'Tidak ada pelanggan yang cocok' : 'Belum ada pelanggan'}
+                emptyDescription={hasFilters ? 'Ubah atau reset filter pencarian.' : 'Tambahkan pelanggan agar poin loyalitas bisa terkumpul.'}
+                emptyIcon={<UserPlus size={30} />}
+            />
 
-            {/* Pagination */}
-            {customers.total > 0 && (
-                <div className="mt-4 text-sm text-muted text-center">
-                    Menampilkan {customers.data?.length || 0} dari {customers.total} pelanggan
-                </div>
-            )}
+            <Pagination links={customers.links} from={customers.from} to={customers.to} total={customers.total} noun="pelanggan" />
 
-            {/* Add/Edit Modal */}
             <Modal
-                isOpen={isModalOpen}
-                onClose={() => setIsModalOpen(false)}
-                title={editingCustomer ? 'Edit Pelanggan' : 'Tambah Pelanggan'}
-            >
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <Input
-                        label="Nama"
-                        value={data.name}
-                        onChange={(e) => setData('name', e.target.value)}
-                        error={errors.name}
-                        placeholder="Nama pelanggan"
-                        required
-                    />
-                    <div className="grid grid-cols-2 gap-4">
-                        <Input
-                            label="No. Telepon"
-                            value={data.phone}
-                            onChange={(e) => setData('phone', e.target.value)}
-                            error={errors.phone}
-                            placeholder="08xx xxxx xxxx"
-                        />
-                        <Input
-                            label="Email"
-                            type="email"
-                            value={data.email}
-                            onChange={(e) => setData('email', e.target.value)}
-                            error={errors.email}
-                            placeholder="email@example.com"
-                        />
-                    </div>
-                    <Input
-                        label="Alamat"
-                        value={data.address}
-                        onChange={(e) => setData('address', e.target.value)}
-                        placeholder="Alamat lengkap"
-                    />
-                    <Input
-                        label="Tanggal Lahir"
-                        type="date"
-                        value={data.birthday}
-                        onChange={(e) => setData('birthday', e.target.value)}
-                    />
-                    <Input
-                        label="Catatan"
-                        value={data.notes}
-                        onChange={(e) => setData('notes', e.target.value)}
-                        placeholder="Catatan tambahan"
-                    />
-                    <div className="flex gap-3 justify-end pt-4">
-                        <Button variant="secondary" type="button" onClick={() => setIsModalOpen(false)}>
+                isOpen={modalOpen}
+                onClose={() => setModalOpen(false)}
+                title={editing ? 'Ubah pelanggan' : 'Tambah pelanggan'}
+                size="md"
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setModalOpen(false)}>
                             Batal
                         </Button>
-                        <Button type="submit" isLoading={processing}>
-                            {editingCustomer ? 'Simpan' : 'Tambah'}
+                        <Button onClick={submit} isLoading={form.processing}>
+                            {editing ? 'Simpan perubahan' : 'Tambah'}
                         </Button>
+                    </>
+                }
+            >
+                <form onSubmit={submit}>
+                    <Input label="Nama" value={form.data.name} onChange={(e) => form.setData('name', e.target.value)} error={form.errors.name} autoFocus />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <Input label="Telepon" type="tel" inputMode="tel" value={form.data.phone} onChange={(e) => form.setData('phone', e.target.value)} error={form.errors.phone} />
+                        <Input label="Tanggal lahir" type="date" max={new Date().toISOString().slice(0, 10)} value={form.data.birthday} onChange={(e) => form.setData('birthday', e.target.value)} error={form.errors.birthday} />
                     </div>
+                    <Input label="Email" type="email" value={form.data.email} onChange={(e) => form.setData('email', e.target.value)} error={form.errors.email} />
+                    <Input label="Alamat" value={form.data.address} onChange={(e) => form.setData('address', e.target.value)} error={form.errors.address} />
+                    <Textarea label="Catatan" rows={2} value={form.data.notes} onChange={(e) => form.setData('notes', e.target.value)} error={form.errors.notes} placeholder="Alergi, preferensi, dll." />
+                    <button type="submit" hidden />
                 </form>
-            </Modal>
-
-            {/* Delete Modal */}
-            <Modal
-                isOpen={isDeleteModalOpen}
-                onClose={() => setIsDeleteModalOpen(false)}
-                title="Hapus Pelanggan"
-            >
-                <div className="space-y-4">
-                    <p>
-                        Hapus pelanggan <strong>{customerToDelete?.name}</strong>?
-                        Semua riwayat transaksi akan tetap tersimpan.
-                    </p>
-                    <div className="flex gap-3 justify-end">
-                        <Button variant="secondary" onClick={() => setIsDeleteModalOpen(false)}>
-                            Batal
-                        </Button>
-                        <Button variant="danger" onClick={handleDelete}>
-                            Hapus
-                        </Button>
-                    </div>
-                </div>
             </Modal>
         </AuthenticatedLayout>
     );

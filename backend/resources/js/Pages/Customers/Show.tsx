@@ -1,405 +1,338 @@
 import React, { useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardHeader, CardTitle, CardBody, Badge, Button, Input, Modal, Table } from '@/Components/ui';
-import { ArrowLeft, Star, Gift, ShoppingCart, Calendar, Phone, Mail, MapPin, Plus, Minus } from 'lucide-react';
-import type { Customer, Order } from '@/types';
+import { Badge, BarChart, Button, Card, CardBody, CardHeader, CardTitle, EmptyState, Input, Modal, PageHeader, Stagger, StatCard, Table, useConfirm } from '@/Components/ui';
+import { ArrowLeft, Cake, CalendarDays, CircleDollarSign, Gift, Heart, Mail, MapPin, Minus, Phone, Plus, Receipt, Repeat, ShoppingCart, Star, Trash2 } from 'lucide-react';
+import { TierBadge, tierMeta, tierOf } from '@/Components/TierBadge';
+import { formatCurrency, formatDate, formatNumber, orderStatusMeta, paymentStatusMeta, timeAgo } from '@/lib/format';
+import type { Customer } from '@/types';
+
+interface RecentOrder {
+    id: number;
+    order_number: string;
+    total: number;
+    status: string;
+    payment_status: string;
+    items_count: number;
+    created_at: string;
+}
 
 interface CustomerShowProps {
     customer: Customer;
-    recentOrders: Order[];
+    recentOrders: RecentOrder[];
     purchaseStats: {
         avg_order: number;
         last_visit: string | null;
-        favorite_items: string[];
+        first_visit: string | null;
+        favorite_items: Array<{ name: string; qty: number }>;
     };
+    monthlySpend: Array<{ label: string; value: number; sub: string }>;
+    pointsLog: Array<{ id: number; action: 'points_added' | 'points_redeemed'; points: number; reason: string | null; created_at: string }>;
+    pointsPerRupiah: number;
 }
 
-const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-    }).format(amount);
-};
+export default function CustomerShow({ customer, recentOrders, purchaseStats, monthlySpend, pointsLog, pointsPerRupiah }: CustomerShowProps) {
+    const confirm = useConfirm();
+    const [pointsOpen, setPointsOpen] = useState(false);
+    const [action, setAction] = useState<'add' | 'redeem'>('add');
+    const form = useForm({ points: '', reason: '' });
 
-const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('id-ID', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-    });
-};
+    const tier = tierOf(customer.loyalty_points);
+    const meta = tierMeta[tier];
+    const progress = meta.nextMin ? Math.min(100, ((customer.loyalty_points - meta.min) / (meta.nextMin - meta.min)) * 100) : 100;
+    const maxFav = Math.max(1, ...purchaseStats.favorite_items.map((f) => f.qty));
+    const hasSpend = monthlySpend.some((m) => m.value > 0);
 
-const getTier = (points: number) => {
-    if (points >= 10000) return { name: 'Platinum', color: '#a855f7', bg: 'rgba(168, 85, 247, 0.15)', icon: '💎' };
-    if (points >= 5000) return { name: 'Gold', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)', icon: '🥇' };
-    if (points >= 1000) return { name: 'Silver', color: '#6b7280', bg: 'rgba(107, 114, 128, 0.15)', icon: '🥈' };
-    return { name: 'Bronze', color: '#cd7c32', bg: 'rgba(205, 124, 50, 0.15)', icon: '🥉' };
-};
+    const openPoints = (a: 'add' | 'redeem') => {
+        setAction(a);
+        form.reset();
+        form.clearErrors();
+        setPointsOpen(true);
+    };
 
-const getNextTier = (points: number) => {
-    if (points >= 10000) return null;
-    if (points >= 5000) return { name: 'Platinum', required: 10000 };
-    if (points >= 1000) return { name: 'Gold', required: 5000 };
-    return { name: 'Silver', required: 1000 };
-};
-
-export default function CustomerShow({ customer, recentOrders, purchaseStats }: CustomerShowProps) {
-    const [isPointsModalOpen, setIsPointsModalOpen] = useState(false);
-    const [pointsAction, setPointsAction] = useState<'add' | 'redeem'>('add');
-
-    const { data, setData, post, processing, reset } = useForm({
-        points: '',
-        reason: '',
-    });
-
-    const tier = getTier(customer.loyalty_points);
-    const nextTier = getNextTier(customer.loyalty_points);
-
-    const handlePointsSubmit = (e: React.FormEvent) => {
+    const submitPoints = (e: React.FormEvent) => {
         e.preventDefault();
-        const url = pointsAction === 'add'
-            ? `/customers/${customer.id}/add-points`
-            : `/customers/${customer.id}/redeem-points`;
-
-        post(url, {
+        form.post(`/customers/${customer.id}/${action === 'add' ? 'add-points' : 'redeem-points'}`, {
+            preserveScroll: true,
             onSuccess: () => {
-                setIsPointsModalOpen(false);
-                reset();
+                setPointsOpen(false);
+                form.reset();
             },
         });
     };
 
-    const openPointsModal = (action: 'add' | 'redeem') => {
-        setPointsAction(action);
-        reset();
-        setIsPointsModalOpen(true);
+    const remove = async () => {
+        const ok = await confirm({ title: `Hapus ${customer.name}?`, message: 'Data pelanggan dan poinnya akan dihapus. Riwayat order tetap tersimpan.', confirmText: 'Ya, hapus' });
+        if (ok) router.delete(`/customers/${customer.id}`);
     };
 
     const orderColumns = [
         {
-            key: 'order_number',
-            header: 'No. Order',
-            render: (order: Order) => (
-                <Link href={`/orders/${order.id}`} className="text-primary-400 hover:underline">
-                    {order.order_number}
-                </Link>
+            key: 'order',
+            header: 'Order',
+            render: (o: RecentOrder) => (
+                <div>
+                    <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {o.order_number}
+                    </p>
+                    <p className="text-xs text-muted">
+                        {o.items_count} item • {timeAgo(o.created_at)}
+                    </p>
+                </div>
             ),
-        },
-        {
-            key: 'total',
-            header: 'Total',
-            render: (order: Order) => formatCurrency(order.total),
         },
         {
             key: 'status',
             header: 'Status',
-            render: (order: Order) => (
-                <Badge variant={order.status === 'completed' ? 'success' : 'neutral'}>
-                    {order.status}
-                </Badge>
-            ),
+            render: (o: RecentOrder) => {
+                const s = orderStatusMeta[o.status] ?? { label: o.status, variant: 'neutral' as const };
+                const p = paymentStatusMeta[o.payment_status] ?? { label: o.payment_status, variant: 'neutral' as const };
+                return (
+                    <div className="flex flex-wrap gap-1">
+                        <Badge variant={s.variant} dot>
+                            {s.label}
+                        </Badge>
+                        <Badge variant={p.variant}>{p.label}</Badge>
+                    </div>
+                );
+            },
         },
         {
-            key: 'created_at',
-            header: 'Tanggal',
-            render: (order: Order) => formatDate(order.created_at),
+            key: 'total',
+            header: 'Total',
+            className: 'text-right',
+            render: (o: RecentOrder) => <span className="font-bold tabular-nums">{formatCurrency(o.total)}</span>,
         },
     ];
+
+    const contacts = [
+        { icon: <Phone size={17} />, tone: 'primary', label: 'Telepon', value: customer.phone, href: customer.phone ? `tel:${customer.phone}` : undefined },
+        { icon: <Mail size={17} />, tone: 'success', label: 'Email', value: customer.email, href: customer.email ? `mailto:${customer.email}` : undefined },
+        { icon: <MapPin size={17} />, tone: 'warning', label: 'Alamat', value: customer.address },
+        { icon: <Cake size={17} />, tone: 'primary', label: 'Ulang tahun', value: customer.birthday ? formatDate(customer.birthday, { day: 'numeric', month: 'long' }) : null },
+    ].filter((c) => c.value);
 
     return (
         <AuthenticatedLayout
             title={customer.name}
             header={
-                <div className="flex items-center gap-4">
-                    <Link href="/customers">
-                        <Button variant="ghost" size="sm">
-                            <ArrowLeft size={20} />
-                        </Button>
-                    </Link>
-                    <div className="flex items-center gap-3">
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                            borderRadius: '50%',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            color: 'white',
-                            fontWeight: 'bold',
-                            fontSize: '20px'
-                        }}>
-                            {customer.name.charAt(0).toUpperCase()}
-                        </div>
-                        <div>
-                            <h1 className="page-title flex items-center gap-2">
-                                {customer.name}
-                                <span
-                                    className="text-sm px-2 py-1 rounded-full"
-                                    style={{ background: tier.bg, color: tier.color }}
-                                >
-                                    {tier.icon} {tier.name}
-                                </span>
-                            </h1>
-                            <p className="page-subtitle">Member sejak {formatDate(customer.created_at)}</p>
-                        </div>
-                    </div>
-                </div>
+                <PageHeader
+                    icon={<span style={{ fontSize: '1.35rem', fontWeight: 800 }}>{customer.name.charAt(0).toUpperCase()}</span>}
+                    title={customer.name}
+                    subtitle={`Member sejak ${formatDate(customer.created_at, { day: 'numeric', month: 'long', year: 'numeric' })}`}
+                    actions={
+                        <>
+                            <TierBadge tier={tier} size="md" />
+                            <Link href="/customers">
+                                <Button variant="secondary" leftIcon={<ArrowLeft size={18} />}>
+                                    Kembali
+                                </Button>
+                            </Link>
+                            <Button variant="ghost" className="btn-icon" aria-label="Hapus pelanggan" onClick={remove}>
+                                <Trash2 size={18} style={{ color: 'var(--color-danger-500)' }} />
+                            </Button>
+                        </>
+                    }
+                />
             }
         >
             <Head title={customer.name} />
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Main Content */}
                 <div className="lg:col-span-2 space-y-6">
-                    {/* Loyalty Card */}
-                    <Card style={{
-                        background: 'linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #4c1d95 100%)',
-                        border: 'none'
-                    }}>
-                        <CardBody className="p-6">
-                            <div className="flex justify-between items-start mb-6">
-                                <div>
-                                    <p className="text-white/70 text-sm mb-1">Total Poin</p>
-                                    <p className="text-4xl font-bold text-white flex items-center gap-3">
-                                        <Star size={32} style={{ color: '#f59e0b' }} />
-                                        {customer.loyalty_points.toLocaleString()}
-                                    </p>
-                                </div>
-                                <div className="flex gap-2">
-                                    <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        onClick={() => openPointsModal('add')}
-                                        style={{ background: 'rgba(255,255,255,0.1)', border: 'none' }}
-                                    >
-                                        <Plus size={16} /> Tambah
-                                    </Button>
-                                    <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        onClick={() => openPointsModal('redeem')}
-                                        style={{ background: 'rgba(255,255,255,0.1)', border: 'none' }}
-                                    >
-                                        <Minus size={16} /> Tukar
-                                    </Button>
-                                </div>
+                    <div className="loyalty-card anim-fade-up">
+                        <div className="loyalty-top">
+                            <div>
+                                <p className="loyalty-label">Poin loyalitas</p>
+                                <p className="loyalty-points">
+                                    <Star size={34} />
+                                    {formatNumber(customer.loyalty_points)}
+                                </p>
+                                <p className="loyalty-label" style={{ marginTop: 8 }}>
+                                    1 poin untuk setiap {formatCurrency(pointsPerRupiah)}
+                                </p>
                             </div>
-
-                            {nextTier && (
-                                <div>
-                                    <div className="flex justify-between text-sm text-white/70 mb-2">
-                                        <span>Progress ke {nextTier.name}</span>
-                                        <span>{nextTier.required - customer.loyalty_points} poin lagi</span>
+                            <div className="loyalty-actions">
+                                <button type="button" onClick={() => openPoints('add')}>
+                                    <Plus size={15} /> Tambah
+                                </button>
+                                <button type="button" onClick={() => openPoints('redeem')}>
+                                    <Gift size={15} /> Tukar
+                                </button>
+                            </div>
+                        </div>
+                        <div className="loyalty-progress">
+                            {meta.next && meta.nextMin ? (
+                                <>
+                                    <div className="loyalty-progress-head">
+                                        <span>Menuju {tierMeta[meta.next].label}</span>
+                                        <span>{formatNumber(meta.nextMin - customer.loyalty_points)} poin lagi</span>
                                     </div>
-                                    <div className="h-2 rounded-full bg-white/20 overflow-hidden">
-                                        <div
-                                            className="h-full rounded-full transition-all"
-                                            style={{
-                                                width: `${(customer.loyalty_points / nextTier.required) * 100}%`,
-                                                background: 'linear-gradient(90deg, #f59e0b, #eab308)'
-                                            }}
-                                        />
+                                    <div className="loyalty-bar">
+                                        <i style={{ width: `${progress}%` }} />
                                     </div>
+                                </>
+                            ) : (
+                                <div className="loyalty-progress-head">
+                                    <span>Tier tertinggi tercapai 🎉</span>
                                 </div>
+                            )}
+                        </div>
+                    </div>
+
+                    <Stagger className="grid grid-cols-2 gap-4">
+                        <StatCard label="Total belanja" count={customer.total_spent} format={formatCurrency} icon={<CircleDollarSign size={22} />} iconColor="success" />
+                        <StatCard label="Kunjungan" count={customer.total_transactions} icon={<Repeat size={22} />} iconColor="primary" />
+                        <StatCard label="Rata-rata order" count={purchaseStats.avg_order} format={formatCurrency} icon={<Receipt size={22} />} iconColor="warning" />
+                        <StatCard label="Terakhir datang" value={purchaseStats.last_visit ? timeAgo(purchaseStats.last_visit) : '—'} icon={<CalendarDays size={22} />} iconColor="primary" />
+                    </Stagger>
+
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Belanja 6 bulan terakhir</CardTitle>
+                        </CardHeader>
+                        <CardBody>
+                            {hasSpend ? (
+                                <BarChart data={monthlySpend} height={190} formatValue={formatCurrency} highlightMax />
+                            ) : (
+                                <p className="text-sm text-muted text-center py-6">Belum ada belanja dalam 6 bulan terakhir.</p>
                             )}
                         </CardBody>
                     </Card>
 
-                    {/* Recent Orders */}
                     <Card>
                         <CardHeader>
-                            <CardTitle className="flex items-center gap-2">
-                                <ShoppingCart size={20} />
-                                Riwayat Transaksi
+                            <CardTitle>
+                                <ShoppingCart size={18} className="title-icon" /> Riwayat transaksi
                             </CardTitle>
                         </CardHeader>
-                        <CardBody>
+                        <CardBody className="p-0">
                             {recentOrders.length > 0 ? (
-                                <Table
-                                    columns={orderColumns}
-                                    data={recentOrders}
-                                    keyExtractor={(o) => o.id}
-                                />
+                                <Table columns={orderColumns} data={recentOrders} keyExtractor={(o) => o.id} onRowClick={(o) => router.visit(`/orders/${o.id}`)} />
                             ) : (
-                                <p className="text-muted text-center py-8">Belum ada transaksi</p>
+                                <EmptyState icon={<Receipt size={28} />} title="Belum ada transaksi" description="Pilih pelanggan ini di POS agar transaksi tercatat." />
                             )}
                         </CardBody>
                     </Card>
                 </div>
 
-                {/* Sidebar */}
                 <div className="space-y-6">
-                    {/* Contact Info */}
                     <Card>
                         <CardHeader>
-                            <CardTitle>Informasi Kontak</CardTitle>
+                            <CardTitle>Kontak</CardTitle>
                         </CardHeader>
                         <CardBody className="space-y-4">
-                            {customer.phone && (
-                                <div className="flex items-center gap-3">
-                                    <div style={{
-                                        width: '36px',
-                                        height: '36px',
-                                        background: 'rgba(99, 102, 241, 0.15)',
-                                        borderRadius: '8px',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center'
-                                    }}>
-                                        <Phone size={18} style={{ color: '#818cf8' }} />
+                            {contacts.length === 0 ? (
+                                <p className="text-sm text-muted text-center py-2">Belum ada info kontak</p>
+                            ) : (
+                                contacts.map((c) => (
+                                    <div key={c.label} className="contact-row">
+                                        <span className={`icon-tile icon-tile-${c.tone}`}>{c.icon}</span>
+                                        <div>
+                                            <small>{c.label}</small>
+                                            {c.href ? (
+                                                <a href={c.href} style={{ color: 'inherit' }}>
+                                                    <p>{c.value}</p>
+                                                </a>
+                                            ) : (
+                                                <p>{c.value}</p>
+                                            )}
+                                        </div>
                                     </div>
-                                    <div>
-                                        <p className="text-xs text-muted">Telepon</p>
-                                        <p className="font-medium">{customer.phone}</p>
-                                    </div>
-                                </div>
-                            )}
-                            {customer.email && (
-                                <div className="flex items-center gap-3">
-                                    <div style={{
-                                        width: '36px',
-                                        height: '36px',
-                                        background: 'rgba(16, 185, 129, 0.15)',
-                                        borderRadius: '8px',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center'
-                                    }}>
-                                        <Mail size={18} style={{ color: '#10b981' }} />
-                                    </div>
-                                    <div>
-                                        <p className="text-xs text-muted">Email</p>
-                                        <p className="font-medium">{customer.email}</p>
-                                    </div>
-                                </div>
-                            )}
-                            {customer.address && (
-                                <div className="flex items-center gap-3">
-                                    <div style={{
-                                        width: '36px',
-                                        height: '36px',
-                                        background: 'rgba(245, 158, 11, 0.15)',
-                                        borderRadius: '8px',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center'
-                                    }}>
-                                        <MapPin size={18} style={{ color: '#f59e0b' }} />
-                                    </div>
-                                    <div>
-                                        <p className="text-xs text-muted">Alamat</p>
-                                        <p className="font-medium">{customer.address}</p>
-                                    </div>
-                                </div>
-                            )}
-                            {!customer.phone && !customer.email && !customer.address && (
-                                <p className="text-muted text-center py-4">Belum ada info kontak</p>
+                                ))
                             )}
                         </CardBody>
                     </Card>
 
-                    {/* Stats */}
                     <Card>
                         <CardHeader>
-                            <CardTitle>Statistik</CardTitle>
+                            <CardTitle>
+                                <Heart size={18} className="title-icon" /> Menu favorit
+                            </CardTitle>
                         </CardHeader>
-                        <CardBody className="space-y-3">
-                            <div className="flex justify-between">
-                                <span className="text-muted">Total Transaksi</span>
-                                <span className="font-bold">{customer.total_transactions}</span>
-                            </div>
-                            <div className="flex justify-between">
-                                <span className="text-muted">Total Belanja</span>
-                                <span className="font-bold" style={{ color: '#10b981' }}>
-                                    {formatCurrency(customer.total_spent)}
-                                </span>
-                            </div>
-                            <div className="flex justify-between">
-                                <span className="text-muted">Rata-rata Order</span>
-                                <span className="font-bold">{formatCurrency(purchaseStats.avg_order)}</span>
-                            </div>
-                            {purchaseStats.last_visit && (
-                                <div className="flex justify-between">
-                                    <span className="text-muted">Kunjungan Terakhir</span>
-                                    <span>{formatDate(purchaseStats.last_visit)}</span>
+                        <CardBody>
+                            {purchaseStats.favorite_items.length === 0 ? (
+                                <p className="text-sm text-muted">Belum ada data.</p>
+                            ) : (
+                                <div className="fav-list">
+                                    {purchaseStats.favorite_items.map((f, i) => (
+                                        <div key={f.name} className="fav-item">
+                                            <span className="rank-chip">{i + 1}</span>
+                                            <span>{f.name}</span>
+                                            <small>{f.qty}×</small>
+                                            <span className="fav-bar" style={{ width: `${(f.qty / maxFav) * 100}%` }} />
+                                        </div>
+                                    ))}
                                 </div>
                             )}
                         </CardBody>
                     </Card>
 
-                    {/* Notes */}
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Riwayat poin manual</CardTitle>
+                        </CardHeader>
+                        <CardBody>
+                            {pointsLog.length === 0 ? (
+                                <p className="text-sm text-muted">Belum ada penambahan / penukaran manual.</p>
+                            ) : (
+                                <div className="points-log">
+                                    {pointsLog.map((l) => (
+                                        <div key={l.id} className="points-log-item">
+                                            <div>
+                                                {l.action === 'points_added' ? 'Ditambahkan' : 'Ditukar'}
+                                                <small>
+                                                    {l.reason ? `${l.reason} • ` : ''}
+                                                    {timeAgo(l.created_at)}
+                                                </small>
+                                            </div>
+                                            <strong className={l.action === 'points_added' ? 'is-plus' : 'is-minus'}>
+                                                {l.action === 'points_added' ? '+' : '−'}
+                                                {formatNumber(l.points)}
+                                            </strong>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </CardBody>
+                    </Card>
+
                     {customer.notes && (
                         <Card>
                             <CardHeader>
                                 <CardTitle>Catatan</CardTitle>
                             </CardHeader>
                             <CardBody>
-                                <p className="text-muted">{customer.notes}</p>
+                                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                                    {customer.notes}
+                                </p>
                             </CardBody>
                         </Card>
                     )}
                 </div>
             </div>
 
-            {/* Points Modal */}
             <Modal
-                isOpen={isPointsModalOpen}
-                onClose={() => setIsPointsModalOpen(false)}
-                title={pointsAction === 'add' ? 'Tambah Poin' : 'Tukar Poin'}
-            >
-                <form onSubmit={handlePointsSubmit} className="space-y-4">
-                    <div className="text-center py-4">
-                        <p className="text-muted mb-2">Poin Saat Ini</p>
-                        <p className="text-3xl font-bold flex items-center justify-center gap-2">
-                            <Star size={28} style={{ color: '#f59e0b' }} />
-                            {customer.loyalty_points.toLocaleString()}
-                        </p>
-                    </div>
-
-                    <Input
-                        label={pointsAction === 'add' ? 'Jumlah Poin' : 'Poin Ditukar'}
-                        type="number"
-                        value={data.points}
-                        onChange={(e) => setData('points', e.target.value)}
-                        placeholder="0"
-                        min="1"
-                        max={pointsAction === 'redeem' ? customer.loyalty_points : undefined}
-                        required
-                    />
-
-                    {pointsAction === 'add' && (
-                        <Input
-                            label="Alasan"
-                            value={data.reason}
-                            onChange={(e) => setData('reason', e.target.value)}
-                            placeholder="Contoh: Bonus ulang tahun"
-                        />
-                    )}
-
-                    {pointsAction === 'redeem' && (
-                        <div className="p-3 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                            <p className="text-sm text-muted">
-                                Nilai tukar: <strong>{formatCurrency(parseInt(data.points || '0') * 100)}</strong>
-                            </p>
-                            <p className="text-xs text-muted mt-1">1 poin = Rp 100</p>
-                        </div>
-                    )}
-
-                    <div className="flex gap-3 justify-end pt-4">
-                        <Button variant="secondary" type="button" onClick={() => setIsPointsModalOpen(false)}>
+                isOpen={pointsOpen}
+                onClose={() => setPointsOpen(false)}
+                title={action === 'add' ? 'Tambah poin' : 'Tukar poin'}
+                description={action === 'redeem' ? `Saldo saat ini ${formatNumber(customer.loyalty_points)} poin` : undefined}
+                size="sm"
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setPointsOpen(false)}>
                             Batal
                         </Button>
-                        <Button
-                            type="submit"
-                            isLoading={processing}
-                            variant={pointsAction === 'add' ? 'primary' : 'danger'}
-                        >
-                            {pointsAction === 'add' ? 'Tambah Poin' : 'Tukar Poin'}
+                        <Button onClick={submitPoints} isLoading={form.processing} leftIcon={action === 'add' ? <Plus size={16} /> : <Minus size={16} />}>
+                            {action === 'add' ? 'Tambah' : 'Tukar'}
                         </Button>
-                    </div>
+                    </>
+                }
+            >
+                <form onSubmit={submitPoints}>
+                    <Input label="Jumlah poin" type="number" min={1} max={action === 'redeem' ? customer.loyalty_points : undefined} value={form.data.points} onChange={(e) => form.setData('points', e.target.value)} error={form.errors.points} autoFocus />
+                    {action === 'add' && <Input label="Alasan (opsional)" value={form.data.reason} onChange={(e) => form.setData('reason', e.target.value)} error={form.errors.reason} placeholder="mis. Bonus ulang tahun" />}
+                    <button type="submit" hidden />
                 </form>
             </Modal>
         </AuthenticatedLayout>

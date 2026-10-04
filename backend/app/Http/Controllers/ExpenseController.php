@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Expense;
+use App\Support\SqlDate;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -46,30 +47,49 @@ class ExpenseController extends Controller
             ->withQueryString();
 
         // Stats
+        $store = fn () => Expense::where('store_id', $user->store_id);
+        $monthStart = now()->startOfMonth();
+        $monthTotal = (float) $store()->whereDate('date', '>=', $monthStart->toDateString())->whereDate('date', '<=', now()->toDateString())->sum('amount');
+        $prevStart = $monthStart->copy()->subMonth();
+        $prevEnd = $prevStart->copy()->setDay(min(now()->day, $prevStart->daysInMonth));
+        $prevMonthTotal = (float) $store()->whereDate('date', '>=', $prevStart->toDateString())->whereDate('date', '<=', $prevEnd->toDateString())->sum('amount');
+
         $stats = [
-            'total_today' => Expense::where('store_id', $user->store_id)
-                ->whereDate('date', today())
-                ->sum('amount'),
-            'total_month' => Expense::where('store_id', $user->store_id)
-                ->whereMonth('date', now()->month)
-                ->whereYear('date', now()->year)
-                ->sum('amount'),
-            'count_month' => Expense::where('store_id', $user->store_id)
-                ->whereMonth('date', now()->month)
-                ->whereYear('date', now()->year)
-                ->count(),
+            'total_today' => (float) $store()->whereDate('date', today())->sum('amount'),
+            'total_month' => $monthTotal,
+            'previous_month_to_date' => $prevMonthTotal,
+            'count_month' => $store()->whereDate('date', '>=', $monthStart->toDateString())->whereDate('date', '<=', now()->toDateString())->count(),
         ];
 
-        // Categories for filter
-        $categories = Expense::where('store_id', $user->store_id)
-            ->distinct('category')
-            ->pluck('category')
+        // Where the money went this month
+        $breakdown = $store()
+            ->whereDate('date', '>=', $monthStart->toDateString())->whereDate('date', '<=', now()->toDateString())
+            ->selectRaw("COALESCE(NULLIF(category, ''), 'Lainnya') as category, SUM(amount) as total, COUNT(*) as count")
+            ->groupBy('category')
+            ->orderByDesc('total')
+            ->get()
+            ->map(fn ($r) => ['category' => $r->category, 'total' => (float) $r->total, 'count' => (int) $r->count]);
+
+        // Daily outflow for the last 14 days (zero-filled) for the sparkline
+        $dailyRows = $store()
+            ->where('date', '>=', today()->subDays(13)->toDateString())
+            ->selectRaw(SqlDate::day('date').' as bucket, SUM(amount) as total')
+            ->groupBy('bucket')
+            ->pluck('total', 'bucket');
+        $daily = collect(range(13, 0))->map(fn ($i) => (float) ($dailyRows[today()->subDays($i)->format('Y-m-d')] ?? 0))->values();
+
+        // Categories for the filter / form (defaults + anything already used)
+        $categories = collect(['Bahan Baku', 'Operasional', 'Gaji', 'Utilitas', 'Maintenance', 'Lainnya'])
+            ->merge($store()->whereNotNull('category')->distinct()->pluck('category'))
             ->filter()
+            ->unique()
             ->values();
 
         return Inertia::render('Expenses/Index', [
             'expenses' => $expenses,
             'stats' => $stats,
+            'breakdown' => $breakdown,
+            'daily' => $daily,
             'categories' => $categories,
             'filters' => [
                 'search' => $request->get('search', ''),

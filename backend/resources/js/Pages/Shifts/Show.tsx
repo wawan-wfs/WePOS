@@ -1,70 +1,128 @@
 import React from 'react';
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Button, Badge, Card, CardHeader, CardTitle, CardBody, Table } from '@/Components/ui';
-import { ArrowLeft, Clock, Banknote, CreditCard, QrCode, Wallet } from 'lucide-react';
-import type { Shift, Order, CashDrawerLog } from '@/types';
+import { Avatar, Badge, Button, Card, CardBody, CardHeader, CardTitle, DonutChart, EmptyState, PageHeader, Stagger, StatCard, Table } from '@/Components/ui';
+import type { DonutDatum } from '@/Components/ui/charts';
+import { ArrowDownCircle, ArrowLeft, ArrowUpCircle, Banknote, CircleDollarSign, Clock, Eye, Receipt, Scale, ShoppingBag } from 'lucide-react';
+import { useNow } from '@/hooks/useMotion';
+import { formatCurrency, formatCurrencyCompact, formatDateTime, orderStatusMeta, paymentMethodLabel, paymentStatusMeta, timeAgo } from '@/lib/format';
+import { DifferenceBadge, formatDuration } from '@/Components/ShiftBits';
+import type { Shift, CashDrawerLog } from '@/types';
+
+interface ShiftOrder {
+    id: number;
+    order_number: string;
+    total: number;
+    status: string;
+    payment_status: string;
+    methods: string[];
+    created_at: string;
+}
 
 interface ShowShiftProps {
     shift: Shift;
+    orders: ShiftOrder[];
     stats: {
         total_orders: number;
         completed_orders: number;
         cancelled_orders: number;
         total_sales: number;
-        payment_breakdown: {
-            cash: number;
-            card: number;
-            transfer: number;
-            qris: number;
-            other: number;
-        };
+        payment_breakdown: Record<string, number>;
+        cash_sales: number;
+        cash_in: number;
+        cash_out: number;
+        expected_cash: number;
     };
 }
 
-const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-    }).format(amount);
-};
+const methodColors: Record<string, string> = { cash: '#10b981', qris: '#6366f1', card: '#f59e0b', transfer: '#06b6d4', other: '#94a3b8' };
 
-const formatDate = (date: string) => {
-    return new Date(date).toLocaleDateString('id-ID', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    });
-};
+export default function ShowShift({ shift, orders, stats }: ShowShiftProps) {
+    const now = useNow(30_000);
+    const isOpen = shift.status === 'open';
+    const counted = shift.closing_cash !== null && shift.closing_cash !== undefined ? Number(shift.closing_cash) : null;
 
-export default function ShowShift({ shift, stats }: ShowShiftProps) {
+    const breakdown: DonutDatum[] = Object.entries(stats.payment_breakdown)
+        .filter(([, v]) => v > 0)
+        .map(([k, v]) => ({ label: paymentMethodLabel[k] ?? k, value: v, color: methodColors[k] ?? methodColors.other }));
+    const breakdownTotal = breakdown.reduce((s, d) => s + d.value, 0);
+
     const cashLogColumns = [
         {
             key: 'type',
             header: 'Tipe',
             render: (log: CashDrawerLog) => (
                 <Badge variant={log.type === 'cash_in' ? 'success' : 'danger'}>
-                    {log.type === 'cash_in' ? 'Masuk' : 'Keluar'}
+                    {log.type === 'cash_in' ? 'Kas masuk' : 'Kas keluar'}
                 </Badge>
             ),
         },
         {
             key: 'amount',
             header: 'Jumlah',
-            render: (log: CashDrawerLog) => formatCurrency(log.amount),
+            render: (log: CashDrawerLog) => (
+                <span className="font-semibold tabular-nums" style={{ color: log.type === 'cash_in' ? 'var(--color-success-500)' : 'var(--color-danger-500)' }}>
+                    {log.type === 'cash_in' ? '+' : '−'}
+                    {formatCurrency(log.amount)}
+                </span>
+            ),
+        },
+        { key: 'reason', header: 'Alasan', render: (log: CashDrawerLog) => log.reason },
+        { key: 'user', header: 'Oleh', render: (log: CashDrawerLog) => log.user?.name || '—' },
+        { key: 'time', header: 'Waktu', render: (log: CashDrawerLog) => <span className="text-sm text-muted">{formatDateTime(log.created_at)}</span> },
+    ];
+
+    const orderColumns = [
+        {
+            key: 'order',
+            header: 'Order',
+            render: (o: ShiftOrder) => (
+                <div>
+                    <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {o.order_number}
+                    </p>
+                    <p className="text-xs text-muted">{timeAgo(o.created_at)}</p>
+                </div>
+            ),
         },
         {
-            key: 'reason',
-            header: 'Alasan',
-            render: (log: CashDrawerLog) => log.reason,
+            key: 'method',
+            header: 'Bayar',
+            render: (o: ShiftOrder) => <span className="text-sm">{o.methods.map((m) => paymentMethodLabel[m] ?? m).join(' + ') || '—'}</span>,
         },
         {
-            key: 'user',
-            header: 'Oleh',
-            render: (log: CashDrawerLog) => log.user?.name || '-',
+            key: 'status',
+            header: 'Status',
+            render: (o: ShiftOrder) => {
+                const s = orderStatusMeta[o.status] ?? { label: o.status, variant: 'neutral' as const };
+                const p = paymentStatusMeta[o.payment_status] ?? { label: o.payment_status, variant: 'neutral' as const };
+                return (
+                    <div className="flex flex-wrap gap-1">
+                        <Badge variant={s.variant} dot>
+                            {s.label}
+                        </Badge>
+                        <Badge variant={p.variant}>{p.label}</Badge>
+                    </div>
+                );
+            },
+        },
+        {
+            key: 'total',
+            header: 'Total',
+            className: 'text-right',
+            render: (o: ShiftOrder) => <span className="font-bold tabular-nums">{formatCurrency(o.total)}</span>,
+        },
+        {
+            key: 'actions',
+            header: '',
+            className: 'text-right',
+            render: (o: ShiftOrder) => (
+                <Link href={`/orders/${o.id}`} onClick={(e) => e.stopPropagation()}>
+                    <Button variant="ghost" size="sm" className="btn-icon" aria-label={`Detail ${o.order_number}`}>
+                        <Eye size={16} />
+                    </Button>
+                </Link>
+            ),
         },
     ];
 
@@ -72,159 +130,133 @@ export default function ShowShift({ shift, stats }: ShowShiftProps) {
         <AuthenticatedLayout
             title={`Shift #${shift.id}`}
             header={
-                <div className="flex items-center gap-4">
-                    <Link href="/shifts">
-                        <Button variant="ghost" size="sm">
-                            <ArrowLeft size={18} />
-                        </Button>
-                    </Link>
-                    <div>
-                        <h1 className="page-title">Detail Shift</h1>
-                        <p className="page-subtitle">{shift.user?.name} - {formatDate(shift.opened_at)}</p>
-                    </div>
-                    <Badge variant={shift.status === 'open' ? 'success' : 'neutral'} className="ml-auto">
-                        {shift.status === 'open' ? 'Aktif' : 'Selesai'}
-                    </Badge>
-                </div>
+                <PageHeader
+                    icon={<Clock size={24} />}
+                    title={`Shift #${shift.id}`}
+                    subtitle={`${shift.user?.name ?? '—'} • ${formatDateTime(shift.opened_at)}${shift.closed_at ? ` → ${formatDateTime(shift.closed_at)}` : ''}`}
+                    actions={
+                        <>
+                            <Badge variant={isOpen ? 'success' : 'neutral'} dot>
+                                {isOpen ? 'Aktif' : 'Selesai'} • {formatDuration(shift.opened_at, shift.closed_at, now)}
+                            </Badge>
+                            <Link href="/shifts">
+                                <Button variant="secondary" leftIcon={<ArrowLeft size={18} />}>
+                                    Kembali
+                                </Button>
+                            </Link>
+                        </>
+                    }
+                />
             }
         >
             <Head title={`Shift #${shift.id}`} />
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Stats */}
-                <div className="lg:col-span-2 space-y-6">
-                    {/* Summary Cards */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                        <Card>
-                            <CardBody className="text-center">
-                                <p className="text-2xl font-bold text-primary-400">{stats.completed_orders}</p>
-                                <p className="text-sm text-muted">Transaksi</p>
-                            </CardBody>
-                        </Card>
-                        <Card>
-                            <CardBody className="text-center">
-                                <p className="text-2xl font-bold text-success-500">{formatCurrency(stats.total_sales)}</p>
-                                <p className="text-sm text-muted">Total Penjualan</p>
-                            </CardBody>
-                        </Card>
-                        <Card>
-                            <CardBody className="text-center">
-                                <p className="text-2xl font-bold">{formatCurrency(shift.opening_cash)}</p>
-                                <p className="text-sm text-muted">Kas Awal</p>
-                            </CardBody>
-                        </Card>
-                        <Card>
-                            <CardBody className="text-center">
-                                <p className="text-2xl font-bold">
-                                    {shift.closing_cash !== null && shift.closing_cash !== undefined
-                                        ? formatCurrency(shift.closing_cash)
-                                        : '-'}
-                                </p>
-                                <p className="text-sm text-muted">Kas Akhir</p>
-                            </CardBody>
-                        </Card>
-                    </div>
+            <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                <StatCard label="Penjualan" count={stats.total_sales} format={formatCurrency} icon={<CircleDollarSign size={22} />} iconColor="success" />
+                <StatCard label="Transaksi lunas" count={orders.filter((o) => o.payment_status === 'paid' && o.status !== 'cancelled').length} icon={<Receipt size={22} />} iconColor="primary" hint={stats.cancelled_orders > 0 ? `${stats.cancelled_orders} dibatalkan` : undefined} />
+                <StatCard label="Penjualan tunai" count={stats.cash_sales} format={formatCurrency} icon={<Banknote size={22} />} iconColor="warning" />
+                <StatCard label="Order total" count={stats.total_orders} icon={<ShoppingBag size={22} />} iconColor="primary" hint={`${stats.completed_orders} selesai`} />
+            </Stagger>
 
-                    {/* Payment Breakdown */}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Breakdown Pembayaran</CardTitle>
-                        </CardHeader>
-                        <CardBody>
-                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-                                <div className="flex items-center gap-3 p-3 bg-tertiary rounded-lg">
-                                    <Banknote className="text-success-500" size={24} />
-                                    <div>
-                                        <p className="text-xs text-muted">Cash</p>
-                                        <p className="font-semibold">{formatCurrency(stats.payment_breakdown.cash)}</p>
-                                    </div>
-                                </div>
-                                <div className="flex items-center gap-3 p-3 bg-tertiary rounded-lg">
-                                    <CreditCard className="text-primary-400" size={24} />
-                                    <div>
-                                        <p className="text-xs text-muted">Card</p>
-                                        <p className="font-semibold">{formatCurrency(stats.payment_breakdown.card)}</p>
-                                    </div>
-                                </div>
-                                <div className="flex items-center gap-3 p-3 bg-tertiary rounded-lg">
-                                    <Wallet className="text-warning-500" size={24} />
-                                    <div>
-                                        <p className="text-xs text-muted">Transfer</p>
-                                        <p className="font-semibold">{formatCurrency(stats.payment_breakdown.transfer)}</p>
-                                    </div>
-                                </div>
-                                <div className="flex items-center gap-3 p-3 bg-tertiary rounded-lg">
-                                    <QrCode className="text-secondary" size={24} />
-                                    <div>
-                                        <p className="text-xs text-muted">QRIS</p>
-                                        <p className="font-semibold">{formatCurrency(stats.payment_breakdown.qris)}</p>
-                                    </div>
-                                </div>
-                                <div className="flex items-center gap-3 p-3 bg-tertiary rounded-lg">
-                                    <Wallet className="text-muted" size={24} />
-                                    <div>
-                                        <p className="text-xs text-muted">Lainnya</p>
-                                        <p className="font-semibold">{formatCurrency(stats.payment_breakdown.other)}</p>
-                                    </div>
-                                </div>
-                            </div>
-                        </CardBody>
-                    </Card>
-
-                    {/* Cash Drawer Logs */}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Kas Masuk/Keluar</CardTitle>
-                        </CardHeader>
-                        <CardBody className="p-0">
-                            <Table
-                                columns={cashLogColumns}
-                                data={shift.cash_logs || []}
-                                keyExtractor={(log) => log.id}
-                                emptyMessage="Tidak ada kas masuk/keluar"
-                            />
-                        </CardBody>
-                    </Card>
-                </div>
-
-                {/* Sidebar */}
-                <div className="space-y-6">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Informasi Shift</CardTitle>
-                        </CardHeader>
-                        <CardBody className="space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+                <Card className="lg:col-span-2">
+                    <CardHeader>
+                        <CardTitle>
+                            <Scale size={18} className="title-icon" /> Rekonsiliasi kas laci
+                        </CardTitle>
+                        {!isOpen && <DifferenceBadge value={shift.cash_difference} />}
+                    </CardHeader>
+                    <CardBody>
+                        <dl className="recon">
                             <div>
-                                <p className="text-sm text-muted">Kasir</p>
-                                <p className="font-medium">{shift.user?.name}</p>
+                                <dt>Kas awal</dt>
+                                <dd>{formatCurrency(shift.opening_cash)}</dd>
+                            </div>
+                            <div className="is-plus">
+                                <dt>
+                                    <ArrowUpCircle size={14} /> Penjualan tunai
+                                </dt>
+                                <dd>+{formatCurrency(stats.cash_sales)}</dd>
+                            </div>
+                            <div className="is-plus">
+                                <dt>
+                                    <ArrowUpCircle size={14} /> Kas masuk
+                                </dt>
+                                <dd>{stats.cash_in > 0 ? '+' : ''}{formatCurrency(stats.cash_in)}</dd>
+                            </div>
+                            <div className="is-minus">
+                                <dt>
+                                    <ArrowDownCircle size={14} /> Kas keluar
+                                </dt>
+                                <dd>{stats.cash_out > 0 ? '−' : ''}{formatCurrency(stats.cash_out)}</dd>
+                            </div>
+                            <div className="is-total">
+                                <dt>Seharusnya di laci</dt>
+                                <dd>{formatCurrency(stats.expected_cash)}</dd>
                             </div>
                             <div>
-                                <p className="text-sm text-muted">Dibuka</p>
-                                <p className="font-medium">{formatDate(shift.opened_at)}</p>
+                                <dt>Dihitung kasir</dt>
+                                <dd>{counted === null ? 'Belum ditutup' : formatCurrency(counted)}</dd>
                             </div>
-                            {shift.closed_at && (
-                                <div>
-                                    <p className="text-sm text-muted">Ditutup</p>
-                                    <p className="font-medium">{formatDate(shift.closed_at)}</p>
+                            {counted !== null && (
+                                <div className={Math.abs(counted - stats.expected_cash) < 1 ? 'is-ok' : 'is-diff'}>
+                                    <dt>Selisih</dt>
+                                    <dd>{Math.abs(counted - stats.expected_cash) < 1 ? 'Sesuai' : `${counted - stats.expected_cash > 0 ? '+' : '−'}${formatCurrency(Math.abs(counted - stats.expected_cash))}`}</dd>
                                 </div>
                             )}
-                            {shift.cash_difference !== null && shift.cash_difference !== undefined && (
-                                <div>
-                                    <p className="text-sm text-muted">Selisih Kas</p>
-                                    <p className={`font-medium ${shift.cash_difference >= 0 ? 'text-success-500' : 'text-danger-500'}`}>
-                                        {formatCurrency(shift.cash_difference)}
-                                    </p>
-                                </div>
-                            )}
-                            {shift.notes && (
-                                <div>
-                                    <p className="text-sm text-muted">Catatan</p>
-                                    <p>{shift.notes}</p>
-                                </div>
-                            )}
-                        </CardBody>
-                    </Card>
-                </div>
+                        </dl>
+                        {shift.notes && <p className="recon-note">“{shift.notes}”</p>}
+                    </CardBody>
+                </Card>
+
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Metode pembayaran</CardTitle>
+                    </CardHeader>
+                    <CardBody>
+                        {breakdown.length === 0 ? (
+                            <p className="text-sm text-muted">Belum ada pembayaran.</p>
+                        ) : (
+                            <div className="report-donut" style={{ gap: 18 }}>
+                                <DonutChart data={breakdown} size={150} thickness={18} centerLabel={formatCurrencyCompact(breakdownTotal)} centerSub="diterima" />
+                                <ul className="report-legend" style={{ minWidth: 150 }}>
+                                    {breakdown.map((d) => (
+                                        <li key={d.label}>
+                                            <i style={{ background: d.color }} />
+                                            <span>{d.label}</span>
+                                            <strong>{formatCurrency(d.value)}</strong>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                    </CardBody>
+                </Card>
+            </div>
+
+            <div className="grid grid-cols-1 gap-6">
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Kas masuk / keluar</CardTitle>
+                    </CardHeader>
+                    <CardBody className="p-0">
+                        <Table columns={cashLogColumns} data={shift.cash_logs || []} keyExtractor={(log) => log.id} emptyMessage="Tidak ada kas masuk / keluar" />
+                    </CardBody>
+                </Card>
+
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Order dalam shift ini</CardTitle>
+                        <span className="text-sm text-muted">{orders.length} order</span>
+                    </CardHeader>
+                    <CardBody className="p-0">
+                        {orders.length === 0 ? (
+                            <EmptyState icon={<Receipt size={28} />} title="Belum ada order" description="Order yang dibuat selama shift ini akan muncul di sini." />
+                        ) : (
+                            <Table columns={orderColumns} data={orders} keyExtractor={(o) => o.id} onRowClick={(o) => router.visit(`/orders/${o.id}`)} />
+                        )}
+                    </CardBody>
+                </Card>
             </div>
         </AuthenticatedLayout>
     );

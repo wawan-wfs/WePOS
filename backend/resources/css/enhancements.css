@@ -1654,3 +1654,81 @@ a.ops-tile:hover { transform: translateY(-2px); border-color: var(--border-secon
 /* Safety net: decorative overflow (glows, hidden tooltips) must never create a horizontal scrollbar */
 .main-content { min-width: 0; overflow-x: clip; }
 .kds { overflow-x: clip; }
+
+/* ============================================
+   Shift reconciliation
+   ============================================ */
+.recon { display: grid; gap: 2px; }
+.recon > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 12px; font-size: var(--font-size-sm); border-radius: 10px; }
+.recon > div:nth-child(odd) { background: color-mix(in srgb, var(--bg-tertiary) 55%, transparent); }
+.recon dt { display: inline-flex; align-items: center; gap: 8px; color: var(--text-secondary); }
+.recon dd { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.recon .is-plus dt svg, .recon .is-plus dd { color: var(--color-success-500); }
+.recon .is-minus dt svg, .recon .is-minus dd { color: var(--color-danger-500); }
+.recon .is-total { margin-top: 6px; border-top: 1px dashed var(--border-secondary); border-radius: 0; background: transparent !important; }
+.recon .is-total dt { font-weight: 700; color: var(--text-primary); }
+.recon .is-total dd { font-size: 1.25rem; font-weight: 800; color: var(--color-primary-400); }
+.recon .is-ok { background: rgba(16, 185, 129, 0.12) !important; }
+.recon .is-ok dd { color: var(--color-success-500); }
+.recon .is-diff { background: rgba(239, 68, 68, 0.12) !important; }
+.recon .is-diff dd { color: var(--color-danger-500); }
+.recon-note { margin-top: 14px; padding: 12px 14px; font-size: var(--font-size-sm); font-style: italic; color: var(--text-secondary); background: var(--bg-tertiary); border-radius: 12px; }
+
+/* ============================================
+   Loyalty tiers + customers
+   ============================================ */
+.tier-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; border-radius: 9999px; white-space: nowrap; }
+.tier-badge.tier-md { padding: 4px 12px; font-size: 13px; gap: 6px; }
+.tier-bronze { color: #d98a4b; background: rgba(205, 124, 50, 0.16); }
+.tier-silver { color: #cbd5e1; background: rgba(148, 163, 184, 0.2); }
+.tier-gold { color: #fbbf24; background: rgba(245, 158, 11, 0.18); }
+.tier-platinum { color: #c4b5fd; background: rgba(168, 85, 247, 0.2); box-shadow: 0 0 14px rgba(168, 85, 247, 0.25); }
+[data-theme='light'] .tier-bronze { color: #9a5a22; }
+[data-theme='light'] .tier-silver { color: #475569; }
+[data-theme='light'] .tier-gold { color: #b45309; }
+[data-theme='light'] .tier-platinum { color: #6d28d9; }
+
+.cust-name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.cust-contact { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 2px; font-size: 12px; color: var(--text-muted); }
+.cust-contact span { display: inline-flex; align-items: center; gap: 4px; }
+
+.loyalty-card { position: relative; overflow: hidden; padding: 24px; color: #fff; border-radius: 20px; background: linear-gradient(135deg, #1e1b4b 0%, #312e81 52%, #5b21b6 100%); box-shadow: 0 18px 40px rgba(76, 29, 149, 0.35); }
+.loyalty-card::before, .loyalty-card::after { content: ''; position: absolute; border-radius: 9999px; pointer-events: none; }
+.loyalty-card::before { width: 260px; height: 260px; right: -80px; top: -110px; background: radial-gradient(circle, rgba(255, 255, 255, 0.18), transparent 70%); }
+.loyalty-card::after { width: 200px; height: 200px; left: -60px; bottom: -120px; background: radial-gradient(circle, rgba(245, 158, 11, 0.25), transparent 70%); }
+.loyalty-card > * { position: relative; z-index: 1; }
+.loyalty-top { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.loyalty-points { display: flex; align-items: center; gap: 10px; font-size: 2.6rem; line-height: 1; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.loyalty-points svg { color: #fbbf24; filter: drop-shadow(0 0 10px rgba(251, 191, 36, 0.6)); }
+.loyalty-label { font-size: 13px; color: rgba(255, 255, 255, 0.7); margin-bottom: 6px; }
+.loyalty-actions { display: flex; gap: 8px; }
+.loyalty-actions button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; font-size: 13px; font-weight: 600; color: #fff; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 12px; cursor: pointer; transition: background 150ms, transform 150ms; }
+.loyalty-actions button:hover { background: rgba(255, 255, 255, 0.22); transform: translateY(-1px); }
+.loyalty-progress { margin-top: 24px; }
+.loyalty-progress-head { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px; color: rgba(255, 255, 255, 0.75); }
+.loyalty-bar { height: 8px; overflow: hidden; background: rgba(255, 255, 255, 0.18); border-radius: 9999px; }
+.loyalty-bar i { display: block; height: 100%; border-radius: 9999px; background: linear-gradient(90deg, #f59e0b, #fde047); transform-origin: left; animation: wp-bar-grow-x 900ms var(--ease-out-expo) both; }
+.fav-list { display: grid; gap: 10px; }
+.fav-item { display: flex; align-items: center; gap: 10px; font-size: var(--font-size-sm); }
+.fav-item > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
+.fav-item small { color: var(--text-muted); }
+.points-log { display: grid; gap: 8px; }
+.points-log-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; font-size: var(--font-size-sm); background: var(--bg-tertiary); border-radius: 12px; }
+.points-log-item small { display: block; color: var(--text-muted); font-size: 11px; }
+.points-log-item strong { font-variant-numeric: tabular-nums; }
+.points-log-item .is-plus { color: var(--color-success-500); }
+.points-log-item .is-minus { color: var(--color-danger-500); }
+.contact-row { display: flex; align-items: center; gap: 12px; }
+.contact-row .icon-tile { width: 36px; height: 36px; }
+.contact-row small { display: block; font-size: 11px; color: var(--text-muted); }
+.contact-row p { font-weight: 500; word-break: break-word; }
+.fav-item { position: relative; padding-bottom: 8px; }
+.fav-bar { position: absolute; left: 0; bottom: 0; height: 3px; max-width: 100%; border-radius: 9999px; background: linear-gradient(90deg, var(--color-primary-500), var(--color-primary-300)); opacity: 0.7; transform-origin: left; animation: wp-bar-grow-x 800ms var(--ease-out-expo) both; }
+.loyalty-card .loyalty-points { color: #fff; }
+.loyalty-card .loyalty-label, .loyalty-card .loyalty-progress-head { color: rgba(255, 255, 255, 0.72); }
+
+/* Expenses */
+.icon-tile-danger { background: rgba(239, 68, 68, 0.15); color: var(--color-danger-500); }
+.cat-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: 12px; font-weight: 600; color: var(--c, var(--text-secondary)); background: color-mix(in srgb, var(--c, #94a3b8) 16%, transparent); border-radius: 9999px; white-space: nowrap; }
+.cat-pill::before { content: ''; width: 6px; height: 6px; border-radius: 9999px; background: var(--c, #94a3b8); }
+.expense-split { display: flex; align-items: center; gap: 32px; flex-wrap: wrap; justify-content: center; }

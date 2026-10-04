@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ActivityLog;
 use App\Models\Customer;
 use App\Models\Order;
 use App\Services\ActivityLogger;
+use App\Support\SqlDate;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -58,6 +61,14 @@ class CustomerController extends Controller
 
         $customers = $query->paginate(20)->withQueryString();
 
+        $points = Customer::where('store_id', $user->store_id)->pluck('loyalty_points');
+        $tierCounts = [
+            'bronze' => $points->filter(fn ($p) => $p < 1000)->count(),
+            'silver' => $points->filter(fn ($p) => $p >= 1000 && $p < 5000)->count(),
+            'gold' => $points->filter(fn ($p) => $p >= 5000 && $p < 10000)->count(),
+            'platinum' => $points->filter(fn ($p) => $p >= 10000)->count(),
+        ];
+
         // Stats
         $stats = [
             'total' => Customer::where('store_id', $user->store_id)->count(),
@@ -68,10 +79,14 @@ class CustomerController extends Controller
             'top_spender' => Customer::where('store_id', $user->store_id)
                 ->orderByDesc('total_spent')
                 ->first()?->name ?? '-',
+            'repeat_rate' => $points->count() > 0
+                ? (int) round(Customer::where('store_id', $user->store_id)->where('total_transactions', '>', 1)->count() / $points->count() * 100)
+                : 0,
         ];
 
         return Inertia::render('Customers/Index', [
             'customers' => $customers,
+            'tierCounts' => $tierCounts,
             'stats' => $stats,
             'filters' => [
                 'search' => $request->get('search', ''),
@@ -120,26 +135,40 @@ class CustomerController extends Controller
             abort(403);
         }
 
-        // Get recent orders
-        $recentOrders = Order::where('customer_id', $customer->id)
-            ->orderBy('created_at', 'desc')
-            ->limit(10)
-            ->get();
+        $orders = fn () => Order::where('customer_id', $customer->id)->where('store_id', $user->store_id);
 
-        // Get purchase stats
+        $recentOrders = $orders()
+            ->withCount('items')
+            ->orderByDesc('created_at')
+            ->limit(10)
+            ->get(['id', 'order_number', 'total', 'status', 'payment_status', 'order_type', 'created_at']);
+
+        // Spend per month over the last 6 months (revenue orders only)
+        $from = now()->subMonths(5)->startOfMonth();
+        $spendRows = $orders()->revenue()->where('created_at', '>=', $from)
+            ->selectRaw(SqlDate::month('created_at').' as bucket, SUM(total) as total, COUNT(*) as orders')
+            ->groupBy('bucket')->get()->keyBy('bucket');
+        $monthlySpend = collect(range(5, 0))->map(function ($i) use ($spendRows) {
+            $d = now()->subMonths($i)->startOfMonth();
+            $row = $spendRows->get($d->format('Y-m'));
+
+            return [
+                'label' => $d->locale('id')->translatedFormat('M'),
+                'value' => (float) ($row->total ?? 0),
+                'sub' => (int) ($row->orders ?? 0).' order',
+            ];
+        })->values();
+
         $purchaseStats = [
-            'avg_order' => Order::where('customer_id', $customer->id)
-                ->where('status', 'completed')
-                ->avg('total') ?? 0,
-            'last_visit' => Order::where('customer_id', $customer->id)
-                ->orderBy('created_at', 'desc')
-                ->first()?->created_at,
-            'favorite_items' => \DB::table('order_items')
+            'avg_order' => (float) ($orders()->revenue()->avg('total') ?? 0),
+            'last_visit' => $orders()->revenue()->latest()->first()?->created_at,
+            'first_visit' => $orders()->revenue()->oldest()->first()?->created_at,
+            'favorite_items' => DB::table('order_items')
                 ->join('orders', 'order_items.order_id', '=', 'orders.id')
                 ->where('orders.customer_id', $customer->id)
                 ->where('orders.payment_status', 'paid')
                 ->where('orders.status', '!=', 'cancelled')
-                ->select('order_items.name', \DB::raw('SUM(order_items.quantity) as qty'))
+                ->select('order_items.name', DB::raw('SUM(order_items.quantity) as qty'))
                 ->groupBy('order_items.product_id', 'order_items.name')
                 ->orderByDesc('qty')
                 ->limit(5)
@@ -147,10 +176,29 @@ class CustomerController extends Controller
                 ->map(fn ($r) => ['name' => $r->name, 'qty' => (int) $r->qty]),
         ];
 
+        // Manual points movements (add / redeem) from the activity trail
+        $pointsLog = ActivityLog::where('store_id', $user->store_id)
+            ->where('subject_type', 'Customer')
+            ->where('subject_id', $customer->id)
+            ->whereIn('action', ['points_added', 'points_redeemed'])
+            ->latest()
+            ->limit(8)
+            ->get()
+            ->map(fn ($l) => [
+                'id' => $l->id,
+                'action' => $l->action,
+                'points' => (int) ($l->properties['points'] ?? 0),
+                'reason' => $l->properties['reason'] ?? null,
+                'created_at' => $l->created_at->toISOString(),
+            ]);
+
         return Inertia::render('Customers/Show', [
             'customer' => $customer,
             'recentOrders' => $recentOrders,
             'purchaseStats' => $purchaseStats,
+            'monthlySpend' => $monthlySpend,
+            'pointsLog' => $pointsLog,
+            'pointsPerRupiah' => (int) ($user->store?->settings['loyalty_idr_per_point'] ?? 1000),
         ]);
     }
 

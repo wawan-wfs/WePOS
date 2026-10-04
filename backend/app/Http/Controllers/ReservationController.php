@@ -73,7 +73,8 @@ class ReservationController extends Controller
         $from = $center->copy()->subDays(3)->startOfDay();
         $to = $center->copy()->addDays(3)->startOfDay();
         $counts = Reservation::where('store_id', $user->store_id)
-            ->whereBetween('date', [$from->format('Y-m-d'), $to->format('Y-m-d')])
+            ->whereDate('date', '>=', $from->format('Y-m-d'))
+            ->whereDate('date', '<=', $to->format('Y-m-d'))
             ->whereIn('status', ['pending', 'confirmed'])
             ->get(['date'])
             ->groupBy(fn ($r) => $r->date->format('Y-m-d'))

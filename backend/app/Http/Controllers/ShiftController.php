@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Notification;
+use App\Models\Order;
 use App\Models\Shift;
 use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
@@ -39,20 +40,28 @@ class ShiftController extends Controller
             $query->whereDate('opened_at', '<=', $to);
         }
 
-        $shifts = $query->orderBy('opened_at', 'desc')
+        // total_sales is only persisted when a shift closes — compute live figures so open shifts aren't shown as zero
+        $shifts = $query
+            ->withSum(['orders as live_sales' => fn ($q) => $q->revenue()], 'total')
+            ->withCount(['orders as live_transactions' => fn ($q) => $q->revenue()])
+            ->orderBy('opened_at', 'desc')
             ->paginate(20)
-            ->withQueryString();
+            ->withQueryString()
+            ->through(function (Shift $shift) {
+                $shift->total_sales = (float) ($shift->live_sales ?? 0);
+                $shift->total_transactions = (int) $shift->live_transactions;
 
-        // Stats
+                return $shift;
+            });
+
+        $storeShifts = fn () => Shift::where('store_id', $user->store_id);
         $stats = [
-            'total_shifts' => Shift::where('store_id', $user->store_id)->count(),
-            'active_shifts' => Shift::where('store_id', $user->store_id)->where('status', 'open')->count(),
-            'total_sales_today' => Shift::where('store_id', $user->store_id)
-                ->whereDate('opened_at', today())
-                ->sum('total_sales'),
-            'avg_sales_per_shift' => Shift::where('store_id', $user->store_id)
-                ->where('status', 'closed')
-                ->avg('total_sales') ?? 0,
+            'total_shifts' => $storeShifts()->count(),
+            'active_shifts' => $storeShifts()->where('status', 'open')->count(),
+            'total_sales_today' => (float) Order::where('store_id', $user->store_id)->revenue()->whereDate('created_at', today())->sum('total'),
+            'avg_sales_per_shift' => (float) ($storeShifts()->where('status', 'closed')->avg('total_sales') ?? 0),
+            'cash_difference_30d' => (float) $storeShifts()->where('status', 'closed')->where('closed_at', '>=', now()->subDays(30))->sum('cash_difference'),
+            'mismatched_30d' => $storeShifts()->where('status', 'closed')->where('closed_at', '>=', now()->subDays(30))->where('cash_difference', '!=', 0)->count(),
         ];
 
         return Inertia::render('Shifts/Index', [
@@ -239,9 +248,29 @@ class ShiftController extends Controller
             }
         }
 
+        // Cash drawer reconciliation, always computed live (an open shift has no stored expected_cash yet)
+        $stats['cash_sales'] = $shift->cashSales();
+        $stats['cash_in'] = (float) $shift->cashLogs->where('type', 'cash_in')->sum('amount');
+        $stats['cash_out'] = (float) $shift->cashLogs->where('type', 'cash_out')->sum('amount');
+        $stats['expected_cash'] = $shift->calculateExpectedCash();
+
+        // Slim order list for the page; the full relation (items, payments) is not sent to the browser
+        $orders = $shift->orders->map(fn ($o) => [
+            'id' => $o->id,
+            'order_number' => $o->order_number,
+            'total' => (float) $o->total,
+            'status' => $o->status,
+            'payment_status' => $o->payment_status,
+            'order_type' => $o->order_type,
+            'methods' => $o->payments->pluck('payment_method')->unique()->values(),
+            'created_at' => $o->created_at->toISOString(),
+        ])->values();
+        $shift->unsetRelation('orders');
+
         return Inertia::render('Shifts/Show', [
             'shift' => $shift,
             'stats' => $stats,
+            'orders' => $orders,
         ]);
     }
 

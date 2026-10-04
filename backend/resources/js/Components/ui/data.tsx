@@ -37,8 +37,8 @@ interface StatCardProps {
     label: string;
     /** Static display value. Ignored when `count` is provided. */
     value?: string | number;
-    /** Numeric value that counts up on mount / change. */
-    count?: number;
+    /** Numeric value that counts up on mount / change (numeric strings — Laravel decimals — are coerced). */
+    count?: number | string;
     /** Formatter for `count` (default: id-ID number). */
     format?: (n: number) => string;
     change?: {
@@ -81,6 +81,7 @@ export const StatCard: React.FC<StatCardProps> = ({
         danger: 'var(--color-danger-500)',
     };
 
+    const numeric = count === undefined || count === null || count === '' || !Number.isFinite(Number(count)) ? null : Number(count);
     const ChangeIcon = change?.type === 'up' ? ArrowUpRight : change?.type === 'down' ? ArrowDownRight : Minus;
 
     return (
@@ -89,7 +90,7 @@ export const StatCard: React.FC<StatCardProps> = ({
                 {icon && <div className={cn('stat-icon', iconColors[iconColor])}>{icon}</div>}
                 <div className="stat-content">
                     <p className="stat-label">{label}</p>
-                    <p className="stat-value">{typeof count === 'number' ? <AnimatedNumber value={count} format={format} /> : value}</p>
+                    <p className="stat-value">{numeric !== null ? <AnimatedNumber value={numeric} format={format} /> : value}</p>
                 </div>
             </div>
             {(change || hint || (sparkline && sparkline.length > 1)) && (

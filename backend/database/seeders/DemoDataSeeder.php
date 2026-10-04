@@ -199,7 +199,7 @@ class DemoDataSeeder extends Seeder
 
         foreach ($names as $i => $name) {
             $first = strtolower(explode(' ', $name)[0]);
-            Customer::updateOrCreate(
+            $customer = Customer::updateOrCreate(
                 ['store_id' => $this->store->id, 'phone' => '0812345670'.str_pad((string) ($i + 1), 2, '0', STR_PAD_LEFT)],
                 [
                     'name' => $name,
@@ -208,6 +208,8 @@ class DemoDataSeeder extends Seeder
                     'birthday' => Carbon::create(1988 + ($i % 12), 1 + ($i % 12), 1 + ($i * 3 % 27))->toDateString(),
                 ]
             );
+            // Spread sign-ups over the last ~5 months so "new this month" and "member since" look real
+            Customer::whereKey($customer->id)->update(['created_at' => now()->subDays(12 + (($i * 29) % 150))->setTime(10, 0)]);
         }
     }
 
@@ -353,7 +355,7 @@ class DemoDataSeeder extends Seeder
                 $plan[] = [
                     'at' => $at, 'lines' => $lines, 'subtotal' => $subtotal, 'discount_id' => $discountId,
                     'discount_amount' => $discountAmount, 'total' => $total, 'outcome' => $outcome, 'type' => $type,
-                    'method' => $method, 'customer' => mt_rand(1, 100) <= 60 ? $customers[mt_rand(0, count($customers) - 1)] : null,
+                    'method' => $method, 'customer' => mt_rand(1, 100) <= 60 ? $customers[min(count($customers) - 1, (int) floor(count($customers) * (mt_rand() / (mt_getrandmax() + 1)) ** 2.6))] : null,
                     'table' => $type === 'dine_in' ? 'Meja '.mt_rand(1, 15) : null,
                     'user' => $weekend && mt_rand(0, 1) ? $manager->id : $cashier->id,
                     'day' => $day,

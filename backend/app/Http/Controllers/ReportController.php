@@ -37,7 +37,8 @@ class ReportController extends Controller
                 ->sum('order_items.quantity');
 
             $expenses = (float) Expense::where('store_id', $storeId)
-                ->whereBetween('date', [$start->toDateString(), $end->toDateString()])
+                ->whereDate('date', '>=', $start->toDateString())
+                ->whereDate('date', '<=', $end->toDateString())
                 ->sum('amount');
 
             return [
