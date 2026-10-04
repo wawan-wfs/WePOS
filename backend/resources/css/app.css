@@ -2788,7 +2788,8 @@ a:hover {
 }
 
 @media (max-width: 768px) {
-    .grid-cols-2 {
+    /* grids that opt in to a breakpoint (sm:/lg:) keep their 2 mobile columns */
+    .grid-cols-2:not([class*='sm:grid-cols-']):not([class*='lg:grid-cols-']) {
         grid-template-columns: 1fr;
     }
 

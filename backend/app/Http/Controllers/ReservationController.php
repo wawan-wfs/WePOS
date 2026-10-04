@@ -19,7 +19,12 @@ class ReservationController extends Controller
     public function index(Request $request): Response
     {
         $user = $request->user();
-        $date = $request->get('date', today()->format('Y-m-d'));
+        $date = $request->query('date');
+        try {
+            $date = $date ? Carbon::parse($date)->format('Y-m-d') : today()->format('Y-m-d');
+        } catch (\Throwable) {
+            $date = today()->format('Y-m-d');
+        }
 
         $reservations = Reservation::where('store_id', $user->store_id)
             ->whereDate('date', $date)
@@ -32,6 +37,7 @@ class ReservationController extends Controller
                 'customer_phone' => $r->customer_phone,
                 'date' => $r->date->format('Y-m-d'),
                 'time' => $r->time->format('H:i'),
+                'end_time' => $r->time->copy()->addHours((int) ($r->duration ?: 2))->format('H:i'),
                 'duration' => $r->duration,
                 'party_size' => $r->party_size,
                 'table_id' => $r->table_id,
@@ -53,13 +59,37 @@ class ReservationController extends Controller
             $timeSlots[] = sprintf('%02d:30', $h);
         }
 
-        // Stats
+        // Stats (cancelled / no-show bookings do not occupy anything)
+        $live = $reservations->whereIn('status', ['pending', 'confirmed', 'completed']);
         $stats = [
-            'today' => $reservations->count(),
+            'today' => $live->count(),
             'pending' => $reservations->where('status', 'pending')->count(),
             'confirmed' => $reservations->where('status', 'confirmed')->count(),
-            'total_guests' => $reservations->sum('party_size'),
+            'total_guests' => $live->sum('party_size'),
         ];
+
+        // Booking counts for a 7-day strip centred on the selected date
+        $center = Carbon::parse($date);
+        $from = $center->copy()->subDays(3)->startOfDay();
+        $to = $center->copy()->addDays(3)->startOfDay();
+        $counts = Reservation::where('store_id', $user->store_id)
+            ->whereBetween('date', [$from->format('Y-m-d'), $to->format('Y-m-d')])
+            ->whereIn('status', ['pending', 'confirmed'])
+            ->get(['date'])
+            ->groupBy(fn ($r) => $r->date->format('Y-m-d'))
+            ->map->count();
+
+        $strip = collect(range(0, 6))->map(function ($i) use ($from, $counts) {
+            $d = $from->copy()->addDays($i);
+
+            return [
+                'date' => $d->format('Y-m-d'),
+                'day' => $d->locale('id')->translatedFormat('D'),
+                'dom' => $d->format('j'),
+                'count' => (int) ($counts[$d->format('Y-m-d')] ?? 0),
+                'is_today' => $d->isToday(),
+            ];
+        })->values();
 
         return Inertia::render('Reservations/Index', [
             'reservations' => $reservations,
@@ -67,6 +97,7 @@ class ReservationController extends Controller
             'timeSlots' => $timeSlots,
             'selectedDate' => $date,
             'stats' => $stats,
+            'strip' => $strip,
         ]);
     }
 
@@ -160,6 +191,8 @@ class ReservationController extends Controller
 
         $reservation->update(['status' => $validated['status']]);
 
+        ActivityLogger::log('reservation', 'status', "Reservasi {$reservation->customer_name} → {$validated['status']}", $reservation, [], $request->user());
+
         return back()->with('success', 'Status reservasi diperbarui.');
     }
 
@@ -171,6 +204,8 @@ class ReservationController extends Controller
         abort_unless($reservation->store_id === $request->user()->store_id, 403);
 
         $reservation->cancel();
+
+        ActivityLogger::log('reservation', 'cancelled', "Reservasi {$reservation->customer_name} dibatalkan", $reservation, [], $request->user());
 
         return back()->with('success', 'Reservasi dibatalkan.');
     }
