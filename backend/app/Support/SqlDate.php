@@ -39,4 +39,14 @@ class SqlDate
             default => "HOUR({$column})",
         };
     }
+
+    /** Day of week as an integer expression: 0 = Sunday … 6 = Saturday */
+    public static function weekday(string $column): string
+    {
+        return match (DB::getDriverName()) {
+            'sqlite' => "CAST(strftime('%w', {$column}) AS INTEGER)",
+            'pgsql' => "EXTRACT(DOW FROM {$column})::int",
+            default => "(DAYOFWEEK({$column}) - 1)",
+        };
+    }
 }

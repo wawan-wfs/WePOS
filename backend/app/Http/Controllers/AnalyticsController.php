@@ -59,10 +59,11 @@ class AnalyticsController extends Controller
                 'revenue' => (float) $item->revenue,
             ]);
 
-        // ---- Sales by hour (today), 08:00–22:00 ----
+        // ---- Sales by hour over the last 30 days, 08:00–22:00 (today alone is too sparse early in the day) ----
+        $window = today()->subDays(29);
         $hourly = Order::where('store_id', $storeId)
             ->revenue()
-            ->whereDate('created_at', today())
+            ->where('created_at', '>=', $window)
             ->selectRaw(SqlDate::hour('created_at').' as h, COUNT(*) as orders, SUM(total) as revenue')
             ->groupBy('h')
             ->get()
@@ -77,6 +78,34 @@ class AnalyticsController extends Controller
                 'revenue' => (float) ($row->revenue ?? 0),
             ];
         }
+
+        // ---- Weekday × hour heatmap (order counts, last 30 days). Rows 0 = Monday … 6 = Sunday ----
+        $cells = Order::where('store_id', $storeId)
+            ->revenue()
+            ->where('created_at', '>=', $window)
+            ->selectRaw(SqlDate::weekday('created_at').' as d, '.SqlDate::hour('created_at').' as h, COUNT(*) as orders')
+            ->groupBy('d', 'h')
+            ->get();
+
+        $heatmap = array_fill(0, 7, array_fill(0, 15, 0));
+        foreach ($cells as $cell) {
+            $row = ((int) $cell->d + 6) % 7; // shift so Monday is first
+            $col = (int) $cell->h - 8;
+            if ($col >= 0 && $col < 15) {
+                $heatmap[$row][$col] = (int) $cell->orders;
+            }
+        }
+
+        // ---- Headline: last 30 days vs the 30 before ----
+        $window30 = fn ($from, $to) => Order::where('store_id', $storeId)->revenue()->whereBetween('created_at', [$from, $to]);
+        $cur = $window30($window, now());
+        $prev = $window30($window->copy()->subDays(30), $window->copy()->subSecond());
+        $headline = [
+            'revenue' => (float) (clone $cur)->sum('total'),
+            'orders' => (clone $cur)->count(),
+            'previous_revenue' => (float) (clone $prev)->sum('total'),
+            'previous_orders' => (clone $prev)->count(),
+        ];
 
         // ---- Sales by category ----
         $categoryRows = DB::table('order_items')
@@ -105,7 +134,7 @@ class AnalyticsController extends Controller
             ->orderByDesc('amount')
             ->get()
             ->map(fn ($item) => [
-                'method' => ucfirst($item->payment_method),
+                'method' => $item->payment_method,
                 'count' => (int) $item->count,
                 'amount' => (float) $item->amount,
             ]);
@@ -145,6 +174,8 @@ class AnalyticsController extends Controller
             'revenueTrend' => $revenueTrend,
             'topProducts' => $topProducts,
             'salesByHour' => $salesByHour,
+            'heatmap' => $heatmap,
+            'headline' => $headline,
             'salesByCategory' => $salesByCategory,
             'paymentMethods' => $paymentMethods,
             'customerInsights' => $customerInsights,

@@ -1,13 +1,17 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Head } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardHeader, CardTitle, CardBody, Badge } from '@/Components/ui';
-import { BarChart3, TrendingUp, Users, Clock, ShoppingCart, CreditCard, Package, Star } from 'lucide-react';
+import { Avatar, BarChart, BarRow, Card, CardBody, CardHeader, CardTitle, DonutChart, EmptyState, PageHeader, Stagger, StatCard } from '@/Components/ui';
+import type { DonutDatum } from '@/Components/ui/charts';
+import { Activity, BarChart3, CircleDollarSign, Clock, CreditCard, Crown, Layers, Package, Receipt, Repeat, UserPlus, Users } from 'lucide-react';
+import { formatCompact, formatCurrency, formatCurrencyCompact, formatNumber, paymentMethodLabel, percentChange } from '@/lib/format';
 
 interface AnalyticsIndexProps {
     revenueTrend: Array<{ month: string; revenue: number; orders: number }>;
     topProducts: Array<{ name: string; sold: number; revenue: number }>;
     salesByHour: Array<{ hour: string; orders: number; revenue: number }>;
+    heatmap: number[][];
+    headline: { revenue: number; orders: number; previous_revenue: number; previous_orders: number };
     salesByCategory: Array<{ category: string; revenue: number; percentage: number }>;
     paymentMethods: Array<{ method: string; count: number; amount: number }>;
     customerInsights: {
@@ -19,275 +23,251 @@ interface AnalyticsIndexProps {
     employeePerformance: Array<{ name: string; orders: number; revenue: number }>;
 }
 
-const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-    }).format(amount);
+const palette = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6', '#f97316', '#94a3b8'];
+const days = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+
+const change = (current: number, previous: number) => {
+    const pct = percentChange(current, previous);
+    if (pct === null) return null;
+    return { value: pct, type: (pct > 0.05 ? 'up' : pct < -0.05 ? 'down' : 'flat') as 'up' | 'down' | 'flat', suffix: 'vs 30 hari sebelumnya' };
 };
 
-const formatNumber = (num: number) => new Intl.NumberFormat('id-ID').format(num);
+export default function AnalyticsIndex({ revenueTrend, topProducts, salesByHour, heatmap, headline, salesByCategory, paymentMethods, customerInsights, employeePerformance }: AnalyticsIndexProps) {
+    const trend = revenueTrend.map((r) => ({ label: r.month.split(' ')[0], value: r.revenue, sub: `${r.month} • ${r.orders} order` }));
+    const hasTrend = revenueTrend.some((r) => r.revenue > 0);
 
-export default function AnalyticsIndex({
-    revenueTrend,
-    topProducts,
-    salesByHour,
-    salesByCategory,
-    paymentMethods,
-    customerInsights,
-    employeePerformance,
-}: AnalyticsIndexProps) {
+    const peakHour = salesByHour.reduce((best, h) => (h.orders > best.orders ? h : best), salesByHour[0] ?? { hour: '-', orders: 0, revenue: 0 });
+    const hourData = salesByHour.map((h) => ({
+        label: h.hour.slice(0, 2),
+        value: h.orders,
+        sub: `${h.hour} • ${formatCurrency(h.revenue)}`,
+        color: h.hour === peakHour.hour && h.orders > 0 ? 'var(--color-success-500)' : undefined,
+    }));
 
-    const maxRevenue = Math.max(...revenueTrend.map(r => r.revenue)) || 1;
-    const maxHourlyOrders = Math.max(...salesByHour.map(s => s.orders)) || 1;
+    const heatMax = useMemo(() => Math.max(1, ...heatmap.flat()), [heatmap]);
+    const heatTotal = heatmap.flat().reduce((s, n) => s + n, 0);
+    const hourLabels = salesByHour.map((h) => h.hour.slice(0, 2));
 
-    const categoryColors = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
-    const paymentColors = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6'];
+    const categoryData: DonutDatum[] = salesByCategory.map((c, i) => ({ label: c.category, value: c.revenue, color: palette[i % palette.length] }));
+    const categoryTotal = salesByCategory.reduce((s, c) => s + c.revenue, 0);
+
+    const paymentData: DonutDatum[] = paymentMethods.map((p, i) => ({ label: paymentMethodLabel[p.method] ?? p.method, value: p.amount, color: palette[i % palette.length] }));
+    const paymentTotal = paymentMethods.reduce((s, p) => s + p.amount, 0);
+
+    const maxSold = Math.max(1, ...topProducts.map((p) => p.sold));
+    const maxEmp = Math.max(1, ...employeePerformance.map((e) => e.revenue));
 
     return (
         <AuthenticatedLayout
-            title="Analytics"
-            header={
-                <div className="flex items-center gap-3">
-                    <div style={{
-                        width: '48px',
-                        height: '48px',
-                        background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                        borderRadius: '12px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: 'white'
-                    }}>
-                        <BarChart3 size={24} />
-                    </div>
-                    <div>
-                        <h1 className="page-title">Analytics</h1>
-                        <p className="page-subtitle">Analisis mendalam performa bisnis</p>
-                    </div>
-                </div>
-            }
+            title="Analitik"
+            header={<PageHeader icon={<BarChart3 size={24} />} title="Analitik" subtitle="Analisis mendalam performa bisnis — hanya order lunas yang tidak dibatalkan" />}
         >
-            <Head title="Analytics" />
+            <Head title="Analitik" />
 
-            {/* Revenue Trend Chart */}
+            <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                <StatCard label="Pendapatan 30 hari" count={headline.revenue} format={formatCurrency} icon={<CircleDollarSign size={22} />} iconColor="success" change={change(headline.revenue, headline.previous_revenue)} />
+                <StatCard label="Order 30 hari" count={headline.orders} icon={<Receipt size={22} />} iconColor="primary" change={change(headline.orders, headline.previous_orders)} />
+                <StatCard label="Pelanggan baru" count={customerInsights.new_customers} icon={<UserPlus size={22} />} iconColor="warning" hint="30 hari terakhir" />
+                <StatCard label="Pelanggan kembali" count={customerInsights.returning_customers} icon={<Repeat size={22} />} iconColor="primary" hint={`${customerInsights.avg_orders_per_customer} order / pelanggan`} />
+            </Stagger>
+
             <Card className="mb-6">
                 <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                        <TrendingUp size={20} /> Tren Pendapatan (12 Bulan)
+                    <CardTitle>
+                        <Activity size={18} className="title-icon" /> Tren pendapatan 12 bulan
                     </CardTitle>
+                    <span className="text-sm text-muted">Rata-rata order {formatCurrency(customerInsights.avg_order_value)}</span>
                 </CardHeader>
                 <CardBody>
-                    <div className="flex items-end gap-2" style={{ height: '200px' }}>
-                        {revenueTrend.map((item, idx) => (
-                            <div key={idx} className="flex-1 flex flex-col items-center">
-                                <div
-                                    className="w-full rounded-t transition-all hover:opacity-80"
-                                    style={{
-                                        height: `${(item.revenue / maxRevenue) * 160}px`,
-                                        background: `linear-gradient(180deg, #6366f1, #8b5cf6)`,
-                                        minHeight: '20px'
-                                    }}
-                                    title={`${formatCurrency(item.revenue)}\n${item.orders} orders`}
-                                />
-                                <span className="text-xs text-muted mt-2 transform -rotate-45 origin-top-left">
-                                    {item.month.split(' ')[0]}
-                                </span>
-                            </div>
-                        ))}
-                    </div>
+                    {hasTrend ? (
+                        <BarChart data={trend} height={260} formatValue={formatCurrency} highlightMax />
+                    ) : (
+                        <EmptyState icon={<BarChart3 size={28} />} title="Belum ada data" description="Tren akan muncul setelah ada transaksi." />
+                    )}
                 </CardBody>
             </Card>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-                {/* Top Products */}
                 <Card>
                     <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <Star size={20} /> Produk Terlaris
+                        <CardTitle>
+                            <Clock size={18} className="title-icon" /> Jam tersibuk
                         </CardTitle>
+                        <span className="text-sm text-muted">
+                            {peakHour.orders > 0 ? (
+                                <>
+                                    Puncak <strong style={{ color: 'var(--text-primary)' }}>{peakHour.hour}</strong> • {peakHour.orders} order
+                                </>
+                            ) : (
+                                '30 hari terakhir'
+                            )}
+                        </span>
                     </CardHeader>
                     <CardBody>
-                        <div className="space-y-3">
-                            {topProducts.map((product, idx) => (
-                                <div key={idx} className="flex items-center gap-3">
-                                    <span
-                                        className="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-sm"
-                                        style={{ background: categoryColors[idx % categoryColors.length] }}
-                                    >
-                                        {idx + 1}
-                                    </span>
-                                    <div className="flex-1">
-                                        <p className="font-medium text-sm">{product.name}</p>
-                                        <div className="flex justify-between text-xs text-muted">
-                                            <span>{product.sold} terjual</span>
-                                            <span className="font-medium" style={{ color: '#10b981' }}>
-                                                {formatCurrency(product.revenue)}
-                                            </span>
-                                        </div>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
+                        <BarChart data={hourData} height={220} formatValue={(n) => `${formatNumber(n)} order`} />
                     </CardBody>
                 </Card>
 
-                {/* Sales by Category */}
                 <Card>
                     <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <Package size={20} /> Penjualan per Kategori
+                        <CardTitle>
+                            <Layers size={18} className="title-icon" /> Peta panas hari × jam
                         </CardTitle>
+                        <span className="text-sm text-muted">{formatNumber(heatTotal)} order • 30 hari</span>
                     </CardHeader>
                     <CardBody>
-                        <div className="space-y-3">
-                            {salesByCategory.map((cat, idx) => (
-                                <div key={idx}>
-                                    <div className="flex justify-between mb-1">
-                                        <span className="text-sm font-medium">{cat.category}</span>
-                                        <span className="text-sm text-muted">{cat.percentage}%</span>
-                                    </div>
-                                    <div className="h-3 rounded-full overflow-hidden" style={{ background: 'var(--bg-tertiary)' }}>
-                                        <div
-                                            className="h-full rounded-full transition-all"
-                                            style={{
-                                                width: `${cat.percentage}%`,
-                                                background: categoryColors[idx % categoryColors.length]
-                                            }}
+                        <div className="heatmap" role="img" aria-label="Peta panas jumlah order per hari dan jam">
+                            <div className="heatmap-row heatmap-head">
+                                <span />
+                                {hourLabels.map((h, i) => (
+                                    <span key={h} className="heatmap-hour">
+                                        {i % 2 === 0 ? h : ''}
+                                    </span>
+                                ))}
+                            </div>
+                            {heatmap.map((row, d) => (
+                                <div key={days[d]} className="heatmap-row">
+                                    <span className="heatmap-day">{days[d]}</span>
+                                    {row.map((n, h) => (
+                                        <span
+                                            key={h}
+                                            className="heatmap-cell"
+                                            title={`${days[d]} ${hourLabels[h]}:00 — ${n} order`}
+                                            style={{ ['--heat' as string]: n / heatMax, animationDelay: `${(d * 15 + h) * 6}ms` } as React.CSSProperties}
                                         />
-                                    </div>
-                                    <p className="text-xs text-muted mt-1">{formatCurrency(cat.revenue)}</p>
+                                    ))}
                                 </div>
                             ))}
+                        </div>
+                        <div className="heatmap-legend">
+                            <small>Sepi</small>
+                            <i />
+                            <small>Ramai</small>
                         </div>
                     </CardBody>
                 </Card>
             </div>
 
-            {/* Sales by Hour */}
-            <Card className="mb-6">
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                        <Clock size={20} /> Penjualan per Jam
-                    </CardTitle>
-                </CardHeader>
-                <CardBody>
-                    <div className="flex items-end gap-1" style={{ height: '120px' }}>
-                        {salesByHour.map((item, idx) => (
-                            <div key={idx} className="flex-1 flex flex-col items-center">
-                                <div
-                                    className="w-full rounded-t transition-all hover:opacity-80"
-                                    style={{
-                                        height: `${(item.orders / maxHourlyOrders) * 100}px`,
-                                        background: item.orders > maxHourlyOrders * 0.7 ? '#10b981' :
-                                            item.orders > maxHourlyOrders * 0.4 ? '#f59e0b' : '#6b7280',
-                                        minHeight: '5px'
-                                    }}
-                                    title={`${item.hour}\n${item.orders} orders\n${formatCurrency(item.revenue)}`}
-                                />
-                                <span className="text-xs text-muted mt-1">
-                                    {item.hour.split(':')[0]}
-                                </span>
-                            </div>
-                        ))}
-                    </div>
-                </CardBody>
-            </Card>
-
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
-                {/* Payment Methods */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
                 <Card>
                     <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <CreditCard size={20} /> Metode Pembayaran
+                        <CardTitle>
+                            <Crown size={18} className="title-icon" /> Produk terlaris
                         </CardTitle>
                     </CardHeader>
                     <CardBody>
-                        <div className="space-y-3">
-                            {paymentMethods.map((pm, idx) => (
-                                <div
-                                    key={idx}
-                                    className="flex items-center justify-between p-3 rounded-lg"
-                                    style={{ background: `${paymentColors[idx]}15` }}
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <div
-                                            className="w-3 h-3 rounded-full"
-                                            style={{ background: paymentColors[idx] }}
-                                        />
-                                        <span className="font-medium">{pm.method}</span>
-                                    </div>
-                                    <div className="text-right">
-                                        <p className="font-semibold">{formatCurrency(pm.amount)}</p>
-                                        <p className="text-xs text-muted">{pm.count}x</p>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
+                        {topProducts.length === 0 ? (
+                            <p className="text-muted text-sm">Belum ada penjualan.</p>
+                        ) : (
+                            <div className="space-y-3">
+                                {topProducts.map((p, i) => (
+                                    <BarRow
+                                        key={p.name}
+                                        index={i}
+                                        label={
+                                            <span className="flex items-center gap-3">
+                                                <span className="rank-chip">{i + 1}</span>
+                                                {p.name}
+                                            </span>
+                                        }
+                                        value={p.sold}
+                                        max={maxSold}
+                                        sub={`${formatNumber(p.sold)} terjual`}
+                                        right={formatCurrency(p.revenue)}
+                                        color={palette[i % palette.length]}
+                                    />
+                                ))}
+                            </div>
+                        )}
                     </CardBody>
                 </Card>
 
-                {/* Customer Insights */}
                 <Card>
                     <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <Users size={20} /> Insight Pelanggan
+                        <CardTitle>
+                            <Package size={18} className="title-icon" /> Penjualan per kategori
                         </CardTitle>
                     </CardHeader>
                     <CardBody>
-                        <div className="grid grid-cols-2 gap-4">
-                            <div className="p-3 rounded-lg text-center" style={{ background: 'rgba(16, 185, 129, 0.1)' }}>
-                                <p className="text-2xl font-bold" style={{ color: '#10b981' }}>{customerInsights.new_customers}</p>
-                                <p className="text-xs text-muted">Pelanggan Baru</p>
+                        {categoryData.length === 0 ? (
+                            <p className="text-muted text-sm">Belum ada penjualan.</p>
+                        ) : (
+                            <div className="report-donut">
+                                <DonutChart data={categoryData} centerLabel={formatCurrencyCompact(categoryTotal)} centerSub="total" />
+                                <ul className="report-legend">
+                                    {salesByCategory.map((c, i) => (
+                                        <li key={c.category}>
+                                            <i style={{ background: palette[i % palette.length] }} />
+                                            <span>{c.category}</span>
+                                            <strong>{formatCurrency(c.revenue)}</strong>
+                                            <small>{c.percentage}%</small>
+                                        </li>
+                                    ))}
+                                </ul>
                             </div>
-                            <div className="p-3 rounded-lg text-center" style={{ background: 'rgba(99, 102, 241, 0.1)' }}>
-                                <p className="text-2xl font-bold" style={{ color: '#6366f1' }}>{customerInsights.returning_customers}</p>
-                                <p className="text-xs text-muted">Pelanggan Kembali</p>
+                        )}
+                    </CardBody>
+                </Card>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <Card>
+                    <CardHeader>
+                        <CardTitle>
+                            <CreditCard size={18} className="title-icon" /> Metode pembayaran
+                        </CardTitle>
+                    </CardHeader>
+                    <CardBody>
+                        {paymentData.length === 0 ? (
+                            <p className="text-muted text-sm">Belum ada pembayaran.</p>
+                        ) : (
+                            <div className="report-donut">
+                                <DonutChart data={paymentData} centerLabel={formatCurrencyCompact(paymentTotal)} centerSub="diterima" />
+                                <ul className="report-legend">
+                                    {paymentMethods.map((p, i) => (
+                                        <li key={p.method}>
+                                            <i style={{ background: palette[i % palette.length] }} />
+                                            <span>{paymentMethodLabel[p.method] ?? p.method}</span>
+                                            <strong>{formatCurrency(p.amount)}</strong>
+                                            <small>{formatCompact(p.count)} transaksi</small>
+                                        </li>
+                                    ))}
+                                </ul>
                             </div>
-                            <div className="p-3 rounded-lg text-center" style={{ background: 'rgba(245, 158, 11, 0.1)' }}>
-                                <p className="text-lg font-bold" style={{ color: '#f59e0b' }}>{formatCurrency(customerInsights.avg_order_value)}</p>
-                                <p className="text-xs text-muted">Rata-rata Order</p>
-                            </div>
-                            <div className="p-3 rounded-lg text-center" style={{ background: 'rgba(139, 92, 246, 0.1)' }}>
-                                <p className="text-2xl font-bold" style={{ color: '#8b5cf6' }}>{customerInsights.avg_orders_per_customer}</p>
-                                <p className="text-xs text-muted">Order/Pelanggan</p>
-                            </div>
-                        </div>
+                        )}
                     </CardBody>
                 </Card>
 
-                {/* Employee Performance */}
                 <Card>
                     <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <Users size={20} /> Performa Karyawan
+                        <CardTitle>
+                            <Users size={18} className="title-icon" /> Performa karyawan
                         </CardTitle>
                     </CardHeader>
                     <CardBody>
-                        <div className="space-y-3">
-                            {employeePerformance.map((emp, idx) => (
-                                <div
-                                    key={idx}
-                                    className="flex items-center justify-between p-3 rounded-lg"
-                                    style={{ background: 'var(--bg-tertiary)' }}
-                                >
-                                    <div className="flex items-center gap-3">
-                                        <div
-                                            className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold"
-                                            style={{ background: categoryColors[idx] }}
-                                        >
-                                            {emp.name.charAt(0)}
-                                        </div>
-                                        <span className="font-medium">{emp.name}</span>
-                                    </div>
-                                    <div className="text-right">
-                                        <p className="font-semibold" style={{ color: '#10b981' }}>{formatCurrency(emp.revenue)}</p>
-                                        <p className="text-xs text-muted">{emp.orders} orders</p>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
+                        {employeePerformance.length === 0 ? (
+                            <p className="text-muted text-sm">Belum ada transaksi per karyawan.</p>
+                        ) : (
+                            <div className="space-y-3">
+                                {employeePerformance.map((e, i) => (
+                                    <BarRow
+                                        key={e.name}
+                                        index={i}
+                                        label={
+                                            <span className="flex items-center gap-3">
+                                                <Avatar size="sm" fallback={e.name} />
+                                                {e.name}
+                                            </span>
+                                        }
+                                        value={e.revenue}
+                                        max={maxEmp}
+                                        sub={`${formatNumber(e.orders)} order`}
+                                        right={formatCurrency(e.revenue)}
+                                        color={palette[i % palette.length]}
+                                    />
+                                ))}
+                            </div>
+                        )}
                     </CardBody>
                 </Card>
             </div>

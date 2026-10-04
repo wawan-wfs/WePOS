@@ -290,6 +290,7 @@ export const BarChart: React.FC<BarChartProps> = ({
                                         animationDelay: `${i * 35}ms`,
                                     }}
                                     data-tip={`${d.label}: ${formatValue(d.value)}${d.sub ? ` • ${d.sub}` : ''}`}
+                                    data-edge={data.length > 4 ? (i < 2 ? 'left' : i >= data.length - 2 ? 'right' : undefined) : undefined}
                                 >
                                     {showValues && d.value > 0 && <span className="bar-chart-value">{formatCompact(d.value)}</span>}
                                 </div>

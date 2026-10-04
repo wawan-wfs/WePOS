@@ -85,9 +85,9 @@ export function timeAgo(value: string | Date | null | undefined): string {
     return formatDate(d);
 }
 
-/** Percent change helper: returns null when previous is 0 and current is 0 */
+/** Percent change helper: null when there is no baseline (previous is 0) — "+100%" from nothing is noise */
 export function percentChange(current: number, previous: number): number | null {
-    if (!previous) return current ? 100 : null;
+    if (!previous) return null;
     return ((current - previous) / previous) * 100;
 }
 

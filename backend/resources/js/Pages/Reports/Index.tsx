@@ -1,346 +1,291 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardHeader, CardTitle, CardBody, Select, Badge } from '@/Components/ui';
-import { BarChart3, TrendingUp, DollarSign, ShoppingCart, Package, CreditCard, Banknote, QrCode } from 'lucide-react';
+import { AreaChart, BarRow, Button, Card, CardBody, CardHeader, CardTitle, DonutChart, EmptyState, FilterChips, Input, PageHeader, Stagger, StatCard } from '@/Components/ui';
+import type { ChartPoint, DonutDatum } from '@/Components/ui/charts';
+import {
+    BarChart3,
+    CalendarRange,
+    CircleDollarSign,
+    Download,
+    Flame,
+    Package,
+    Receipt,
+    ShoppingBag,
+    TrendingUp,
+    Wallet,
+} from 'lucide-react';
+import { formatCompact, formatCurrency, formatCurrencyCompact, formatDate, formatNumber, orderTypeLabel, paymentMethodLabel, percentChange } from '@/lib/format';
 
-interface ReportsIndexProps {
-    stats: {
-        revenue: number;
-        transactions: number;
-        avg_order: number;
-        items_sold: number;
-    };
-    topProducts: Array<{
-        id: number;
-        name: string;
-        sold: number;
-        revenue: number;
-    }>;
-    paymentBreakdown: Record<string, number>;
-    dailyRevenue: Array<{
-        date: string;
-        revenue: number;
-        transactions: number;
-    }>;
-    period: string;
+interface Summary {
+    revenue: number;
+    transactions: number;
+    avg_order: number;
+    items_sold: number;
+    expenses: number;
+    discounts: number;
 }
 
-const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-    }).format(amount);
+interface ReportsIndexProps {
+    stats: Summary;
+    previous: Summary;
+    topProducts: Array<{ id: number; name: string; sold: number; revenue: number }>;
+    paymentBreakdown: Record<string, number>;
+    dailyRevenue: Array<{ date: string; revenue: number; transactions: number }>;
+    orderTypes: Array<{ type: string; count: number; revenue: number }>;
+    period: string;
+    range: { from: string; to: string };
+}
+
+const presets = [
+    { value: 'today', label: 'Hari ini' },
+    { value: 'yesterday', label: 'Kemarin' },
+    { value: '7days', label: '7 hari' },
+    { value: 'month', label: 'Bulan ini' },
+    { value: '30days', label: '30 hari' },
+    { value: 'year', label: 'Tahun ini' },
+];
+
+const presetSuffix: Record<string, string> = {
+    today: 'vs kemarin',
+    yesterday: 'vs sehari sebelumnya',
+    week: 'vs minggu lalu',
+    '7days': 'vs 7 hari lalu',
+    month: 'vs periode lalu',
+    '30days': 'vs 30 hari lalu',
+    year: 'vs periode lalu',
+    custom: 'vs periode sebelumnya',
 };
 
-const formatNumber = (num: number) => {
-    return new Intl.NumberFormat('id-ID').format(num);
+const paymentColors: Record<string, string> = {
+    cash: '#10b981',
+    qris: '#6366f1',
+    card: '#f59e0b',
+    transfer: '#06b6d4',
+    other: '#94a3b8',
 };
 
-export default function ReportsIndex({
-    stats = { revenue: 0, transactions: 0, avg_order: 0, items_sold: 0 },
-    topProducts = [],
-    paymentBreakdown = {},
-    dailyRevenue = [],
-    period = 'today'
-}: ReportsIndexProps) {
+const typeColors: Record<string, string> = {
+    dine_in: '#6366f1',
+    takeaway: '#f59e0b',
+    delivery: '#10b981',
+};
 
-    const handlePeriodChange = (newPeriod: string) => {
-        router.get('/reports', { period: newPeriod }, { preserveState: true });
-    };
+const delta = (current: number, previous: number, suffix: string) => {
+    const pct = percentChange(current, previous);
+    if (pct === null) return null;
+    return { value: pct, type: (pct > 0.05 ? 'up' : pct < -0.05 ? 'down' : 'flat') as 'up' | 'down' | 'flat', suffix };
+};
 
-    const paymentIcons: Record<string, React.ReactNode> = {
-        cash: <Banknote size={16} />,
-        card: <CreditCard size={16} />,
-        transfer: <DollarSign size={16} />,
-        qris: <QrCode size={16} />,
-    };
+const shortDate = (iso: string) => formatDate(iso, { day: 'numeric', month: 'short' });
 
-    const paymentLabels: Record<string, string> = {
-        cash: 'Tunai',
-        card: 'Kartu',
-        transfer: 'Transfer',
-        qris: 'QRIS',
-        other: 'Lainnya',
-    };
+/** Collapse a long daily series so the chart stays readable. */
+function bucketSeries(days: ReportsIndexProps['dailyRevenue']): ChartPoint[] {
+    if (days.length <= 45) {
+        return days.map((d) => ({ label: shortDate(d.date), value: d.revenue, sub: `${d.transactions} transaksi` }));
+    }
+    const byMonth = days.length > 120;
+    const groups = new Map<string, { label: string; value: number; tx: number }>();
+    days.forEach((d, i) => {
+        const key = byMonth ? d.date.slice(0, 7) : String(Math.floor(i / 7));
+        const label = byMonth ? formatDate(d.date, { month: 'short', year: '2-digit' }) : `${shortDate(d.date)}+`;
+        const g = groups.get(key) ?? { label, value: 0, tx: 0 };
+        g.value += d.revenue;
+        g.tx += d.transactions;
+        groups.set(key, g);
+    });
+    return [...groups.values()].map((g) => ({ label: g.label, value: g.value, sub: `${g.tx} transaksi` }));
+}
 
-    const totalPayments = Object.values(paymentBreakdown).reduce((sum, val) => sum + val, 0);
+export default function ReportsIndex({ stats, previous, topProducts, paymentBreakdown, dailyRevenue, orderTypes, period, range }: ReportsIndexProps) {
+    const [from, setFrom] = useState(range.from);
+    const [to, setTo] = useState(range.to);
+
+    const go = (params: Record<string, string>) => router.get('/reports', params, { preserveState: true, preserveScroll: true });
+
+    const suffix = presetSuffix[period] ?? presetSuffix.custom;
+    const exportHref = period === 'custom' ? `/export/sales?from=${range.from}&to=${range.to}` : `/export/sales?period=${period}`;
+
+    const series = useMemo(() => bucketSeries(dailyRevenue), [dailyRevenue]);
+    const bestDay = useMemo(() => dailyRevenue.reduce<(typeof dailyRevenue)[number] | null>((best, d) => (d.revenue > (best?.revenue ?? 0) ? d : best), null), [dailyRevenue]);
+    const activeDays = dailyRevenue.filter((d) => d.revenue > 0).length;
+    const profit = stats.revenue - stats.expenses;
+    const prevProfit = previous.revenue - previous.expenses;
+
+    const paymentData: DonutDatum[] = Object.entries(paymentBreakdown)
+        .filter(([, v]) => v > 0)
+        .map(([k, v]) => ({ label: paymentMethodLabel[k] ?? k, value: v, color: paymentColors[k] ?? paymentColors.other }));
+    const paymentTotal = paymentData.reduce((s, d) => s + d.value, 0);
+
+    const typeData: DonutDatum[] = orderTypes.map((t) => ({ label: orderTypeLabel[t.type] ?? t.type, value: t.revenue, color: typeColors[t.type] ?? '#94a3b8' }));
+    const typeTotal = orderTypes.reduce((s, t) => s + t.count, 0);
+
+    const maxSold = Math.max(1, ...topProducts.map((p) => p.sold));
+    const isEmpty = stats.transactions === 0;
+    const customChanged = from !== range.from || to !== range.to;
 
     return (
         <AuthenticatedLayout
-            title="Reports"
+            title="Laporan"
             header={
-                <div className="flex justify-between items-center">
-                    <div>
-                        <h1 className="page-title">Laporan</h1>
-                        <p className="page-subtitle">Analisis penjualan dan performa</p>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        <a
-                            href={`/export/sales?period=${period}`}
-                            className="px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2"
-                            style={{
-                                background: 'rgba(16, 185, 129, 0.15)',
-                                color: '#10b981',
-                                border: '1px solid rgba(16, 185, 129, 0.3)'
-                            }}
-                        >
-                            📥 Export CSV
+                <PageHeader
+                    icon={<BarChart3 size={24} />}
+                    title="Laporan penjualan"
+                    subtitle={`${shortDate(range.from)}${range.from === range.to ? '' : ` – ${shortDate(range.to)}`} • hanya order lunas yang tidak dibatalkan`}
+                    actions={
+                        <a href={exportHref}>
+                            <Button variant="secondary" leftIcon={<Download size={18} />}>
+                                Ekspor CSV
+                            </Button>
                         </a>
-                        <Select
-                            options={[
-                                { value: 'today', label: 'Hari ini' },
-                                { value: 'week', label: 'Minggu ini' },
-                                { value: 'month', label: 'Bulan ini' },
-                                { value: 'year', label: 'Tahun ini' },
-                            ]}
-                            value={period}
-                            onChange={(e) => handlePeriodChange(e.target.value)}
-                        />
-                    </div>
-                </div>
+                    }
+                />
             }
         >
-            <Head title="Reports" />
+            <Head title="Laporan" />
 
-            {/* Stats */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
-                <Card>
-                    <CardBody style={{ textAlign: 'center', padding: '1.5rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(16, 185, 129, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            margin: '0 auto 12px'
-                        }}>
-                            <DollarSign size={24} style={{ color: '#10b981' }} />
+            <Card className="mb-6">
+                <CardBody>
+                    <div className="report-toolbar">
+                        <FilterChips value={period === 'custom' || period === 'week' ? '' : period} onChange={(v) => v && go({ period: v })} options={presets} />
+                        <div className="report-range">
+                            <CalendarRange size={16} />
+                            <Input type="date" aria-label="Dari tanggal" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
+                            <span>–</span>
+                            <Input type="date" aria-label="Sampai tanggal" value={to} min={from} onChange={(e) => setTo(e.target.value)} />
+                            <Button size="sm" variant={period === 'custom' ? 'primary' : 'secondary'} disabled={!from || !to || (!customChanged && period === 'custom')} onClick={() => go({ from, to })}>
+                                Terapkan
+                            </Button>
                         </div>
-                        <p className="text-2xl font-bold">{formatCurrency(stats.revenue)}</p>
-                        <p className="text-sm text-muted">Total Pendapatan</p>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody style={{ textAlign: 'center', padding: '1.5rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(99, 102, 241, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            margin: '0 auto 12px'
-                        }}>
-                            <ShoppingCart size={24} style={{ color: '#818cf8' }} />
-                        </div>
-                        <p className="text-2xl font-bold">{formatNumber(stats.transactions)}</p>
-                        <p className="text-sm text-muted">Total Transaksi</p>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody style={{ textAlign: 'center', padding: '1.5rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(245, 158, 11, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            margin: '0 auto 12px'
-                        }}>
-                            <TrendingUp size={24} style={{ color: '#f59e0b' }} />
-                        </div>
-                        <p className="text-2xl font-bold">{formatCurrency(stats.avg_order)}</p>
-                        <p className="text-sm text-muted">Rata-rata Order</p>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody style={{ textAlign: 'center', padding: '1.5rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(139, 92, 246, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            margin: '0 auto 12px'
-                        }}>
-                            <Package size={24} style={{ color: '#8b5cf6' }} />
-                        </div>
-                        <p className="text-2xl font-bold">{formatNumber(stats.items_sold)}</p>
-                        <p className="text-sm text-muted">Item Terjual</p>
-                    </CardBody>
-                </Card>
-            </div>
+                    </div>
+                </CardBody>
+            </Card>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* Daily Revenue Chart Placeholder */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle>Grafik Pendapatan</CardTitle>
-                    </CardHeader>
-                    <CardBody>
-                        {dailyRevenue.length > 0 ? (
-                            <div className="space-y-2">
-                                {dailyRevenue.slice(-7).map((day, i) => {
-                                    const maxRevenue = Math.max(...dailyRevenue.map(d => d.revenue));
-                                    const percentage = maxRevenue > 0 ? (day.revenue / maxRevenue) * 100 : 0;
-                                    return (
-                                        <div key={i} className="flex items-center gap-3">
-                                            <span className="text-xs text-muted w-20">
-                                                {new Date(day.date).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric' })}
-                                            </span>
-                                            <div className="flex-1 h-6 rounded-full overflow-hidden" style={{ background: 'var(--bg-tertiary)' }}>
-                                                <div
-                                                    className="h-full rounded-full"
-                                                    style={{
-                                                        width: `${percentage}%`,
-                                                        background: 'linear-gradient(90deg, #6366f1, #8b5cf6)'
-                                                    }}
-                                                />
-                                            </div>
-                                            <span className="text-xs font-medium w-24 text-right">
-                                                {formatCurrency(day.revenue)}
-                                            </span>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        ) : (
-                            <div className="h-64 flex items-center justify-center text-muted">
-                                <BarChart3 size={64} className="opacity-30" />
-                            </div>
-                        )}
-                    </CardBody>
-                </Card>
+            <Stagger className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+                <StatCard label="Pendapatan" count={stats.revenue} format={formatCurrency} icon={<CircleDollarSign size={22} />} iconColor="success" change={delta(stats.revenue, previous.revenue, suffix)} sparkline={dailyRevenue.map((d) => d.revenue)} />
+                <StatCard label="Transaksi" count={stats.transactions} icon={<Receipt size={22} />} iconColor="primary" change={delta(stats.transactions, previous.transactions, suffix)} sparkline={dailyRevenue.map((d) => d.transactions)} />
+                <StatCard label="Rata-rata order" count={stats.avg_order} format={formatCurrency} icon={<TrendingUp size={22} />} iconColor="warning" change={delta(stats.avg_order, previous.avg_order, suffix)} />
+                <StatCard label="Item terjual" count={stats.items_sold} icon={<ShoppingBag size={22} />} iconColor="primary" change={delta(stats.items_sold, previous.items_sold, suffix)} />
+                <StatCard label="Pengeluaran" count={stats.expenses} format={formatCurrency} icon={<Wallet size={22} />} iconColor="danger" change={delta(stats.expenses, previous.expenses, suffix)} hint={stats.discounts > 0 ? `Diskon diberikan ${formatCurrency(stats.discounts)}` : undefined} />
+                <StatCard label="Estimasi laba kas" count={profit} format={formatCurrency} icon={<Flame size={22} />} iconColor={profit >= 0 ? 'success' : 'danger'} change={delta(profit, prevProfit, suffix)} hint="pendapatan − pengeluaran" />
+            </Stagger>
 
-                {/* Top Products */}
+            {isEmpty ? (
                 <Card>
-                    <CardHeader>
-                        <CardTitle>Produk Terlaris</CardTitle>
-                    </CardHeader>
-                    <CardBody>
-                        {topProducts.length > 0 ? (
-                            <div className="space-y-3">
-                                {topProducts.slice(0, 5).map((product, i) => (
-                                    <div key={product.id} className="flex items-center justify-between py-2" style={{ borderBottom: '1px solid var(--border-primary)' }}>
-                                        <div className="flex items-center gap-3">
-                                            <span style={{
-                                                width: '24px',
-                                                height: '24px',
-                                                borderRadius: '50%',
-                                                background: 'rgba(99, 102, 241, 0.15)',
-                                                color: '#818cf8',
-                                                fontSize: '12px',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                justifyContent: 'center'
-                                            }}>
-                                                {i + 1}
-                                            </span>
-                                            <span>{product.name}</span>
-                                        </div>
-                                        <div className="text-right">
-                                            <p className="font-medium">{product.sold} terjual</p>
-                                            <p className="text-xs text-muted">{formatCurrency(product.revenue)}</p>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        ) : (
-                            <div className="py-8 text-center text-muted">
-                                <Package size={48} className="mx-auto mb-4 opacity-50" />
-                                <p>Belum ada data produk</p>
-                            </div>
-                        )}
-                    </CardBody>
+                    <EmptyState icon={<BarChart3 size={30} />} title="Belum ada penjualan" description="Tidak ada order lunas pada periode ini. Coba pilih rentang tanggal lain." />
                 </Card>
+            ) : (
+                <>
+                    <Card className="mb-6">
+                        <CardHeader>
+                            <CardTitle>Tren pendapatan</CardTitle>
+                            {bestDay && (
+                                <span className="text-sm text-muted">
+                                    Hari terbaik: <strong style={{ color: 'var(--text-primary)' }}>{shortDate(bestDay.date)}</strong> • {formatCurrencyCompact(bestDay.revenue)}
+                                </span>
+                            )}
+                        </CardHeader>
+                        <CardBody>
+                            <AreaChart data={series} height={280} color="#10b981" formatValue={formatCurrency} formatTick={formatCompact} />
+                            <div className="report-insights">
+                                <div>
+                                    <small>Rata-rata per hari aktif</small>
+                                    <strong>{formatCurrency(activeDays ? stats.revenue / activeDays : 0)}</strong>
+                                </div>
+                                <div>
+                                    <small>Hari berjualan</small>
+                                    <strong>
+                                        {activeDays} / {dailyRevenue.length}
+                                    </strong>
+                                </div>
+                                <div>
+                                    <small>Transaksi per hari aktif</small>
+                                    <strong>{activeDays ? (stats.transactions / activeDays).toFixed(1) : '0'}</strong>
+                                </div>
+                            </div>
+                        </CardBody>
+                    </Card>
 
-                {/* Payment Breakdown */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle>Metode Pembayaran</CardTitle>
-                    </CardHeader>
-                    <CardBody>
-                        {Object.keys(paymentBreakdown).length > 0 ? (
-                            <div className="space-y-4">
-                                {Object.entries(paymentBreakdown).map(([method, amount]) => {
-                                    const percentage = totalPayments > 0 ? (amount / totalPayments) * 100 : 0;
-                                    return (
-                                        <div key={method}>
-                                            <div className="flex items-center justify-between mb-1">
-                                                <div className="flex items-center gap-2">
-                                                    {paymentIcons[method]}
-                                                    <span className="text-sm">{paymentLabels[method] || method}</span>
-                                                </div>
-                                                <span className="text-sm font-medium">{formatCurrency(amount)}</span>
-                                            </div>
-                                            <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg-tertiary)' }}>
-                                                <div
-                                                    className="h-full rounded-full transition-all"
-                                                    style={{
-                                                        width: `${percentage}%`,
-                                                        background: method === 'cash' ? '#10b981' :
-                                                            method === 'card' ? '#6366f1' :
-                                                                method === 'transfer' ? '#f59e0b' : '#8b5cf6'
-                                                    }}
-                                                />
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        ) : (
-                            <div className="py-8 text-center text-muted">
-                                <CreditCard size={48} className="mx-auto mb-4 opacity-50" />
-                                <p>Belum ada data pembayaran</p>
-                            </div>
-                        )}
-                    </CardBody>
-                </Card>
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+                        <Card>
+                            <CardHeader>
+                                <CardTitle>Metode pembayaran</CardTitle>
+                            </CardHeader>
+                            <CardBody>
+                                <div className="report-donut">
+                                    <DonutChart data={paymentData} centerLabel={formatCurrencyCompact(paymentTotal)} centerSub="diterima" />
+                                    <ul className="report-legend">
+                                        {paymentData.map((d) => (
+                                            <li key={d.label}>
+                                                <i style={{ background: d.color }} />
+                                                <span>{d.label}</span>
+                                                <strong>{formatCurrency(d.value)}</strong>
+                                                <small>{paymentTotal ? ((d.value / paymentTotal) * 100).toFixed(0) : 0}%</small>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            </CardBody>
+                        </Card>
 
-                {/* Quick Stats */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle>Ringkasan</CardTitle>
-                    </CardHeader>
-                    <CardBody>
-                        <div className="space-y-4">
-                            <div className="flex justify-between items-center py-2" style={{ borderBottom: '1px solid var(--border-primary)' }}>
-                                <span className="text-muted">Periode</span>
-                                <Badge variant="primary">
-                                    {period === 'today' ? 'Hari Ini' :
-                                        period === 'week' ? 'Minggu Ini' :
-                                            period === 'month' ? 'Bulan Ini' : 'Tahun Ini'}
-                                </Badge>
-                            </div>
-                            <div className="flex justify-between items-center py-2" style={{ borderBottom: '1px solid var(--border-primary)' }}>
-                                <span className="text-muted">Total Pendapatan</span>
-                                <span className="font-bold" style={{ color: '#10b981' }}>{formatCurrency(stats.revenue)}</span>
-                            </div>
-                            <div className="flex justify-between items-center py-2" style={{ borderBottom: '1px solid var(--border-primary)' }}>
-                                <span className="text-muted">Jumlah Transaksi</span>
-                                <span className="font-bold">{stats.transactions}</span>
-                            </div>
-                            <div className="flex justify-between items-center py-2" style={{ borderBottom: '1px solid var(--border-primary)' }}>
-                                <span className="text-muted">Rata-rata per Order</span>
-                                <span className="font-bold">{formatCurrency(stats.avg_order)}</span>
-                            </div>
-                            <div className="flex justify-between items-center py-2">
-                                <span className="text-muted">Item Terjual</span>
-                                <span className="font-bold">{stats.items_sold}</span>
-                            </div>
-                        </div>
-                    </CardBody>
-                </Card>
-            </div>
+                        <Card>
+                            <CardHeader>
+                                <CardTitle>Tipe order</CardTitle>
+                            </CardHeader>
+                            <CardBody>
+                                <div className="report-donut">
+                                    <DonutChart data={typeData} centerLabel={formatNumber(typeTotal)} centerSub="order" />
+                                    <ul className="report-legend">
+                                        {orderTypes.map((t) => (
+                                            <li key={t.type}>
+                                                <i style={{ background: typeColors[t.type] ?? '#94a3b8' }} />
+                                                <span>{orderTypeLabel[t.type] ?? t.type}</span>
+                                                <strong>{formatCurrency(t.revenue)}</strong>
+                                                <small>{t.count} order</small>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            </CardBody>
+                        </Card>
+                    </div>
+
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>
+                                <Package size={18} style={{ display: 'inline', verticalAlign: '-3px', marginRight: 8 }} />
+                                Produk terlaris
+                            </CardTitle>
+                            <span className="text-xs text-muted">10 teratas berdasarkan jumlah terjual</span>
+                        </CardHeader>
+                        <CardBody>
+                            {topProducts.length === 0 ? (
+                                <p className="text-muted text-sm">Belum ada data produk.</p>
+                            ) : (
+                                <div className="space-y-3">
+                                    {topProducts.map((p, i) => (
+                                        <BarRow
+                                            key={`${p.id}-${p.name}`}
+                                            index={i}
+                                            label={
+                                                <span className="flex items-center gap-3">
+                                                    <span className="rank-chip">{i + 1}</span>
+                                                    {p.name}
+                                                </span>
+                                            }
+                                            value={p.sold}
+                                            max={maxSold}
+                                            sub={`${formatNumber(p.sold)} terjual`}
+                                            right={formatCurrency(p.revenue)}
+                                            color={i === 0 ? 'var(--color-warning-500)' : 'var(--color-primary-500)'}
+                                        />
+                                    ))}
+                                </div>
+                            )}
+                        </CardBody>
+                    </Card>
+                </>
+            )}
         </AuthenticatedLayout>
     );
 }
