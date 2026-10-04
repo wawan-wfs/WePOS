@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Product;
 use App\Models\StockLedger;
+use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -27,7 +28,7 @@ class StockOpnameController extends Controller
 
         // Get recent stock opname history
         $history = StockLedger::whereHas('product', fn($q) => $q->where('store_id', $storeId))
-            ->where('type', 'adjustment')
+            ->whereIn('type', ['adjustment', 'opname'])
             ->with(['product:id,name', 'user:id,name'])
             ->orderBy('created_at', 'desc')
             ->limit(20)
@@ -61,39 +62,49 @@ class StockOpnameController extends Controller
 
         $user = $request->user();
 
-        DB::beginTransaction();
+        $changed = 0;
+
         try {
-            foreach ($validated['items'] as $item) {
-                $product = Product::find($item['product_id']);
+            DB::transaction(function () use ($validated, $user, &$changed) {
+                foreach ($validated['items'] as $item) {
+                    $product = Product::where('store_id', $user->store_id)->lockForUpdate()->find($item['product_id']);
 
-                // Verify product belongs to store
-                if ($product->store_id !== $user->store_id) {
-                    continue;
+                    // Ignore products from another store / untracked products
+                    if (!$product || !$product->track_stock) {
+                        continue;
+                    }
+
+                    $difference = (int) $item['actual_quantity'] - (int) $product->stock_quantity;
+                    if ($difference === 0) {
+                        continue;
+                    }
+
+                    $product->adjustStock(
+                        $difference,
+                        'opname',
+                        $validated['notes'] ?? 'Stock Opname',
+                        $user->id,
+                        'stock_opname'
+                    );
+                    $changed++;
                 }
+            });
+        } catch (\Throwable $e) {
+            report($e);
 
-                $difference = $item['actual_quantity'] - $product->stock_quantity;
-
-                if ($difference !== 0) {
-                    // Create stock ledger entry
-                    StockLedger::create([
-                        'product_id' => $product->id,
-                        'type' => 'adjustment',
-                        'quantity' => $difference,
-                        'notes' => $validated['notes'] ?? 'Stock Opname',
-                        'user_id' => $user->id,
-                    ]);
-
-                    // Update product stock
-                    $product->update(['stock_quantity' => $item['actual_quantity']]);
-                }
-            }
-
-            DB::commit();
-
-            return back()->with('success', 'Stock opname berhasil disimpan.');
-        } catch (\Exception $e) {
-            DB::rollBack();
-            return back()->with('error', 'Gagal menyimpan stock opname: ' . $e->getMessage());
+            return back()->with('error', 'Gagal menyimpan stock opname: '.$e->getMessage());
         }
+
+        if ($changed > 0) {
+            ActivityLogger::log('stock', 'opname', "Stock opname: {$changed} produk disesuaikan", null, [
+                'products' => $changed,
+                'notes' => $validated['notes'] ?? null,
+            ], $user);
+        }
+
+        return back()->with(
+            'success',
+            $changed > 0 ? "Stock opname tersimpan, {$changed} produk disesuaikan." : 'Tidak ada selisih stok — semua sesuai.'
+        );
     }
 }

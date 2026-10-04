@@ -17,6 +17,7 @@ class Customer extends Model
         'name',
         'phone',
         'email',
+        'birthday',
         'address',
         'notes',
         'total_transactions',
@@ -26,7 +27,55 @@ class Customer extends Model
 
     protected $casts = [
         'total_spent' => 'decimal:2',
+        'birthday' => 'date:Y-m-d',
     ];
+
+    /**
+     * Loyalty tier derived from points: bronze < 1.000 ≤ silver < 5.000 ≤ gold < 10.000 ≤ platinum.
+     */
+    public function getTierAttribute(): string
+    {
+        $points = (int) $this->loyalty_points;
+
+        return match (true) {
+            $points >= 10000 => 'platinum',
+            $points >= 5000 => 'gold',
+            $points >= 1000 => 'silver',
+            default => 'bronze',
+        };
+    }
+
+    /**
+     * Record a completed purchase: bumps transaction stats and earns loyalty points
+     * (1 point per `loyalty_idr_per_point` rupiah, store setting; 0 disables earning).
+     */
+    public function recordPurchase(float $total, ?Store $store = null): int
+    {
+        $this->increment('total_transactions');
+        $this->increment('total_spent', $total);
+
+        $idrPerPoint = (int) (($store?->settings['loyalty_idr_per_point'] ?? 1000));
+        $earned = $idrPerPoint > 0 ? (int) floor($total / $idrPerPoint) : 0;
+        if ($earned > 0) {
+            $this->increment('loyalty_points', $earned);
+        }
+
+        return $earned;
+    }
+
+    /**
+     * Reverse a purchase (refund): lowers stats and takes back the points that purchase earned.
+     */
+    public function reversePurchase(float $total, ?Store $store = null): void
+    {
+        $this->total_transactions = max(0, (int) $this->total_transactions - 1);
+        $this->total_spent = max(0, (float) $this->total_spent - $total);
+
+        $idrPerPoint = (int) (($store?->settings['loyalty_idr_per_point'] ?? 1000));
+        $earned = $idrPerPoint > 0 ? (int) floor($total / $idrPerPoint) : 0;
+        $this->loyalty_points = max(0, (int) $this->loyalty_points - $earned);
+        $this->save();
+    }
 
     /**
      * Store relationship

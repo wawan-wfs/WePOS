@@ -1,0 +1,401 @@
+/* ============================================
+   WePOS Motion System
+   - easing/duration tokens
+   - keyframes (prefixed `wp-`)
+   - animation utility classes (`anim-*`)
+   - micro-interaction helpers (`hover-lift`, `press`, …)
+   Everything respects prefers-reduced-motion (see bottom).
+   ============================================ */
+
+:root {
+    --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-out-back: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+    --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+
+    --dur-instant: 90ms;
+    --dur-fast: 160ms;
+    --dur-base: 260ms;
+    --dur-slow: 420ms;
+    --dur-slower: 700ms;
+}
+
+/* ---------- Keyframes ---------- */
+@keyframes wp-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes wp-fade-out {
+    from { opacity: 1; }
+    to { opacity: 0; }
+}
+
+@keyframes wp-fade-up {
+    from { opacity: 0; transform: translate3d(0, 14px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes wp-fade-down {
+    from { opacity: 0; transform: translate3d(0, -12px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes wp-scale-in {
+    from { opacity: 0; transform: scale(0.94); }
+    to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes wp-scale-out {
+    from { opacity: 1; transform: scale(1); }
+    to { opacity: 0; transform: scale(0.94); }
+}
+
+@keyframes wp-pop {
+    0% { transform: scale(0.6); opacity: 0; }
+    60% { transform: scale(1.12); opacity: 1; }
+    100% { transform: scale(1); }
+}
+
+@keyframes wp-bump {
+    0% { transform: scale(1); }
+    35% { transform: scale(1.28); }
+    100% { transform: scale(1); }
+}
+
+@keyframes wp-slide-in-right {
+    from { opacity: 0; transform: translate3d(36px, 0, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes wp-slide-out-right {
+    from { opacity: 1; transform: translate3d(0, 0, 0); }
+    to { opacity: 0; transform: translate3d(48px, 0, 0); }
+}
+
+@keyframes wp-slide-in-left {
+    from { opacity: 0; transform: translate3d(-24px, 0, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes wp-slide-up-sheet {
+    from { transform: translate3d(0, 100%, 0); }
+    to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes wp-slide-down-sheet {
+    from { transform: translate3d(0, 0, 0); }
+    to { transform: translate3d(0, 100%, 0); }
+}
+
+@keyframes wp-drawer-in {
+    from { transform: translate3d(100%, 0, 0); }
+    to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes wp-shimmer {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+}
+
+@keyframes wp-float {
+    0%, 100% { transform: translate3d(0, 0, 0); }
+    50% { transform: translate3d(0, -12px, 0); }
+}
+
+@keyframes wp-blob {
+    0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+    33% { transform: translate3d(30px, -40px, 0) scale(1.1); }
+    66% { transform: translate3d(-24px, 24px, 0) scale(0.92); }
+}
+
+@keyframes wp-gradient-x {
+    0% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+    100% { background-position: 0% 50%; }
+}
+
+@keyframes wp-pulse-ring {
+    0% { transform: scale(0.8); opacity: 0.7; }
+    80%, 100% { transform: scale(2.2); opacity: 0; }
+}
+
+@keyframes wp-pulse-soft {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+}
+
+@keyframes wp-draw {
+    to { stroke-dashoffset: 0; }
+}
+
+@keyframes wp-shake {
+    0%, 100% { transform: translateX(0); }
+    15%, 55% { transform: translateX(-7px); }
+    35%, 75% { transform: translateX(7px); }
+    90% { transform: translateX(-3px); }
+}
+
+@keyframes wp-wiggle {
+    0%, 100% { transform: rotate(0); }
+    20% { transform: rotate(-14deg); }
+    40% { transform: rotate(12deg); }
+    60% { transform: rotate(-8deg); }
+    80% { transform: rotate(5deg); }
+}
+
+@keyframes wp-spin {
+    to { transform: rotate(360deg); }
+}
+
+@keyframes wp-indeterminate {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(250%); }
+}
+
+@keyframes wp-confetti {
+    0% { transform: translate3d(0, -20px, 0) rotate(0deg); opacity: 1; }
+    100% { transform: translate3d(var(--dx, 0px), 110vh, 0) rotate(var(--rot, 540deg)); opacity: 0.9; }
+}
+
+@keyframes wp-toast-progress {
+    from { transform: scaleX(1); }
+    to { transform: scaleX(0); }
+}
+
+@keyframes wp-highlight {
+    0% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.65); }
+    100% { box-shadow: 0 0 0 18px rgba(99, 102, 241, 0); }
+}
+
+@keyframes wp-flash-bg {
+    0% { background-color: rgba(99, 102, 241, 0.28); }
+    100% { background-color: transparent; }
+}
+
+@keyframes wp-bar-grow {
+    from { transform: scaleY(0); }
+    to { transform: scaleY(1); }
+}
+
+@keyframes wp-bar-grow-x {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+}
+
+@keyframes wp-tick-in {
+    from { opacity: 0; transform: translateY(6px) scale(0.9); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ---------- Animation utilities ---------- */
+.anim-fade-in { animation: wp-fade-in var(--dur-base) var(--ease-standard) both; }
+.anim-fade-up { animation: wp-fade-up var(--dur-slow) var(--ease-out-expo) both; }
+.anim-fade-down { animation: wp-fade-down var(--dur-slow) var(--ease-out-expo) both; }
+.anim-scale-in { animation: wp-scale-in var(--dur-base) var(--ease-out-expo) both; }
+.anim-pop { animation: wp-pop 420ms var(--ease-out-back) both; }
+.anim-bump { animation: wp-bump 320ms var(--ease-out-back) both; }
+.anim-slide-in-right { animation: wp-slide-in-right var(--dur-slow) var(--ease-out-expo) both; }
+.anim-slide-in-left { animation: wp-slide-in-left var(--dur-slow) var(--ease-out-expo) both; }
+.anim-float { animation: wp-float 6s var(--ease-in-out) infinite; }
+.anim-blob { animation: wp-blob 14s var(--ease-in-out) infinite; }
+.anim-shake { animation: wp-shake 460ms var(--ease-standard) both; }
+.anim-wiggle { animation: wp-wiggle 700ms var(--ease-standard) both; }
+.anim-pulse-soft { animation: wp-pulse-soft 2.2s var(--ease-in-out) infinite; }
+.anim-spin { animation: wp-spin 0.9s linear infinite; }
+.anim-highlight { animation: wp-highlight 900ms var(--ease-out-expo) 1; }
+.anim-flash-bg { animation: wp-flash-bg 1400ms var(--ease-standard) 1; }
+.anim-tick-in { animation: wp-tick-in 260ms var(--ease-out-expo) both; }
+
+.anim-gradient {
+    background-size: 220% 220%;
+    animation: wp-gradient-x 9s var(--ease-in-out) infinite;
+}
+
+/* Stagger: children get `--i` from <Stagger>; or set style="--i:3" manually */
+.stagger > * {
+    animation: wp-fade-up var(--dur-slow) var(--ease-out-expo) both;
+    animation-delay: calc(var(--i, 0) * 55ms);
+}
+
+.stagger-scale > * {
+    animation: wp-scale-in var(--dur-base) var(--ease-out-expo) both;
+    animation-delay: calc(var(--i, 0) * 45ms);
+}
+
+.stagger-left > * {
+    animation: wp-slide-in-left var(--dur-slow) var(--ease-out-expo) both;
+    animation-delay: calc(var(--i, 0) * 40ms);
+}
+
+/* Scroll reveal (toggled by <Reveal>) */
+.reveal {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0);
+    transition: opacity var(--dur-slower) var(--ease-out-expo), transform var(--dur-slower) var(--ease-out-expo);
+    transition-delay: var(--reveal-delay, 0ms);
+}
+
+.reveal.is-visible {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+}
+
+/* Route transition wrapper */
+.page-enter {
+    animation: wp-fade-up 380ms var(--ease-out-expo) both;
+}
+
+/* ---------- Micro-interactions ---------- */
+.hover-lift {
+    transition: transform var(--dur-base) var(--ease-out-expo), box-shadow var(--dur-base) var(--ease-out-expo), border-color var(--dur-fast) ease;
+}
+
+.hover-lift:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--shadow-lg);
+}
+
+.press {
+    transition: transform var(--dur-instant) var(--ease-standard);
+}
+
+.press:active {
+    transform: scale(0.97);
+}
+
+.hover-glow {
+    transition: box-shadow var(--dur-base) ease, border-color var(--dur-base) ease;
+}
+
+.hover-glow:hover {
+    box-shadow: var(--shadow-glow);
+    border-color: var(--color-primary-500);
+}
+
+.focus-ring:focus-visible,
+.btn:focus-visible,
+.input:focus-visible,
+.nav-item:focus-visible,
+button:focus-visible,
+a:focus-visible,
+[role='button']:focus-visible,
+[tabindex]:focus-visible {
+    outline: 2px solid var(--color-primary-400);
+    outline-offset: 2px;
+}
+
+/* Ripple on buttons (pure CSS) */
+.btn {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+}
+
+.btn::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: radial-gradient(circle at center, rgba(255, 255, 255, 0.45) 8%, transparent 9%) center / 0% 0% no-repeat;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.btn:active:not(:disabled)::after {
+    background-size: 1400% 1400%;
+    opacity: 1;
+    transition: background-size 600ms var(--ease-out-expo), opacity 800ms ease;
+}
+
+.btn:active:not(:disabled) {
+    transform: translateY(0) scale(0.98);
+}
+
+/* Shimmer for skeletons / loading text */
+.shimmer {
+    position: relative;
+    overflow: hidden;
+}
+
+.shimmer::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.08), transparent);
+    animation: wp-shimmer 1.4s infinite;
+}
+
+[data-theme='light'] .shimmer::after,
+[data-theme='light'] .skeleton::after {
+    background: linear-gradient(90deg, transparent, rgba(15, 23, 42, 0.06), transparent);
+}
+
+/* Pulse ring behind status dots */
+.status-dot {
+    position: relative;
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    background: currentColor;
+}
+
+.status-dot.live::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: currentColor;
+    animation: wp-pulse-ring 1.8s var(--ease-out-expo) infinite;
+}
+
+/* Animated gradient border / text helpers */
+.text-gradient {
+    background: linear-gradient(135deg, var(--color-primary-400), var(--color-secondary-400));
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+}
+
+/* SVG draw helper (set --len on the element, e.g. style="--len:120") */
+.draw {
+    stroke-dasharray: var(--len, 200);
+    stroke-dashoffset: var(--len, 200);
+    animation: wp-draw 900ms var(--ease-out-expo) 120ms forwards;
+}
+
+/* Confetti pieces (spawned by <Confetti>) */
+.confetti-piece {
+    position: fixed;
+    top: 0;
+    width: 9px;
+    height: 14px;
+    border-radius: 2px;
+    z-index: 9999;
+    pointer-events: none;
+    animation: wp-confetti var(--fall, 2400ms) cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+/* ---------- Reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        animation-delay: 0ms !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+    }
+
+    .reveal {
+        opacity: 1;
+        transform: none;
+    }
+
+    .confetti-piece {
+        display: none;
+    }
+}

@@ -122,6 +122,10 @@ Route::middleware('auth')->group(function () {
         Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
     });
 
+    Route::middleware('permission:refund_orders')->group(function () {
+        Route::post('/pos/orders/{order}/refund', [POSController::class, 'refundOrder'])->name('pos.orders.refund');
+    });
+
     // ===================
     // Products & Categories
     // ===================

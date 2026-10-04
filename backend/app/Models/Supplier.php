@@ -21,6 +21,7 @@ class Supplier extends Model
         'address',
         'notes',
         'category',
+        'status',
         'is_active',
         'total_orders',
         'total_value',
@@ -30,7 +31,22 @@ class Supplier extends Model
     protected $casts = [
         'total_value' => 'decimal:2',
         'last_order_date' => 'date',
+        'is_active' => 'boolean',
     ];
+
+    protected static function boot()
+    {
+        parent::boot();
+
+        // `status` (active|inactive) is what the UI edits; keep legacy `is_active` in sync.
+        static::saving(function (Supplier $supplier) {
+            if ($supplier->isDirty('status')) {
+                $supplier->is_active = $supplier->status === 'active';
+            } elseif ($supplier->isDirty('is_active') && !$supplier->isDirty('status')) {
+                $supplier->status = $supplier->is_active ? 'active' : 'inactive';
+            }
+        });
+    }
 
     /**
      * Store relationship
@@ -53,7 +69,7 @@ class Supplier extends Model
      */
     public function scopeActive($query)
     {
-        return $query->where('is_active', true);
+        return $query->where('status', 'active');
     }
 
     /**

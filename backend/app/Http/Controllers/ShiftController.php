@@ -2,8 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\CashDrawerLog;
+use App\Models\Notification;
 use App\Models\Shift;
+use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -79,7 +80,10 @@ class ShiftController extends Controller
 
         // Check if user already has open shift
         if ($user->hasOpenShift()) {
-            return back()->with('error', 'Anda sudah memiliki shift yang sedang berjalan.');
+            return response()->json([
+                'success' => false,
+                'message' => 'Anda sudah memiliki shift yang sedang berjalan.',
+            ], 422);
         }
 
         $shift = Shift::create([
@@ -90,6 +94,10 @@ class ShiftController extends Controller
             'opening_cash' => $validated['opening_cash'],
             'status' => 'open',
         ]);
+
+        ActivityLogger::log('shift', 'opened', "Membuka shift #{$shift->id}", $shift, [
+            'opening_cash' => (float) $shift->opening_cash,
+        ], $user);
 
         return response()->json([
             'success' => true,
@@ -112,10 +120,37 @@ class ShiftController extends Controller
         $shift = $user->getCurrentShift();
 
         if (!$shift) {
-            return back()->with('error', 'Tidak ada shift yang sedang berjalan.');
+            return response()->json([
+                'success' => false,
+                'message' => 'Tidak ada shift yang sedang berjalan.',
+            ], 422);
         }
 
         $shift->close($validated['closing_cash'], $validated['notes'] ?? null);
+
+        ActivityLogger::log('shift', 'closed', "Menutup shift #{$shift->id}", $shift, [
+            'expected_cash' => (float) $shift->expected_cash,
+            'closing_cash' => (float) $shift->closing_cash,
+            'difference' => (float) $shift->cash_difference,
+            'total_sales' => (float) $shift->total_sales,
+        ], $user);
+
+        if (abs((float) $shift->cash_difference) >= 1) {
+            $diff = (float) $shift->cash_difference;
+            Notification::create([
+                'store_id' => $shift->store_id,
+                'type' => 'shift',
+                'title' => $diff < 0 ? 'Selisih kas kurang' : 'Selisih kas lebih',
+                'message' => sprintf(
+                    'Shift #%d (%s) ditutup dengan selisih %sRp %s.',
+                    $shift->id,
+                    $user->name,
+                    $diff < 0 ? '-' : '+',
+                    number_format(abs($diff), 0, ',', '.')
+                ),
+                'action_url' => "/shifts/{$shift->id}",
+            ]);
+        }
 
         return response()->json([
             'success' => true,
@@ -142,18 +177,12 @@ class ShiftController extends Controller
         // Load related data
         $shift->load('cashLogs.user:id,name');
 
-        // Calculate current stats
+        // Calculate current stats (revenue = paid & not voided/refunded)
         $stats = [
             'total_orders' => $shift->orders()->count(),
             'completed_orders' => $shift->orders()->completed()->count(),
-            'total_sales' => $shift->orders()->completed()->sum('total'),
-            'cash_sales' => $shift->orders()
-                ->completed()
-                ->whereHas('payments', fn($q) => $q->where('payment_method', 'cash'))
-                ->with('payments')
-                ->get()
-                ->flatMap(fn($order) => $order->payments->where('payment_method', 'cash'))
-                ->sum('amount'),
+            'total_sales' => $shift->orders()->revenue()->sum('total'),
+            'cash_sales' => $shift->cashSales(),
             'cash_in' => $shift->cashLogs()->where('type', 'cash_in')->sum('amount'),
             'cash_out' => $shift->cashLogs()->where('type', 'cash_out')->sum('amount'),
         ];
@@ -194,7 +223,7 @@ class ShiftController extends Controller
             'total_orders' => $shift->orders->count(),
             'completed_orders' => $shift->orders->where('status', 'completed')->count(),
             'cancelled_orders' => $shift->orders->where('status', 'cancelled')->count(),
-            'total_sales' => $shift->orders->where('status', 'completed')->sum('total'),
+            'total_sales' => $shift->orders->filter(fn ($o) => $o->payment_status === 'paid' && $o->status !== 'cancelled')->sum('total'),
             'payment_breakdown' => [
                 'cash' => 0,
                 'card' => 0,
@@ -204,9 +233,9 @@ class ShiftController extends Controller
             ],
         ];
 
-        foreach ($shift->orders->where('status', 'completed') as $order) {
+        foreach ($shift->orders->filter(fn ($o) => $o->payment_status === 'paid' && $o->status !== 'cancelled') as $order) {
             foreach ($order->payments as $payment) {
-                $stats['payment_breakdown'][$payment->payment_method] += $payment->amount;
+                $stats['payment_breakdown'][$payment->payment_method] = ($stats['payment_breakdown'][$payment->payment_method] ?? 0) + (float) $payment->amount;
             }
         }
 
@@ -244,6 +273,10 @@ class ShiftController extends Controller
             $validated['reason'],
             $validated['notes'] ?? null
         );
+
+        ActivityLogger::log('shift', $validated['type'], ($validated['type'] === 'cash_in' ? 'Kas masuk' : 'Kas keluar').': '.$validated['reason'], $shift, [
+            'amount' => (float) $validated['amount'],
+        ], $user);
 
         return response()->json([
             'success' => true,

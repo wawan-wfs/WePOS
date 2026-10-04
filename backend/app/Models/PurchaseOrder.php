@@ -86,22 +86,39 @@ class PurchaseOrder extends Model
     }
 
     /**
-     * Mark as received
+     * Mark as received: books every line into stock (ledger entry of type `in`),
+     * refreshes the product's latest cost price and the supplier stats.
+     * Idempotent — receiving twice does nothing.
      */
-    public function markReceived(): void
+    public function markReceived(?int $userId = null): void
     {
-        $this->update([
-            'status' => 'received',
-            'received_date' => now(),
-        ]);
-
-        // Update inventory
-        foreach ($this->items as $item) {
-            $item->product->increment('stock_quantity', $item->quantity);
-            $item->update(['received_quantity' => $item->quantity]);
+        if ($this->status === 'received') {
+            return;
         }
 
-        // Update supplier stats
-        $this->supplier->updateStats();
+        \DB::transaction(function () use ($userId) {
+            $this->update([
+                'status' => 'received',
+                'received_date' => now(),
+            ]);
+
+            foreach ($this->items()->with('product')->get() as $item) {
+                $remaining = max(0, (int) $item->quantity - (int) $item->received_quantity);
+                $product = $item->product;
+
+                if ($product && $remaining > 0) {
+                    if ($product->track_stock) {
+                        $product->adjustStock($remaining, 'in', "Penerimaan {$this->po_number}", $userId ?? $this->user_id, 'purchase_order', $this->id);
+                    }
+                    if ((float) $item->unit_price > 0) {
+                        $product->update(['cost_price' => $item->unit_price]);
+                    }
+                }
+
+                $item->update(['received_quantity' => $item->quantity]);
+            }
+
+            $this->supplier?->updateStats();
+        });
     }
 }

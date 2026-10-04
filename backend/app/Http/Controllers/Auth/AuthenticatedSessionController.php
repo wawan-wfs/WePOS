@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\ActivityLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -46,6 +47,8 @@ class AuthenticatedSessionController extends Controller
                 ]);
             }
 
+            ActivityLogger::log('auth', 'login', 'Login ke sistem', null, [], Auth::user());
+
             return redirect()->intended('/dashboard');
         }
 
@@ -59,6 +62,10 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
+        if ($user = Auth::user()) {
+            ActivityLogger::log('auth', 'logout', 'Logout dari sistem', null, [], $user);
+        }
+
         Auth::guard('web')->logout();
 
         $request->session()->invalidate();

@@ -15,12 +15,14 @@ class Payment extends Model
         'user_id',
         'payment_method',
         'amount',
+        'tendered_amount',
         'reference',
         'notes',
     ];
 
     protected $casts = [
         'amount' => 'decimal:2',
+        'tendered_amount' => 'decimal:2',
     ];
 
     /**

@@ -21,7 +21,11 @@ class OrderController extends Controller
 
         // Filter by status
         if ($status = $request->get('status')) {
-            $query->where('status', $status);
+            if ($status === 'active') {
+                $query->whereIn('status', ['pending', 'processing', 'ready']);
+            } else {
+                $query->where('status', $status);
+            }
         }
 
         // Filter by payment status
@@ -42,12 +46,23 @@ class OrderController extends Controller
             });
         }
 
+        // Stats cover the whole filtered set (not just the current page)
+        $statsBase = (clone $query)->reorder();
+        $stats = [
+            'total' => (clone $statsBase)->count(),
+            'completed' => (clone $statsBase)->where('status', 'completed')->count(),
+            'active' => (clone $statsBase)->whereIn('status', ['pending', 'processing', 'ready'])->count(),
+            'cancelled' => (clone $statsBase)->where('status', 'cancelled')->count(),
+            'revenue' => (float) (clone $statsBase)->where('payment_status', 'paid')->where('status', '!=', 'cancelled')->sum('total'),
+        ];
+
         $orders = $query->orderBy('created_at', 'desc')
             ->paginate(20)
             ->withQueryString();
 
         return Inertia::render('Orders/Index', [
             'orders' => $orders,
+            'stats' => $stats,
             'filters' => [
                 'status' => $request->get('status', ''),
                 'payment_status' => $request->get('payment_status', ''),
@@ -74,10 +89,17 @@ class OrderController extends Controller
             'items.product:id,name,image',
             'items.modifiers',
             'payments.user:id,name',
+            'refunds.user:id,name',
+            'discount:id,name,code',
+            'shift:id',
         ]);
 
         return Inertia::render('Orders/Show', [
             'order' => $order,
+            'can' => [
+                'void' => $user->can('void_order'),
+                'refund' => $user->can('refund_orders'),
+            ],
         ]);
     }
 }

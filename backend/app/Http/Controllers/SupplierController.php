@@ -20,6 +20,12 @@ class SupplierController extends Controller
             ->orderBy('name')
             ->get();
 
+        $suppliers = $suppliers->map(function ($s) {
+            $s->status = $s->status ?: ($s->is_active ? 'active' : 'inactive');
+
+            return $s;
+        });
+
         $stats = [
             'total_suppliers' => $suppliers->count(),
             'active_suppliers' => $suppliers->where('status', 'active')->count(),
@@ -49,6 +55,7 @@ class SupplierController extends Controller
         Supplier::create([
             'store_id' => $user->store_id,
             ...$validated,
+            'status' => 'active',
         ]);
 
         return back()->with('success', 'Supplier berhasil ditambahkan.');
@@ -69,16 +76,22 @@ class SupplierController extends Controller
             'email' => ['nullable', 'email'],
             'address' => ['nullable', 'string'],
             'category' => ['nullable', 'string'],
-            'status' => ['in:active,inactive'],
+            'status' => ['nullable', 'in:active,inactive'],
         ]);
 
-        $supplier->update($validated);
+        $supplier->update(array_filter($validated, fn ($v) => $v !== null));
 
         return back()->with('success', 'Supplier berhasil diperbarui.');
     }
 
-    public function destroy(Supplier $supplier)
+    public function destroy(Request $request, Supplier $supplier)
     {
+        abort_unless($supplier->store_id === $request->user()->store_id, 403);
+
+        if ($supplier->purchaseOrders()->whereIn('status', ['pending', 'ordered', 'partial'])->exists()) {
+            return back()->with('error', 'Supplier masih memiliki PO yang berjalan. Selesaikan atau batalkan PO terlebih dahulu.');
+        }
+
         $supplier->delete();
 
         return back()->with('success', 'Supplier berhasil dihapus.');

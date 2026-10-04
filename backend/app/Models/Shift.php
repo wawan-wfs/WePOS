@@ -78,21 +78,24 @@ class Shift extends Model
     }
 
     /**
-     * Calculate expected cash
+     * Cash taken in orders that still count as revenue (net of change given back).
+     */
+    public function cashSales(): float
+    {
+        return (float) Payment::whereIn('order_id', $this->orders()->revenue()->select('id'))
+            ->where('payment_method', 'cash')
+            ->sum('amount');
+    }
+
+    /**
+     * Calculate expected cash in the drawer.
      */
     public function calculateExpectedCash(): float
     {
-        $cashSales = $this->orders()
-            ->whereHas('payments', fn($q) => $q->where('payment_method', 'cash'))
-            ->with('payments')
-            ->get()
-            ->flatMap(fn($order) => $order->payments->where('payment_method', 'cash'))
-            ->sum('amount');
+        $cashIn = (float) $this->cashLogs()->where('type', 'cash_in')->sum('amount');
+        $cashOut = (float) $this->cashLogs()->where('type', 'cash_out')->sum('amount');
 
-        $cashIn = $this->cashLogs()->where('type', 'cash_in')->sum('amount');
-        $cashOut = $this->cashLogs()->where('type', 'cash_out')->sum('amount');
-
-        return $this->opening_cash + $cashSales + $cashIn - $cashOut;
+        return (float) $this->opening_cash + $this->cashSales() + $cashIn - $cashOut;
     }
 
     /**
@@ -100,8 +103,8 @@ class Shift extends Model
      */
     public function close(float $closingCash, ?string $notes = null): void
     {
-        $this->total_sales = $this->orders()->completed()->sum('total');
-        $this->total_transactions = $this->orders()->completed()->count();
+        $this->total_sales = $this->orders()->revenue()->sum('total');
+        $this->total_transactions = $this->orders()->revenue()->count();
         $this->expected_cash = $this->calculateExpectedCash();
         $this->closing_cash = $closingCash;
         $this->cash_difference = $closingCash - $this->expected_cash;

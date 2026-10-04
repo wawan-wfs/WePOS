@@ -6,6 +6,7 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
 use App\Models\Supplier;
 use App\Models\Product;
+use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -33,7 +34,7 @@ class PurchaseOrderController extends Controller
                 'status' => $po->status,
                 'total' => $po->total,
                 'items_count' => $po->items_count,
-                'order_date' => $po->order_date->format('Y-m-d'),
+                'order_date' => $po->order_date?->format('Y-m-d'),
                 'expected_date' => $po->expected_date?->format('Y-m-d'),
                 'received_date' => $po->received_date?->format('Y-m-d'),
                 'notes' => $po->notes,
@@ -41,13 +42,14 @@ class PurchaseOrderController extends Controller
 
         $stats = [
             'pending' => $purchaseOrders->where('status', 'pending')->count(),
-            'ordered' => $purchaseOrders->where('status', 'ordered')->count(),
+            'ordered' => $purchaseOrders->whereIn('status', ['ordered', 'partial'])->count(),
             'received' => $purchaseOrders->where('status', 'received')->count(),
-            'total_value' => $purchaseOrders->sum('total'),
+            'total_value' => $purchaseOrders->where('status', '!=', 'cancelled')->sum('total'),
         ];
 
         $suppliers = Supplier::where('store_id', $user->store_id)
             ->active()
+            ->orderBy('name')
             ->get(['id', 'name']);
 
         $products = Product::where('store_id', $user->store_id)
@@ -77,6 +79,13 @@ class PurchaseOrderController extends Controller
 
         $user = $request->user();
 
+        $supplierOk = Supplier::where('store_id', $user->store_id)->whereKey($validated['supplier_id'])->exists();
+        $productIds = collect($validated['items'])->pluck('product_id')->unique();
+        $productsOk = Product::where('store_id', $user->store_id)->whereIn('id', $productIds)->count() === $productIds->count();
+        if (!$supplierOk || !$productsOk) {
+            return back()->with('error', 'Supplier atau produk tidak valid.');
+        }
+
         DB::beginTransaction();
         try {
             $po = PurchaseOrder::create([
@@ -102,7 +111,9 @@ class PurchaseOrderController extends Controller
 
             DB::commit();
 
-            return back()->with('success', 'Purchase Order berhasil dibuat.');
+            ActivityLogger::log('purchase', 'created', "Membuat PO {$po->po_number}", $po, ['total' => (float) $po->total], $user);
+
+            return back()->with('success', "Purchase Order {$po->po_number} berhasil dibuat.");
         } catch (\Exception $e) {
             DB::rollBack();
             return back()->with('error', 'Gagal membuat Purchase Order: ' . $e->getMessage());
@@ -111,18 +122,42 @@ class PurchaseOrderController extends Controller
 
     public function updateStatus(Request $request, PurchaseOrder $po)
     {
+        abort_unless($po->store_id === $request->user()->store_id, 403);
+
         $validated = $request->validate([
             'status' => ['required', 'in:pending,ordered,received,cancelled'],
         ]);
 
+        if ($po->status === 'received') {
+            return back()->with('error', 'PO yang sudah diterima tidak bisa diubah statusnya.');
+        }
+
+        // Receiving goes through receive() so stock + ledger are booked exactly once
+        if ($validated['status'] === 'received') {
+            return $this->receive($request, $po);
+        }
+
         $po->update(['status' => $validated['status']]);
+
+        ActivityLogger::log('purchase', 'status', "PO {$po->po_number} → {$validated['status']}", $po, [], $request->user());
 
         return back()->with('success', 'Status PO berhasil diperbarui.');
     }
 
     public function receive(Request $request, PurchaseOrder $po)
     {
-        $po->markReceived();
+        abort_unless($po->store_id === $request->user()->store_id, 403);
+
+        if ($po->status === 'received') {
+            return back()->with('error', 'PO ini sudah diterima sebelumnya.');
+        }
+        if ($po->status === 'cancelled') {
+            return back()->with('error', 'PO yang dibatalkan tidak bisa diterima.');
+        }
+
+        $po->markReceived($request->user()->id);
+
+        ActivityLogger::log('purchase', 'received', "Penerimaan PO {$po->po_number}", $po, ['total' => (float) $po->total], $request->user());
 
         return back()->with('success', 'Barang berhasil diterima dan stok diperbarui.');
     }

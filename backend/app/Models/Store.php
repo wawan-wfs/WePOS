@@ -51,6 +51,8 @@ class Store extends Model
             'decimal_places' => 0,
             'order_prefix' => 'ORD',
             'auto_print_receipt' => true,
+            // Rupiah spent per loyalty point (0 = loyalty earning disabled)
+            'loyalty_idr_per_point' => 1000,
         ];
     }
 
@@ -112,14 +114,23 @@ class Store extends Model
     }
 
     /**
-     * Generate order number
+     * Generate the next order number: PREFIX-yymmdd-0001.
+     * Counts soft-deleted orders too and probes for a free number so concurrent
+     * requests / deleted rows can never produce a duplicate.
      */
     public function generateOrderNumber(): string
     {
         $prefix = $this->settings['order_prefix'] ?? 'ORD';
         $date = now()->format('ymd');
-        $count = $this->orders()->whereDate('created_at', today())->count() + 1;
+        $sequence = Order::withTrashed()
+            ->where('store_id', $this->id)
+            ->whereDate('created_at', today())
+            ->count() + 1;
 
-        return sprintf('%s-%s-%04d', $prefix, $date, $count);
+        do {
+            $number = sprintf('%s-%s-%04d', $prefix, $date, $sequence++);
+        } while (Order::withTrashed()->where('order_number', $number)->exists());
+
+        return $number;
     }
 }

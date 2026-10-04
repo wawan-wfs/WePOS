@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Observers\ActivityObserver;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -19,6 +20,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // Audit trail for master data (see App\Observers\ActivityObserver)
+        foreach (array_keys(ActivityObserver::MODELS) as $model) {
+            $model::observe(ActivityObserver::class);
+        }
     }
 }

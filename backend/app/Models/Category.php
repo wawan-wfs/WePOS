@@ -33,7 +33,7 @@ class Category extends Model
 
         static::creating(function ($category) {
             if (empty($category->slug)) {
-                $category->slug = Str::slug($category->name);
+                $category->slug = static::uniqueSlug((int) $category->store_id, $category->name);
             }
         });
     }
@@ -41,6 +41,20 @@ class Category extends Model
     /**
      * Store relationship
      */
+    public static function uniqueSlug(int $storeId, string $name, ?int $ignoreId = null): string
+    {
+        $base = Str::slug($name) ?: 'kategori';
+        $slug = $base;
+        $i = 2;
+
+        while (static::where('store_id', $storeId)->where('slug', $slug)->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))->exists()) {
+            $slug = "{$base}-{$i}";
+            $i++;
+        }
+
+        return $slug;
+    }
+
     public function store(): BelongsTo
     {
         return $this->belongsTo(Store::class);

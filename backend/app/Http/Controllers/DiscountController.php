@@ -57,16 +57,10 @@ class DiscountController extends Controller
             ], 400);
         }
 
-        if (!$discount->isValidFor($subtotal)) {
-            if ($subtotal < $discount->min_order) {
-                return response()->json([
-                    'success' => false,
-                    'message' => "Minimum order Rp " . number_format($discount->min_order, 0, ',', '.'),
-                ], 400);
-            }
+        if ($reason = $discount->invalidReason((float) $subtotal)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Kode promo tidak berlaku.',
+                'message' => $reason,
             ], 400);
         }
 
@@ -101,8 +95,8 @@ class DiscountController extends Controller
 
         Discount::create([
             'store_id' => $user->store_id,
-            'code' => strtoupper($validated['code']),
             ...$validated,
+            'code' => strtoupper($validated['code']),
         ]);
 
         return redirect()->back()->with('success', 'Diskon berhasil ditambahkan');
@@ -141,8 +135,10 @@ class DiscountController extends Controller
     /**
      * Delete a discount
      */
-    public function destroy(Discount $discount)
+    public function destroy(Request $request, Discount $discount)
     {
+        abort_unless($discount->store_id === $request->user()->store_id, 403);
+
         $discount->delete();
 
         return redirect()->back()->with('success', 'Diskon berhasil dihapus');
@@ -151,8 +147,10 @@ class DiscountController extends Controller
     /**
      * Toggle discount active status
      */
-    public function toggleStatus(Discount $discount)
+    public function toggleStatus(Request $request, Discount $discount)
     {
+        abort_unless($discount->store_id === $request->user()->store_id, 403);
+
         $discount->update(['is_active' => !$discount->is_active]);
 
         return redirect()->back()->with('success', 'Status diskon berhasil diubah');

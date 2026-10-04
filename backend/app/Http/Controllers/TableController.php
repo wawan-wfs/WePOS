@@ -2,8 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Table;
 use App\Models\Order;
+use App\Models\Reservation;
+use App\Models\Table;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -11,38 +12,77 @@ use Inertia\Response;
 class TableController extends Controller
 {
     /**
-     * Display table layout
+     * Display table layout.
+     *
+     * Effective status (computed, not stored):
+     *   ready     → an order on the table is ready to be served
+     *   occupied  → an unfinished order sits on the table (or staff marked it occupied)
+     *   reserved  → a pending/confirmed reservation is starting within the next hour (or marked reserved)
+     *   cleaning  → staff marked it as being cleaned
+     *   available → none of the above
      */
     public function index(Request $request): Response
     {
         $user = $request->user();
 
-        $tables = Table::where('store_id', $user->store_id)
-            ->active()
-            ->orderBy('name')
-            ->get()
-            ->map(fn($t) => [
-                'id' => $t->id,
-                'name' => $t->name,
-                'capacity' => $t->capacity,
-                'zone' => $t->zone,
-                'status' => $t->status,
-                'x' => $t->position_x,
-                'y' => $t->position_y,
-            ]);
-
-        // Get active orders per table
+        // Active orders per table name
         $activeOrders = Order::where('store_id', $user->store_id)
             ->whereNotNull('table_number')
-            ->whereIn('status', ['pending', 'processing', 'ready'])
-            ->select('id', 'order_number', 'table_number', 'total', 'status', 'created_at')
+            ->active()
+            ->select('id', 'order_number', 'table_number', 'total', 'status', 'payment_status', 'created_at')
             ->with('items:id,order_id,name,quantity')
             ->get()
             ->groupBy('table_number');
 
+        // Upcoming reservations (today, within the next hour) by table id
+        $upcoming = Reservation::where('store_id', $user->store_id)
+            ->whereDate('date', today())
+            ->whereIn('status', ['pending', 'confirmed'])
+            ->whereNotNull('table_id')
+            ->get()
+            ->filter(function (Reservation $r) {
+                $start = $r->date->copy()->setTimeFromTimeString($r->time->format('H:i:s'));
+
+                return now()->between($start->copy()->subHour(), $start->copy()->addHours($r->duration ?: 2));
+            })
+            ->keyBy('table_id');
+
+        $tables = Table::where('store_id', $user->store_id)
+            ->active()
+            ->orderBy('name')
+            ->get()
+            ->map(function (Table $t) use ($activeOrders, $upcoming) {
+                $orders = $activeOrders->get($t->name, collect());
+
+                $status = match (true) {
+                    $orders->contains('status', 'ready') => 'ready',
+                    $orders->isNotEmpty() || $t->status === 'occupied' => 'occupied',
+                    $upcoming->has($t->id) || $t->status === 'reserved' => 'reserved',
+                    $t->status === 'cleaning' => 'cleaning',
+                    default => 'available',
+                };
+
+                return [
+                    'id' => $t->id,
+                    'name' => $t->name,
+                    'capacity' => $t->capacity,
+                    'zone' => $t->zone ?: 'Indoor',
+                    'status' => $status,
+                    'stored_status' => $t->status,
+                    'x' => $t->position_x,
+                    'y' => $t->position_y,
+                    'reservation' => $upcoming->has($t->id) ? [
+                        'name' => $upcoming[$t->id]->customer_name,
+                        'time' => $upcoming[$t->id]->time->format('H:i'),
+                        'party_size' => $upcoming[$t->id]->party_size,
+                    ] : null,
+                ];
+            });
+
         return Inertia::render('Tables/Index', [
             'tables' => $tables,
             'activeOrders' => $activeOrders,
+            'canManage' => $user->can('manage_inventory'),
         ]);
     }
 
@@ -51,13 +91,18 @@ class TableController extends Controller
      */
     public function store(Request $request)
     {
+        $user = $request->user();
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:50'],
-            'capacity' => ['required', 'integer', 'min:1', 'max:20'],
+            'capacity' => ['required', 'integer', 'min:1', 'max:30'],
             'zone' => ['nullable', 'string', 'max:50'],
         ]);
 
-        $user = $request->user();
+        $exists = Table::where('store_id', $user->store_id)->where('name', $validated['name'])->exists();
+        if ($exists) {
+            return back()->withErrors(['name' => 'Nama meja sudah dipakai.']);
+        }
 
         Table::create([
             'store_id' => $user->store_id,
@@ -68,24 +113,33 @@ class TableController extends Controller
     }
 
     /**
-     * Update table status
+     * Update table status (manual states: available / reserved / cleaning / occupied)
      */
     public function updateStatus(Request $request, Table $table)
     {
+        abort_unless($table->store_id === $request->user()->store_id, 403);
+
         $validated = $request->validate([
             'status' => ['required', 'in:available,occupied,reserved,cleaning'],
         ]);
 
         $table->update(['status' => $validated['status']]);
 
-        return back()->with('success', 'Status meja diperbarui.');
+        return back()->with('success', "Status {$table->name} diperbarui.");
     }
 
     /**
      * Delete a table
      */
-    public function destroy(Table $table)
+    public function destroy(Request $request, Table $table)
     {
+        abort_unless($table->store_id === $request->user()->store_id, 403);
+
+        $busy = Order::where('store_id', $table->store_id)->active()->where('table_number', $table->name)->exists();
+        if ($busy) {
+            return back()->with('error', "{$table->name} masih memiliki order aktif.");
+        }
+
         $table->delete();
 
         return back()->with('success', 'Meja berhasil dihapus.');

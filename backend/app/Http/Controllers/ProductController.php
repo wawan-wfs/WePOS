@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Category;
 use App\Models\Modifier;
 use App\Models\Product;
+use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -111,6 +112,10 @@ class ProductController extends Controller
 
         $user = $request->user();
 
+        if (!empty($validated['category_id']) && !Category::where('store_id', $user->store_id)->whereKey($validated['category_id'])->exists()) {
+            return back()->withErrors(['category_id' => 'Kategori tidak valid.']);
+        }
+
         // Handle image upload
         $imagePath = null;
         if ($request->hasFile('image')) {
@@ -123,7 +128,7 @@ class ProductController extends Controller
         $product = Product::create([
             'store_id' => $user->store_id,
             'name' => $validated['name'],
-            'slug' => Str::slug($validated['name']),
+            'slug' => Product::uniqueSlug($user->store_id, $validated['name']),
             'category_id' => $validated['category_id'] ?? null,
             'sku' => $validated['sku'] ?? strtoupper(Str::random(8)),
             'barcode' => $validated['barcode'] ?? null,
@@ -244,7 +249,9 @@ class ProductController extends Controller
 
         $product->update([
             'name' => $validated['name'],
-            'slug' => Str::slug($validated['name']),
+            'slug' => $product->name === $validated['name']
+                ? $product->slug
+                : Product::uniqueSlug($user->store_id, $validated['name'], $product->id),
             'category_id' => $validated['category_id'] ?? null,
             'sku' => $validated['sku'] ?? $product->sku,
             'barcode' => $validated['barcode'] ?? null,
@@ -299,12 +306,18 @@ class ProductController extends Controller
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $product->adjustStock(
-            $validated['type'] === 'out' ? -abs($validated['quantity']) : $validated['quantity'],
-            $validated['type'],
-            $validated['notes'],
-            $user->id
-        );
+        $delta = $validated['type'] === 'out' ? -abs($validated['quantity']) : $validated['quantity'];
+
+        if ($product->stock_quantity + $delta < 0) {
+            return back()->with('error', "Stok {$product->name} tidak boleh kurang dari 0 (tersedia: {$product->stock_quantity}).");
+        }
+
+        $product->adjustStock($delta, $validated['type'], $validated['notes'] ?? null, $user->id);
+
+        ActivityLogger::log('stock', $validated['type'], "Penyesuaian stok {$product->name}: ".($delta > 0 ? '+' : '').$delta, $product, [
+            'quantity' => $delta,
+            'notes' => $validated['notes'] ?? null,
+        ], $user);
 
         return back()->with('success', 'Stok berhasil diupdate.');
     }

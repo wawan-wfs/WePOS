@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Customer;
 use App\Models\Order;
+use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -49,8 +50,10 @@ class CustomerController extends Controller
         }
 
         // Sort
-        $sortBy = $request->get('sort', 'name');
-        $sortDir = $request->get('dir', 'asc');
+        $sortBy = in_array($request->get('sort'), ['name', 'loyalty_points', 'total_spent', 'total_transactions', 'created_at'], true)
+            ? $request->get('sort')
+            : 'name';
+        $sortDir = $request->get('dir') === 'desc' ? 'desc' : 'asc';
         $query->orderBy($sortBy, $sortDir);
 
         $customers = $query->paginate(20)->withQueryString();
@@ -59,7 +62,7 @@ class CustomerController extends Controller
         $stats = [
             'total' => Customer::where('store_id', $user->store_id)->count(),
             'new_this_month' => Customer::where('store_id', $user->store_id)
-                ->whereMonth('created_at', now()->month)
+                ->where('created_at', '>=', now()->startOfMonth())
                 ->count(),
             'total_points' => Customer::where('store_id', $user->store_id)->sum('loyalty_points'),
             'top_spender' => Customer::where('store_id', $user->store_id)
@@ -131,7 +134,17 @@ class CustomerController extends Controller
             'last_visit' => Order::where('customer_id', $customer->id)
                 ->orderBy('created_at', 'desc')
                 ->first()?->created_at,
-            'favorite_items' => [], // Could implement later
+            'favorite_items' => \DB::table('order_items')
+                ->join('orders', 'order_items.order_id', '=', 'orders.id')
+                ->where('orders.customer_id', $customer->id)
+                ->where('orders.payment_status', 'paid')
+                ->where('orders.status', '!=', 'cancelled')
+                ->select('order_items.name', \DB::raw('SUM(order_items.quantity) as qty'))
+                ->groupBy('order_items.product_id', 'order_items.name')
+                ->orderByDesc('qty')
+                ->limit(5)
+                ->get()
+                ->map(fn ($r) => ['name' => $r->name, 'qty' => (int) $r->qty]),
         ];
 
         return Inertia::render('Customers/Show', [
@@ -201,6 +214,11 @@ class CustomerController extends Controller
 
         $customer->increment('loyalty_points', $validated['points']);
 
+        ActivityLogger::log('customer', 'points_added', "Menambah {$validated['points']} poin untuk {$customer->name}", $customer, [
+            'points' => (int) $validated['points'],
+            'reason' => $validated['reason'] ?? null,
+        ], $user);
+
         return back()->with('success', "Berhasil menambah {$validated['points']} poin.");
     }
 
@@ -224,6 +242,10 @@ class CustomerController extends Controller
         }
 
         $customer->decrement('loyalty_points', $validated['points']);
+
+        ActivityLogger::log('customer', 'points_redeemed', "Menukar {$validated['points']} poin milik {$customer->name}", $customer, [
+            'points' => (int) $validated['points'],
+        ], $user);
 
         return back()->with('success', "Berhasil menukar {$validated['points']} poin.");
     }

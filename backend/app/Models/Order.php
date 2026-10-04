@@ -32,9 +32,14 @@ class Order extends Model
         'change_amount',
         'notes',
         'idempotency_key',
+        'cancelled_at',
+        'cancel_reason',
+        'completed_at',
     ];
 
     protected $casts = [
+        'cancelled_at' => 'datetime',
+        'completed_at' => 'datetime',
         'subtotal' => 'decimal:2',
         'discount_amount' => 'decimal:2',
         'tax_amount' => 'decimal:2',
@@ -160,43 +165,36 @@ class Order extends Model
     }
 
     /**
-     * Mark as paid
+     * Mark as paid. `$paidAmount` is what the customer handed over (tendered);
+     * change is whatever exceeds the bill.
      */
     public function markAsPaid(float $paidAmount): void
     {
         $this->paid_amount = $paidAmount;
-        $this->change_amount = max(0, $paidAmount - $this->total);
+        $this->change_amount = max(0, round($paidAmount - (float) $this->total, 2));
         $this->payment_status = 'paid';
         $this->save();
     }
 
     /**
-     * Complete order
+     * Complete order (served/handed over).
+     *
+     * Stock is NOT touched here — it is deducted when the order is paid
+     * (see App\Services\OrderService::pay) so a kitchen delay can't cause overselling.
+     * This only finalises the order and credits the customer (stats + loyalty points).
      */
     public function complete(): void
     {
-        $this->status = 'completed';
-        $this->save();
-
-        // Load items with product relationship to ensure they're available
-        $this->load('items.product');
-
-        // Deduct stock for each item
-        foreach ($this->items as $item) {
-            if ($item->product && $item->product->track_stock) {
-                $item->product->adjustStock(
-                    -$item->quantity,
-                    'sale',
-                    "Order #{$this->order_number}",
-                    $this->user_id
-                );
-            }
+        if ($this->status === 'completed') {
+            return; // idempotent
         }
 
-        // Update customer stats if exists
+        $this->status = 'completed';
+        $this->completed_at = now();
+        $this->save();
+
         if ($this->customer) {
-            $this->customer->increment('total_transactions');
-            $this->customer->increment('total_spent', $this->total);
+            $this->customer->recordPurchase((float) $this->total, $this->store);
         }
     }
 
@@ -222,5 +220,22 @@ class Order extends Model
     public function scopeCompleted($query)
     {
         return $query->where('status', 'completed');
+    }
+
+    /**
+     * Orders that count as revenue: paid and not voided/refunded.
+     * (Kitchen orders that are paid but still being prepared are included.)
+     */
+    public function scopeRevenue($query)
+    {
+        return $query->where('payment_status', 'paid')->where('status', '!=', 'cancelled');
+    }
+
+    /**
+     * Orders still being worked on (kitchen / table occupied).
+     */
+    public function scopeActive($query)
+    {
+        return $query->whereIn('status', ['pending', 'processing', 'ready']);
     }
 }

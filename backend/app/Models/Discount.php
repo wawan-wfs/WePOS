@@ -43,51 +43,57 @@ class Discount extends Model
     }
 
     /**
+     * Reason this discount can't be applied to `$subtotal`, or null when it can.
+     * Dates are inclusive: usable from the start of `start_date` through the end of `end_date`.
+     */
+    public function invalidReason(float $subtotal): ?string
+    {
+        if (!$this->is_active) {
+            return 'Voucher tidak aktif.';
+        }
+
+        if ($this->start_date && now()->lt($this->start_date->copy()->startOfDay())) {
+            return 'Voucher belum aktif.';
+        }
+
+        if ($this->end_date && now()->gt($this->end_date->copy()->endOfDay())) {
+            return 'Voucher sudah kadaluarsa.';
+        }
+
+        if ($this->usage_limit !== null && $this->usage_count >= $this->usage_limit) {
+            return 'Voucher sudah mencapai batas penggunaan.';
+        }
+
+        if ($this->min_order && $subtotal < (float) $this->min_order) {
+            return 'Minimum pembelian Rp '.number_format((float) $this->min_order, 0, ',', '.').' untuk menggunakan voucher ini.';
+        }
+
+        return null;
+    }
+
+    /**
      * Check if discount is valid for given subtotal
      */
     public function isValidFor(float $subtotal): bool
     {
-        // Check if active
-        if (!$this->is_active) {
-            return false;
-        }
-
-        // Check min order
-        if ($subtotal < $this->min_order) {
-            return false;
-        }
-
-        // Check usage limit
-        if ($this->usage_limit !== null && $this->usage_count >= $this->usage_limit) {
-            return false;
-        }
-
-        // Check date range
-        $today = now()->toDateString();
-        if ($this->start_date && $today < $this->start_date) {
-            return false;
-        }
-        if ($this->end_date && $today > $this->end_date) {
-            return false;
-        }
-
-        return true;
+        return $this->invalidReason($subtotal) === null;
     }
 
     /**
-     * Calculate discount amount for given subtotal
+     * Calculate discount amount for given subtotal (never more than the subtotal)
      */
     public function calculateDiscount(float $subtotal): float
     {
         if ($this->type === 'percentage') {
-            $discount = $subtotal * ($this->value / 100);
-            if ($this->max_discount !== null) {
-                $discount = min($discount, $this->max_discount);
+            $discount = $subtotal * ((float) $this->value / 100);
+            if ($this->max_discount !== null && (float) $this->max_discount > 0) {
+                $discount = min($discount, (float) $this->max_discount);
             }
-            return $discount;
+        } else {
+            $discount = (float) $this->value;
         }
 
-        return min($this->value, $subtotal);
+        return round(min($discount, $subtotal));
     }
 
     /**
@@ -111,10 +117,12 @@ class Discount extends Model
      */
     public function scopeValid($query)
     {
-        return $query->where(function ($q) {
-            $q->whereNull('start_date')->orWhere('start_date', '<=', now());
-        })->where(function ($q) {
-            $q->whereNull('end_date')->orWhere('end_date', '>=', now());
+        $today = today()->toDateString();
+
+        return $query->where(function ($q) use ($today) {
+            $q->whereNull('start_date')->orWhereDate('start_date', '<=', $today);
+        })->where(function ($q) use ($today) {
+            $q->whereNull('end_date')->orWhereDate('end_date', '>=', $today);
         });
     }
 }

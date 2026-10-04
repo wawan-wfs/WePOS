@@ -1,0 +1,379 @@
+import React from 'react';
+import { Link } from '@inertiajs/react';
+import { ChevronLeft, ChevronRight, ArrowUpRight, ArrowDownRight, Minus } from 'lucide-react';
+import { cn } from './cn';
+import { EmptyState, Skeleton } from './core';
+import { AnimatedNumber } from './motion';
+import { Sparkline } from './charts';
+
+/* ============================================
+   PageHeader — consistent title block for pages
+   ============================================ */
+interface PageHeaderProps {
+    title: React.ReactNode;
+    subtitle?: React.ReactNode;
+    icon?: React.ReactNode;
+    actions?: React.ReactNode;
+    className?: string;
+}
+
+export const PageHeader: React.FC<PageHeaderProps> = ({ title, subtitle, icon, actions, className }) => (
+    <div className={cn('page-header-row', className)}>
+        <div className="page-header-main">
+            {icon && <div className="page-header-icon anim-pop">{icon}</div>}
+            <div style={{ minWidth: 0 }}>
+                <h1 className="page-title">{title}</h1>
+                {subtitle && <p className="page-subtitle">{subtitle}</p>}
+            </div>
+        </div>
+        {actions && <div className="page-header-actions">{actions}</div>}
+    </div>
+);
+
+/* ============================================
+   StatCard — animated KPI tile
+   ============================================ */
+interface StatCardProps {
+    label: string;
+    /** Static display value. Ignored when `count` is provided. */
+    value?: string | number;
+    /** Numeric value that counts up on mount / change. */
+    count?: number;
+    /** Formatter for `count` (default: id-ID number). */
+    format?: (n: number) => string;
+    change?: {
+        value: number;
+        type: 'up' | 'down' | 'flat';
+        /** e.g. "vs kemarin" */
+        suffix?: string;
+    } | null;
+    icon?: React.ReactNode;
+    iconColor?: 'primary' | 'success' | 'warning' | 'danger';
+    sparkline?: number[];
+    hint?: React.ReactNode;
+    className?: string;
+}
+
+export const StatCard: React.FC<StatCardProps> = ({
+    label,
+    value,
+    count,
+    format,
+    change,
+    icon,
+    iconColor = 'primary',
+    sparkline,
+    hint,
+    className,
+}) => {
+    const iconColors = {
+        primary: 'stat-icon-primary',
+        success: 'stat-icon-success',
+        warning: 'stat-icon-warning',
+        danger: 'stat-icon-danger',
+    };
+    const sparkColors = {
+        primary: 'var(--color-primary-400)',
+        success: 'var(--color-success-500)',
+        warning: 'var(--color-warning-500)',
+        danger: 'var(--color-danger-500)',
+    };
+
+    const ChangeIcon = change?.type === 'up' ? ArrowUpRight : change?.type === 'down' ? ArrowDownRight : Minus;
+
+    return (
+        <div className={cn('stat-card', className)}>
+            {icon && <div className={cn('stat-icon', iconColors[iconColor])}>{icon}</div>}
+            <div className="stat-content">
+                <p className="stat-label">{label}</p>
+                <p className="stat-value">
+                    {typeof count === 'number' ? <AnimatedNumber value={count} format={format} /> : value}
+                </p>
+                {change && (
+                    <span className={cn('stat-change', change.type === 'up' ? 'stat-change-up' : change.type === 'down' ? 'stat-change-down' : 'stat-change-flat')}>
+                        <ChangeIcon size={12} />
+                        {Math.abs(change.value).toFixed(1)}%
+                        {change.suffix && <span className="stat-change-suffix">{change.suffix}</span>}
+                    </span>
+                )}
+                {hint && <p className="stat-hint">{hint}</p>}
+            </div>
+            {sparkline && sparkline.length > 1 && (
+                <div className="stat-spark">
+                    <Sparkline data={sparkline} color={sparkColors[iconColor]} width={84} height={34} />
+                </div>
+            )}
+        </div>
+    );
+};
+
+/* ============================================
+   Table
+   ============================================ */
+interface TableColumn<T> {
+    key: string;
+    header: React.ReactNode;
+    render?: (item: T) => React.ReactNode;
+    className?: string;
+}
+
+interface TableProps<T> {
+    columns: TableColumn<T>[];
+    data: T[];
+    keyExtractor: (item: T) => string | number;
+    isLoading?: boolean;
+    emptyMessage?: string;
+    emptyDescription?: string;
+    emptyIcon?: React.ReactNode;
+    emptyAction?: React.ReactNode;
+    onRowClick?: (item: T) => void;
+}
+
+export function Table<T>({
+    columns,
+    data,
+    keyExtractor,
+    isLoading,
+    emptyMessage = 'Tidak ada data',
+    emptyDescription,
+    emptyIcon,
+    emptyAction,
+    onRowClick,
+}: TableProps<T>) {
+    if (isLoading) {
+        return (
+            <div className="table-container">
+                <table className="table">
+                    <thead>
+                        <tr>
+                            {columns.map((col) => (
+                                <th key={col.key}>{col.header}</th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {[1, 2, 3, 4].map((i) => (
+                            <tr key={i}>
+                                {columns.map((col) => (
+                                    <td key={col.key}>
+                                        <Skeleton width={`${60 + ((i * col.key.length * 7) % 35)}%`} />
+                                    </td>
+                                ))}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        );
+    }
+
+    if (data.length === 0) {
+        return (
+            <div className="table-container p-8">
+                <EmptyState title={emptyMessage} description={emptyDescription} icon={emptyIcon} action={emptyAction} />
+            </div>
+        );
+    }
+
+    return (
+        <div className="table-container">
+            <table className="table">
+                <thead>
+                    <tr>
+                        {columns.map((col) => (
+                            <th key={col.key} className={col.className}>
+                                {col.header}
+                            </th>
+                        ))}
+                    </tr>
+                </thead>
+                <tbody>
+                    {data.map((item, rowIndex) => (
+                        <tr
+                            key={keyExtractor(item)}
+                            onClick={() => onRowClick?.(item)}
+                            className={cn('table-row-enter', onRowClick && 'cursor-pointer')}
+                            style={{ ['--i' as string]: Math.min(rowIndex, 14) } as React.CSSProperties}
+                        >
+                            {columns.map((col) => (
+                                <td key={col.key} className={col.className}>
+                                    {col.render ? col.render(item) : ((item as Record<string, unknown>)[col.key] as React.ReactNode)}
+                                </td>
+                            ))}
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+/* ============================================
+   Pagination — for Laravel paginator `links`
+   ============================================ */
+interface PaginationLinkItem {
+    url: string | null;
+    label: string;
+    active: boolean;
+}
+
+interface PaginationProps {
+    links: PaginationLinkItem[];
+    from?: number | null;
+    to?: number | null;
+    total?: number;
+    noun?: string;
+    className?: string;
+}
+
+export const Pagination: React.FC<PaginationProps> = ({ links, from, to, total, noun = 'data', className }) => {
+    if (!links || links.length <= 3) {
+        return total ? (
+            <p className={cn('pagination-summary', className)}>
+                Menampilkan {total} {noun}
+            </p>
+        ) : null;
+    }
+
+    const clean = (label: string) => label.replace('&laquo;', '').replace('&raquo;', '').replace('Previous', '').replace('Next', '').trim();
+
+    return (
+        <div className={cn('pagination', className)}>
+            {typeof total === 'number' && (
+                <p className="pagination-summary">
+                    Menampilkan {from ?? 0}–{to ?? 0} dari {total} {noun}
+                </p>
+            )}
+            <nav className="pagination-links" aria-label="Pagination">
+                {links.map((link, i) => {
+                    const isPrev = i === 0;
+                    const isNext = i === links.length - 1;
+                    const content = isPrev ? <ChevronLeft size={16} /> : isNext ? <ChevronRight size={16} /> : clean(link.label);
+                    const cls = cn('pagination-link', link.active && 'is-active', !link.url && 'is-disabled');
+                    return link.url ? (
+                        <Link key={i} href={link.url} preserveScroll preserveState className={cls} aria-current={link.active ? 'page' : undefined}>
+                            {content}
+                        </Link>
+                    ) : (
+                        <span key={i} className={cls} aria-disabled="true">
+                            {content}
+                        </span>
+                    );
+                })}
+            </nav>
+        </div>
+    );
+};
+
+/* ============================================
+   Tabs — with sliding indicator
+   ============================================ */
+interface Tab {
+    id: string;
+    label: React.ReactNode;
+    content?: React.ReactNode;
+    badge?: number;
+    icon?: React.ReactNode;
+}
+
+interface TabsProps {
+    tabs: Tab[];
+    defaultTab?: string;
+    value?: string;
+    onChange?: (tabId: string) => void;
+    className?: string;
+}
+
+export const Tabs: React.FC<TabsProps> = ({ tabs, defaultTab, value, onChange, className }) => {
+    const [internal, setInternal] = React.useState(defaultTab || tabs[0]?.id);
+    const active = value ?? internal;
+    const listRef = React.useRef<HTMLDivElement>(null);
+    const [indicator, setIndicator] = React.useState<{ left: number; width: number }>({ left: 0, width: 0 });
+
+    const measure = React.useCallback(() => {
+        const el = listRef.current?.querySelector<HTMLElement>(`[data-tab="${active}"]`);
+        if (el) setIndicator({ left: el.offsetLeft, width: el.offsetWidth });
+    }, [active]);
+
+    React.useLayoutEffect(() => {
+        measure();
+        window.addEventListener('resize', measure);
+        return () => window.removeEventListener('resize', measure);
+    }, [measure, tabs.length]);
+
+    const handleChange = (id: string) => {
+        setInternal(id);
+        onChange?.(id);
+    };
+
+    const activeContent = tabs.find((t) => t.id === active)?.content;
+
+    return (
+        <div className={className}>
+            <div className="tabs" role="tablist" ref={listRef}>
+                {tabs.map((tab) => (
+                    <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active === tab.id}
+                        data-tab={tab.id}
+                        className={cn('tab', active === tab.id && 'active')}
+                        onClick={() => handleChange(tab.id)}
+                    >
+                        {tab.icon}
+                        {tab.label}
+                        {tab.badge !== undefined && tab.badge > 0 && <span className="tab-badge">{tab.badge}</span>}
+                    </button>
+                ))}
+                <span className="tab-indicator" style={{ transform: `translateX(${indicator.left}px)`, width: indicator.width }} />
+            </div>
+            {activeContent !== undefined && (
+                <div key={active} className="anim-fade-up">
+                    {activeContent}
+                </div>
+            )}
+        </div>
+    );
+};
+
+/* ============================================
+   FilterChips — pill group for quick filters
+   ============================================ */
+interface FilterChipsProps {
+    options: Array<{ value: string; label: string; count?: number; color?: string }>;
+    value: string;
+    onChange: (value: string) => void;
+    className?: string;
+}
+
+export const FilterChips: React.FC<FilterChipsProps> = ({ options, value, onChange, className }) => (
+    <div className={cn('chips', className)} role="group">
+        {options.map((o) => (
+            <button
+                key={o.value}
+                type="button"
+                className={cn('chip', value === o.value && 'is-active')}
+                onClick={() => onChange(o.value)}
+                style={value === o.value && o.color ? { background: o.color, borderColor: o.color, color: '#fff' } : undefined}
+            >
+                {o.label}
+                {typeof o.count === 'number' && <span className="chip-count">{o.count}</span>}
+            </button>
+        ))}
+    </div>
+);
+
+/* ============================================
+   Misc small pieces
+   ============================================ */
+export const IconTile: React.FC<{
+    children: React.ReactNode;
+    color?: 'primary' | 'success' | 'warning' | 'danger' | 'info';
+    size?: number;
+    className?: string;
+}> = ({ children, color = 'primary', size = 44, className }) => (
+    <div className={cn('icon-tile', `icon-tile-${color}`, className)} style={{ width: size, height: size }}>
+        {children}
+    </div>
+);

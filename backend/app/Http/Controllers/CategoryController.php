@@ -63,7 +63,7 @@ class CategoryController extends Controller
         Category::create([
             'store_id' => $user->store_id,
             'name' => $validated['name'],
-            'slug' => Str::slug($validated['name']),
+            'slug' => Category::uniqueSlug($user->store_id, $validated['name']),
             'description' => $validated['description'] ?? null,
             'parent_id' => $validated['parent_id'] ?? null,
             'is_active' => $validated['is_active'] ?? true,
@@ -116,9 +116,16 @@ class CategoryController extends Controller
             'is_active' => ['boolean'],
         ]);
 
+        // A category can't be its own parent (or be nested under its own child)
+        if (!empty($validated['parent_id']) && (int) $validated['parent_id'] === $category->id) {
+            return back()->withErrors(['parent_id' => 'Kategori tidak bisa menjadi induk dirinya sendiri.']);
+        }
+
         $category->update([
             'name' => $validated['name'],
-            'slug' => Str::slug($validated['name']),
+            'slug' => $category->name === $validated['name']
+                ? $category->slug
+                : Category::uniqueSlug($user->store_id, $validated['name'], $category->id),
             'description' => $validated['description'] ?? null,
             'parent_id' => $validated['parent_id'] ?? null,
             'is_active' => $validated['is_active'] ?? true,

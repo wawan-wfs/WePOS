@@ -6,6 +6,7 @@ use App\Models\Order;
 use App\Models\Expense;
 use App\Models\Product;
 use App\Models\Shift;
+use App\Support\Period;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Response;
 
@@ -17,14 +18,15 @@ class ExportController extends Controller
     public function salesCsv(Request $request)
     {
         $user = $request->user();
-        $from = $request->get('from', now()->startOfMonth()->format('Y-m-d'));
-        $to = $request->get('to', now()->format('Y-m-d'));
+        // Accepts ?period=today|week|month|year|… (same presets as the Reports page) or ?from=&to=
+        $period = Period::fromRequest($request, 'month');
+        $from = $period->start->format('Y-m-d');
+        $to = $period->end->format('Y-m-d');
 
         $orders = Order::where('store_id', $user->store_id)
-            ->where('status', 'completed')
-            ->whereDate('created_at', '>=', $from)
-            ->whereDate('created_at', '<=', $to)
-            ->with(['user:id,name', 'customer:id,name', 'items'])
+            ->revenue()
+            ->whereBetween('created_at', [$period->start, $period->end])
+            ->with(['user:id,name', 'customer:id,name', 'items', 'payments'])
             ->orderBy('created_at', 'desc')
             ->get();
 
@@ -33,7 +35,7 @@ class ExportController extends Controller
 
         foreach ($orders as $order) {
             $items = $order->items->map(fn($i) => "{$i->name} x{$i->quantity}")->join(', ');
-            $paymentMethod = $order->payments->first()?->payment_method ?? '-';
+            $paymentMethod = $order->payments->pluck('payment_method')->unique()->join('+') ?: '-';
 
             $csvData[] = [
                 $order->order_number,
@@ -113,7 +115,7 @@ class ExportController extends Controller
                 $product->category?->name ?? '-',
                 $product->stock_quantity,
                 $product->unit ?? 'pcs',
-                $product->min_stock ?? 0,
+                $product->low_stock_threshold ?? 0,
                 $product->price,
             ];
         }
@@ -162,6 +164,18 @@ class ExportController extends Controller
     }
 
     /**
+     * Neutralise spreadsheet formula injection (=, +, -, @ at the start of a text cell).
+     */
+    public static function safeCell(mixed $value): mixed
+    {
+        if (is_string($value) && $value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true) && !is_numeric($value)) {
+            return "'".$value;
+        }
+
+        return $value;
+    }
+
+    /**
      * Generate CSV response
      */
     private function generateCsv(array $data, string $filename)
@@ -172,7 +186,7 @@ class ExportController extends Controller
             fprintf($file, chr(0xEF) . chr(0xBB) . chr(0xBF));
 
             foreach ($data as $row) {
-                fputcsv($file, $row);
+                fputcsv($file, array_map([self::class, 'safeCell'], $row));
             }
 
             fclose($file);

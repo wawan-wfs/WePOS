@@ -53,12 +53,30 @@ class Product extends Model
 
         static::creating(function ($product) {
             if (empty($product->slug)) {
-                $product->slug = Str::slug($product->name);
+                $product->slug = static::uniqueSlug((int) $product->store_id, $product->name);
             }
             if (empty($product->sku)) {
                 $product->sku = strtoupper(Str::random(8));
             }
         });
+    }
+
+    /**
+     * A slug that is unique within the store (name, name-2, name-3, …) — includes soft-deleted rows
+     * because the (store_id, slug) unique index does too.
+     */
+    public static function uniqueSlug(int $storeId, string $name, ?int $ignoreId = null): string
+    {
+        $base = Str::slug($name) ?: 'produk';
+        $slug = $base;
+        $i = 2;
+
+        while (static::withTrashed()->where('store_id', $storeId)->where('slug', $slug)->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))->exists()) {
+            $slug = "{$base}-{$i}";
+            $i++;
+        }
+
+        return $slug;
     }
 
     /**
@@ -147,13 +165,19 @@ class Product extends Model
     /**
      * Adjust stock
      */
-    public function adjustStock(int $quantity, string $type, ?string $notes = null, ?int $userId = null): void
-    {
-        $before = $this->stock_quantity;
-        $this->stock_quantity += $quantity;
+    public function adjustStock(
+        int $quantity,
+        string $type,
+        ?string $notes = null,
+        ?int $userId = null,
+        ?string $referenceType = null,
+        ?int $referenceId = null,
+    ): StockLedger {
+        $before = (int) $this->stock_quantity;
+        $this->stock_quantity = $before + $quantity;
         $this->save();
 
-        StockLedger::create([
+        return StockLedger::create([
             'store_id' => $this->store_id,
             'product_id' => $this->id,
             'user_id' => $userId ?? auth()->id(),
@@ -161,6 +185,8 @@ class Product extends Model
             'quantity' => $quantity,
             'quantity_before' => $before,
             'quantity_after' => $this->stock_quantity,
+            'reference_type' => $referenceType,
+            'reference_id' => $referenceId,
             'notes' => $notes,
         ]);
     }

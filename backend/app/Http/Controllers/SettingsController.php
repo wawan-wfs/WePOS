@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -53,6 +54,9 @@ class SettingsController extends Controller
             'kitchen_display_enabled' => ['nullable', 'boolean'],
             'service_charge_enabled' => ['nullable', 'boolean'],
             'tax_enabled' => ['nullable', 'boolean'],
+            'loyalty_idr_per_point' => ['nullable', 'integer', 'min:0', 'max:100000000'],
+            'order_prefix' => ['nullable', 'string', 'alpha_num', 'max:6'],
+            'service_charge_percentage' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ]);
 
         $user = $request->user();
@@ -60,6 +64,13 @@ class SettingsController extends Controller
 
         // Separate settings from main store fields
         $settings = $store->settings ?? [];
+
+        foreach (['loyalty_idr_per_point', 'order_prefix'] as $key) {
+            if (array_key_exists($key, $validated) && $validated[$key] !== null) {
+                $settings[$key] = $validated[$key];
+            }
+            unset($validated[$key]);
+        }
 
         if (isset($validated['kitchen_display_enabled'])) {
             $settings['kitchen_display_enabled'] = $validated['kitchen_display_enabled'];
@@ -76,9 +87,17 @@ class SettingsController extends Controller
             unset($validated['tax_enabled']);
         }
 
+        // The percentage shown in POS comes from `service_charge` (store column); keep both in sync
+        if (array_key_exists('service_charge', $validated) && $validated['service_charge'] !== null) {
+            $settings['service_charge_percentage'] = (float) $validated['service_charge'];
+        }
+        unset($validated['service_charge_percentage']);
+
         $store->settings = $settings;
         $store->fill($validated);
         $store->save();
+
+        ActivityLogger::log('settings', 'updated', 'Memperbarui pengaturan toko', $store, [], $user);
 
         return back()->with('success', 'Pengaturan toko berhasil diperbarui.');
     }
@@ -92,7 +111,9 @@ class SettingsController extends Controller
         $store = $user->store;
 
         return Inertia::render('Settings/Receipt', [
-            'store' => $store,
+            'store' => array_merge($store->toArray(), [
+                'show_logo' => (bool) ($store->settings['show_logo'] ?? true),
+            ]),
         ]);
     }
 
@@ -111,7 +132,16 @@ class SettingsController extends Controller
         $user = $request->user();
         $store = $user->store;
 
-        $store->update($validated);
+        // `show_logo` lives in the settings JSON; the rest are real columns
+        $settings = $store->settings ?? [];
+        $settings['show_logo'] = (bool) ($validated['show_logo'] ?? true);
+        unset($validated['show_logo']);
+
+        $store->settings = $settings;
+        $store->fill($validated);
+        $store->save();
+
+        ActivityLogger::log('settings', 'updated', 'Memperbarui pengaturan struk', $store, [], $user);
 
         return back()->with('success', 'Pengaturan struk berhasil diperbarui.');
     }
@@ -145,6 +175,10 @@ class SettingsController extends Controller
 
         $user = $request->user();
 
+        if (!empty($validated['is_default'])) {
+            \App\Models\Tax::where('store_id', $user->store_id)->update(['is_default' => false]);
+        }
+
         \App\Models\Tax::create([
             'store_id' => $user->store_id,
             ...$validated,
@@ -171,6 +205,10 @@ class SettingsController extends Controller
             'is_default' => ['boolean'],
             'is_active' => ['boolean'],
         ]);
+
+        if (!empty($validated['is_default'])) {
+            \App\Models\Tax::where('store_id', $tax->store_id)->where('id', '!=', $tax->id)->update(['is_default' => false]);
+        }
 
         $tax->update($validated);
 

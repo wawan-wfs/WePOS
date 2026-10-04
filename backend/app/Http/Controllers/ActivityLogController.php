@@ -2,107 +2,64 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ActivityLog;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class ActivityLogController extends Controller
 {
+    /** Types shown in the filter bar (any other type still lists under "Semua"). */
+    private const TYPES = ['order', 'product', 'stock', 'shift', 'employee', 'customer', 'discount', 'purchase', 'reservation', 'expense', 'settings', 'backup', 'auth'];
+
     /**
-     * Display activity logs
+     * Display the audit trail for the store (newest first, paginated).
      */
     public function index(Request $request): Response
     {
-        $user = $request->user();
-        $filter = $request->get('type', '');
+        $storeId = $request->user()->store_id;
+        $filter = (string) $request->get('type', '');
+        $search = trim((string) $request->get('search', ''));
 
-        // Sample activity logs (would come from DB using spatie/laravel-activitylog)
-        $activities = [
-            [
-                'id' => 1,
-                'type' => 'order',
-                'description' => 'Membuat order baru',
-                'subject_type' => 'Order',
-                'subject_id' => 1,
-                'subject_name' => '#ORD-2024001',
-                'causer_name' => 'Admin User',
-                'causer_id' => 1,
-                'properties' => ['total' => 125000],
-                'created_at' => now()->subMinutes(10)->toISOString(),
-            ],
-            [
-                'id' => 2,
-                'type' => 'product',
-                'description' => 'Memperbarui produk',
-                'subject_type' => 'Product',
-                'subject_id' => 5,
-                'subject_name' => 'Nasi Goreng Spesial',
-                'causer_name' => 'Admin User',
-                'causer_id' => 1,
-                'properties' => ['old_price' => 25000, 'new_price' => 28000],
-                'created_at' => now()->subMinutes(45)->toISOString(),
-            ],
-            [
-                'id' => 3,
-                'type' => 'stock',
-                'description' => 'Menyesuaikan stok',
-                'subject_type' => 'Product',
-                'subject_id' => 3,
-                'subject_name' => 'Kopi Arabica',
-                'causer_name' => 'Admin User',
-                'causer_id' => 1,
-                'properties' => ['adjustment' => -10, 'reason' => 'Expired'],
-                'created_at' => now()->subHours(2)->toISOString(),
-            ],
-            [
-                'id' => 4,
-                'type' => 'shift',
-                'description' => 'Membuka shift',
-                'subject_type' => 'Shift',
-                'subject_id' => 12,
-                'subject_name' => 'Shift #12',
-                'causer_name' => 'Cashier User',
-                'causer_id' => 2,
-                'properties' => ['opening_cash' => 500000],
-                'created_at' => now()->subHours(4)->toISOString(),
-            ],
-            [
-                'id' => 5,
-                'type' => 'employee',
-                'description' => 'Menambah karyawan baru',
-                'subject_type' => 'User',
-                'subject_id' => 5,
-                'subject_name' => 'John Doe',
-                'causer_name' => 'Admin User',
-                'causer_id' => 1,
-                'properties' => ['role' => 'cashier'],
-                'created_at' => now()->subDays(1)->toISOString(),
-            ],
-            [
-                'id' => 6,
-                'type' => 'customer',
-                'description' => 'Menambah poin loyalitas',
-                'subject_type' => 'Customer',
-                'subject_id' => 10,
-                'subject_name' => 'Budi Santoso',
-                'causer_name' => 'Admin User',
-                'causer_id' => 1,
-                'properties' => ['points' => 500],
-                'created_at' => now()->subDays(2)->toISOString(),
-            ],
-        ];
+        $query = ActivityLog::forStore($storeId)->with('user:id,name');
 
-        // Filter by type
-        if ($filter) {
-            $activities = array_filter($activities, fn($a) => $a['type'] === $filter);
+        if ($filter !== '' && in_array($filter, self::TYPES, true)) {
+            $query->where('type', $filter);
+        }
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('description', 'like', "%{$search}%")
+                    ->orWhere('subject_name', 'like', "%{$search}%");
+            });
         }
 
-        $activityTypes = ['order', 'product', 'stock', 'shift', 'employee', 'customer'];
+        $paginator = $query->orderByDesc('created_at')->orderByDesc('id')->paginate(30)->withQueryString();
+
+        $activities = $paginator->through(fn (ActivityLog $a) => [
+            'id' => $a->id,
+            'type' => $a->type,
+            'action' => $a->action,
+            'description' => $a->description,
+            'subject_type' => $a->subject_type,
+            'subject_id' => $a->subject_id,
+            'subject_name' => $a->subject_name,
+            'causer_name' => $a->user?->name ?? 'Sistem',
+            'causer_id' => $a->user_id,
+            'properties' => $a->properties ?? [],
+            'created_at' => $a->created_at->toISOString(),
+        ]);
+
+        $counts = ActivityLog::forStore($storeId)
+            ->selectRaw('type, COUNT(*) as total')
+            ->groupBy('type')
+            ->pluck('total', 'type');
 
         return Inertia::render('ActivityLog/Index', [
-            'activities' => array_values($activities),
-            'activityTypes' => $activityTypes,
+            'activities' => $activities,
+            'activityTypes' => self::TYPES,
+            'typeCounts' => $counts,
             'currentFilter' => $filter,
+            'search' => $search,
         ]);
     }
 }

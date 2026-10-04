@@ -22,6 +22,7 @@ class OrderItem extends Model
         'tax_amount',
         'subtotal',
         'notes',
+        'kitchen_status',
     ];
 
     protected $casts = [
@@ -36,7 +37,10 @@ class OrderItem extends Model
         parent::boot();
 
         static::creating(function ($item) {
-            $item->calculateSubtotal();
+            // Services pass an explicit subtotal (modifiers included); only derive it when missing.
+            if (!$item->isDirty('subtotal')) {
+                $item->calculateSubtotal();
+            }
         });
     }
 
