@@ -144,6 +144,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/products/{product}/edit', [ProductController::class, 'edit'])->name('products.edit');
         Route::put('/products/{product}', [ProductController::class, 'update'])->name('products.update');
         Route::post('/products/{product}/adjust-stock', [ProductController::class, 'adjustStock'])->name('products.adjust-stock');
+        Route::post('/products/{product}/toggle', [ProductController::class, 'toggle'])->name('products.toggle');
     });
 
     Route::middleware('permission:delete_products')->group(function () {

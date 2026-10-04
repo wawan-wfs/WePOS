@@ -43,9 +43,21 @@ class ProductController extends Controller
             $query->lowStock();
         }
 
-        $products = $query->orderBy('name')
-            ->paginate(20)
+        $sort = in_array($request->get('sort'), ['name', 'price', 'stock_quantity', 'created_at'], true) ? $request->get('sort') : 'name';
+        $dir = $request->get('dir') === 'desc' ? 'desc' : 'asc';
+
+        $products = $query->orderBy($sort, $dir)
+            ->paginate(24)
             ->withQueryString();
+
+        $all = fn () => Product::where('store_id', $user->store_id);
+        $stats = [
+            'total' => $all()->count(),
+            'active' => $all()->where('is_active', true)->count(),
+            'low_stock' => $all()->lowStock()->where('stock_quantity', '>', 0)->count(),
+            'out_of_stock' => $all()->where('track_stock', true)->where('stock_quantity', '<=', 0)->count(),
+            'inventory_value' => (float) $all()->where('track_stock', true)->selectRaw('COALESCE(SUM(stock_quantity * COALESCE(cost_price, 0)), 0) as v')->value('v'),
+        ];
 
         $categories = Category::where('store_id', $user->store_id)
             ->active()
@@ -55,11 +67,14 @@ class ProductController extends Controller
         return Inertia::render('Products/Index', [
             'products' => $products,
             'categories' => $categories,
+            'stats' => $stats,
             'filters' => [
                 'search' => $request->get('search', ''),
                 'category' => $request->get('category', ''),
                 'active' => $request->get('active', ''),
-                'low_stock' => $request->boolean('low_stock'),
+                'low_stock' => $request->boolean('low_stock') ? '1' : '',
+                'sort' => $sort,
+                'dir' => $dir,
             ],
         ]);
     }
@@ -180,12 +195,35 @@ class ProductController extends Controller
         $stockMovements = $product->stockLedgers()
             ->with('user:id,name')
             ->orderBy('created_at', 'desc')
-            ->limit(10)
+            ->limit(15)
             ->get();
+
+        // Sales performance (revenue orders only: paid and not voided/refunded)
+        $sold = \Illuminate\Support\Facades\DB::table('order_items')
+            ->join('orders', 'order_items.order_id', '=', 'orders.id')
+            ->where('orders.store_id', $user->store_id)
+            ->where('order_items.product_id', $product->id)
+            ->where('orders.payment_status', 'paid')
+            ->where('orders.status', '!=', 'cancelled');
+
+        $totals = (clone $sold)->selectRaw('COALESCE(SUM(order_items.quantity), 0) as qty, COALESCE(SUM(order_items.subtotal), 0) as revenue')->first();
+        $dailyRows = (clone $sold)
+            ->where('orders.created_at', '>=', today()->subDays(13))
+            ->selectRaw(\App\Support\SqlDate::day('orders.created_at').' as bucket, SUM(order_items.quantity) as qty')
+            ->groupBy('bucket')
+            ->pluck('qty', 'bucket');
+
+        $sales = [
+            'quantity' => (int) $totals->qty,
+            'revenue' => (float) $totals->revenue,
+            'last_14_days' => collect(range(13, 0))->map(fn ($i) => (int) ($dailyRows[today()->subDays($i)->format('Y-m-d')] ?? 0))->values(),
+            'last_sold_at' => (clone $sold)->max('orders.created_at'),
+        ];
 
         return Inertia::render('Products/Show', [
             'product' => $product,
             'stockMovements' => $stockMovements,
+            'sales' => $sales,
         ]);
     }
 
@@ -243,11 +281,31 @@ class ProductController extends Controller
             'low_stock_threshold' => ['nullable', 'integer', 'min:0'],
             'is_active' => ['boolean'],
             'is_featured' => ['boolean'],
+            'image' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp', 'max:2048'],
+            'remove_image' => ['nullable', 'boolean'],
             'modifier_ids' => ['nullable', 'array'],
             'modifier_ids.*' => ['exists:modifiers,id'],
         ]);
 
+        if (!empty($validated['category_id']) && !Category::where('store_id', $user->store_id)->whereKey($validated['category_id'])->exists()) {
+            return back()->withErrors(['category_id' => 'Kategori tidak valid.']);
+        }
+
+        // Image: replace, remove, or keep
+        $imagePath = $product->image;
+        if ($request->hasFile('image')) {
+            $file = $request->file('image');
+            $filename = 'products/'.Str::slug($validated['name']).'_'.time().'.'.$file->getClientOriginalExtension();
+            $file->storeAs('public', $filename);
+            $this->deleteImage($product->image);
+            $imagePath = $filename;
+        } elseif (!empty($validated['remove_image'])) {
+            $this->deleteImage($product->image);
+            $imagePath = null;
+        }
+
         $product->update([
+            'image' => $imagePath,
             'name' => $validated['name'],
             'slug' => $product->name === $validated['name']
                 ? $product->slug
@@ -270,6 +328,25 @@ class ProductController extends Controller
 
         return redirect()->route('products.index')
             ->with('success', 'Produk berhasil diupdate.');
+    }
+
+    /**
+     * Flip the active flag (used by the quick switch on the product list).
+     */
+    public function toggle(Request $request, Product $product)
+    {
+        abort_unless($product->store_id === $request->user()->store_id, 403);
+
+        $product->update(['is_active' => !$product->is_active]);
+
+        return back()->with('success', $product->is_active ? "{$product->name} diaktifkan." : "{$product->name} dinonaktifkan.");
+    }
+
+    private function deleteImage(?string $path): void
+    {
+        if ($path && !str_starts_with($path, 'http')) {
+            \Illuminate\Support\Facades\Storage::disk('public')->delete(ltrim(str_replace('/storage/', '', $path), '/'));
+        }
     }
 
     /**
