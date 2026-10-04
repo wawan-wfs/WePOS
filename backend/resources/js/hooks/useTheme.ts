@@ -52,6 +52,20 @@ if (typeof window !== 'undefined') {
     });
 }
 
+/** Store-wide default (Pengaturan → Tampilan). Ignored once the user has picked a theme themselves. */
+export function applyDefaultTheme(pref?: string | null) {
+    try {
+        if (window.localStorage.getItem(STORAGE_KEY)) return;
+    } catch {
+        /* storage blocked: fall through and apply */
+    }
+    const next: Theme | null = pref === 'light' || pref === 'dark' ? pref : pref === 'auto' ? (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : null;
+    if (!next || next === current) return;
+    current = next; // not persisted: it is a default, not a choice
+    apply(next);
+    listeners.forEach((l) => l());
+}
+
 /**
  * Shared theme state (one source of truth for every component) persisted in localStorage.
  * The initial value is also applied by the inline script in app.blade.php to avoid a flash.

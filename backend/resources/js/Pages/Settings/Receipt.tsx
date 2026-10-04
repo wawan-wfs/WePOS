@@ -1,177 +1,100 @@
 import React from 'react';
-import { Head, useForm, router } from '@inertiajs/react';
-import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardHeader, CardTitle, CardBody, Button, Input, Checkbox } from '@/Components/ui';
-import { Receipt, Save, ArrowLeft } from 'lucide-react';
+import { Head, useForm } from '@inertiajs/react';
+import SettingsLayout from '@/Layouts/SettingsLayout';
+import { SaveBar } from '@/Components/SaveBar';
+import { Card, CardBody, CardHeader, CardTitle, Input, Switch, Textarea } from '@/Components/ui';
+import { Receipt as ReceiptIcon } from 'lucide-react';
+import { formatCurrency } from '@/lib/format';
 import type { Store } from '@/types';
 
 interface ReceiptSettingsProps {
-    store: Store;
+    store: Store & { show_logo?: boolean; logo?: string | null };
 }
 
 export default function ReceiptSettings({ store }: ReceiptSettingsProps) {
-    const { data, setData, put, processing } = useForm({
-        receipt_header: store.receipt_header || '',
-        receipt_footer: store.receipt_footer || '',
-        logo: store.logo || '',
+    const form = useForm({
+        logo: store.logo ?? '',
         show_logo: store.show_logo ?? true,
+        receipt_header: store.receipt_header ?? '',
+        receipt_footer: store.receipt_footer ?? '',
     });
+    const { data, setData, errors } = form;
+    const save = () => form.put('/settings/receipt', { preserveScroll: true });
 
-    const handleSubmit = (e: React.FormEvent) => {
-        e.preventDefault();
-        put('/settings/receipt');
-    };
+    const lines = [
+        { name: 'Nasi Goreng Spesial', qty: 1, price: 25000 },
+        { name: 'Es Teh Manis', qty: 2, price: 8000 },
+    ];
+    const total = lines.reduce((s, l) => s + l.qty * l.price, 0);
 
     return (
-        <AuthenticatedLayout
-            title="Pengaturan Struk"
-            header={
-                <div className="flex items-center gap-4">
-                    <Button variant="ghost" size="sm" onClick={() => router.visit('/settings')}>
-                        <ArrowLeft size={20} />
-                    </Button>
-                    <div>
-                        <h1 className="page-title">Pengaturan Struk</h1>
-                        <p className="page-subtitle">Kustomisasi tampilan struk pembayaran</p>
+        <SettingsLayout title="Struk & cetak" subtitle="Tampilan struk yang dicetak atau dikirim ke pelanggan" icon={<ReceiptIcon size={24} />}>
+            <Head title="Struk & cetak" />
+
+            <div className="receipt-settings">
+                <div style={{ display: 'grid', gap: 20, minWidth: 0 }}>
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Logo</CardTitle>
+                        </CardHeader>
+                        <CardBody>
+                            <Input label="URL logo" value={data.logo} onChange={(e) => setData('logo', e.target.value)} error={errors.logo} placeholder="https://contoh.com/logo.png" />
+                            <Switch checked={data.show_logo} onChange={(v) => setData('show_logo', v)} label="Tampilkan logo di struk" description="Gunakan gambar persegi berlatar putih agar tercetak jelas di printer thermal." />
+                        </CardBody>
+                    </Card>
+
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Teks struk</CardTitle>
+                        </CardHeader>
+                        <CardBody>
+                            <Textarea label="Header" rows={3} maxLength={500} value={data.receipt_header} onChange={(e) => setData('receipt_header', e.target.value)} error={errors.receipt_header} placeholder="Alamat, jam buka, nomor WhatsApp…" />
+                            <Textarea label="Footer" rows={3} maxLength={500} value={data.receipt_footer} onChange={(e) => setData('receipt_footer', e.target.value)} error={errors.receipt_footer} placeholder="Terima kasih sudah berkunjung! Follow IG @tokoanda" />
+                        </CardBody>
+                    </Card>
+                </div>
+
+                <div className="receipt-paper-wrap">
+                    <p className="receipt-paper-label">Pratinjau langsung</p>
+                    <div className="receipt-paper">
+                        {data.show_logo && data.logo && <img src={data.logo} alt="Logo" onError={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />}
+                        <h3>{store.name}</h3>
+                        {store.address && <p className="muted">{store.address}</p>}
+                        {data.receipt_header && <p className="muted">{data.receipt_header}</p>}
+                        <hr />
+                        <div className="row muted">
+                            <span>ORD-261004-0012</span>
+                            <span>18.45</span>
+                        </div>
+                        <hr />
+                        {lines.map((l) => (
+                            <div key={l.name} className="row">
+                                <span>
+                                    {l.qty}× {l.name}
+                                </span>
+                                <span>{formatCurrency(l.qty * l.price)}</span>
+                            </div>
+                        ))}
+                        <hr />
+                        <div className="row total">
+                            <span>TOTAL</span>
+                            <span>{formatCurrency(total)}</span>
+                        </div>
+                        <div className="row muted">
+                            <span>Tunai</span>
+                            <span>{formatCurrency(50000)}</span>
+                        </div>
+                        <div className="row muted">
+                            <span>Kembali</span>
+                            <span>{formatCurrency(50000 - total)}</span>
+                        </div>
+                        <hr />
+                        {data.receipt_footer ? <p className="muted center">{data.receipt_footer}</p> : <p className="muted center">Terima kasih!</p>}
                     </div>
                 </div>
-            }
-        >
-            <Head title="Pengaturan Struk" />
-
-            <div style={{ maxWidth: '48rem', margin: '0 auto' }}>
-                <Card>
-                    <CardHeader>
-                        <div className="flex items-center gap-3">
-                            <div
-                                style={{
-                                    width: '40px',
-                                    height: '40px',
-                                    borderRadius: '10px',
-                                    background: 'rgba(99, 102, 241, 0.15)',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                }}
-                            >
-                                <Receipt size={20} style={{ color: '#6366f1' }} />
-                            </div>
-                            <CardTitle>Kustomisasi Struk</CardTitle>
-                        </div>
-                    </CardHeader>
-                    <CardBody>
-                        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                            <div>
-                                <Input
-                                    label="URL Logo"
-                                    value={data.logo}
-                                    onChange={(e) => setData('logo', e.target.value)}
-                                    placeholder="https://example.com/logo.png"
-                                />
-                                <p style={{ fontSize: '0.75rem', color: '#9ca3af', marginTop: '0.25rem' }}>
-                                    Masukkan URL gambar logo untuk ditampilkan di struk
-                                </p>
-                            </div>
-
-                            <Checkbox
-                                label="Tampilkan Logo di Struk"
-                                checked={data.show_logo}
-                                onChange={(e) => setData('show_logo', e.target.checked)}
-                            />
-
-                            <div>
-                                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: '500' }}>
-                                    Header Struk
-                                </label>
-                                <textarea
-                                    value={data.receipt_header}
-                                    onChange={(e) => setData('receipt_header', e.target.value)}
-                                    placeholder="Teks yang muncul di bagian atas struk"
-                                    rows={3}
-                                    style={{
-                                        width: '100%',
-                                        padding: '0.75rem',
-                                        borderRadius: '8px',
-                                        background: 'var(--bg-tertiary)',
-                                        border: '1px solid var(--border-primary)',
-                                        color: 'inherit',
-                                        resize: 'vertical',
-                                    }}
-                                />
-                            </div>
-
-                            <div>
-                                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: '500' }}>
-                                    Footer Struk
-                                </label>
-                                <textarea
-                                    value={data.receipt_footer}
-                                    onChange={(e) => setData('receipt_footer', e.target.value)}
-                                    placeholder="Teks yang muncul di bagian bawah struk (misal: Terima kasih!)"
-                                    rows={3}
-                                    style={{
-                                        width: '100%',
-                                        padding: '0.75rem',
-                                        borderRadius: '8px',
-                                        background: 'var(--bg-tertiary)',
-                                        border: '1px solid var(--border-primary)',
-                                        color: 'inherit',
-                                        resize: 'vertical',
-                                    }}
-                                />
-                            </div>
-
-                            {/* Preview */}
-                            <div>
-                                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: '500' }}>
-                                    Preview Struk
-                                </label>
-                                <div
-                                    style={{
-                                        padding: '1.5rem',
-                                        background: 'white',
-                                        borderRadius: '8px',
-                                        fontFamily: 'Courier New, monospace',
-                                        fontSize: '12px',
-                                        color: '#000',
-                                        textAlign: 'center',
-                                    }}
-                                >
-                                    {data.show_logo && data.logo && (
-                                        <img
-                                            src={data.logo}
-                                            alt="Logo"
-                                            style={{ width: '50px', height: '50px', margin: '0 auto 10px', objectFit: 'contain' }}
-                                        />
-                                    )}
-                                    <h3 style={{ fontWeight: 'bold', marginBottom: '5px' }}>{store.name}</h3>
-                                    {data.receipt_header && (
-                                        <p style={{ fontSize: '10px', marginBottom: '10px' }}>{data.receipt_header}</p>
-                                    )}
-                                    <div style={{ borderTop: '1px dashed #000', margin: '10px 0' }} />
-                                    <p style={{ textAlign: 'left' }}>Nasi Goreng x1 ..... Rp 25.000</p>
-                                    <p style={{ textAlign: 'left' }}>Es Teh x2 ......... Rp 10.000</p>
-                                    <div style={{ borderTop: '1px dashed #000', margin: '10px 0' }} />
-                                    <p style={{ fontWeight: 'bold', textAlign: 'right' }}>TOTAL: Rp 35.000</p>
-                                    <div style={{ borderTop: '1px dashed #000', margin: '10px 0' }} />
-                                    {data.receipt_footer && (
-                                        <p style={{ fontSize: '10px' }}>{data.receipt_footer}</p>
-                                    )}
-                                </div>
-                            </div>
-
-                            <div className="flex justify-end gap-3 pt-4">
-                                <Button variant="secondary" onClick={() => router.visit('/settings')}>
-                                    Batal
-                                </Button>
-                                <Button type="submit" isLoading={processing} leftIcon={<Save size={18} />}>
-                                    Simpan Perubahan
-                                </Button>
-                            </div>
-                        </form>
-                    </CardBody>
-                </Card>
             </div>
-        </AuthenticatedLayout>
+
+            <SaveBar dirty={form.isDirty} processing={form.processing} onSave={save} onReset={() => form.reset()} />
+        </SettingsLayout>
     );
 }

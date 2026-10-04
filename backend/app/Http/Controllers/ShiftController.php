@@ -144,6 +144,23 @@ class ShiftController extends Controller
             'total_sales' => (float) $shift->total_sales,
         ], $user);
 
+        // Optional per-shift summary (Pengaturan → Notifikasi → Laporan shift)
+        if (!empty($shift->store?->settings['notifications']['shift_report'])) {
+            Notification::create([
+                'store_id' => $shift->store_id,
+                'type' => 'shift',
+                'title' => 'Shift ditutup',
+                'message' => sprintf(
+                    '%s menutup shift #%d • penjualan Rp %s • selisih kas Rp %s',
+                    $user->name,
+                    $shift->id,
+                    number_format((float) $shift->total_sales, 0, ',', '.'),
+                    number_format((float) $shift->cash_difference, 0, ',', '.')
+                ),
+                'action_url' => "/shifts/{$shift->id}",
+            ]);
+        }
+
         if (abs((float) $shift->cash_difference) >= 1) {
             $diff = (float) $shift->cash_difference;
             Notification::create([

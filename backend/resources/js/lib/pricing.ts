@@ -3,6 +3,7 @@
  *   subtotal = Σ (unit price + modifiers) × qty − item discounts
  *   discount = voucher (percentage with optional cap, or fixed), never more than the subtotal
  *   service charge and tax are taken on (subtotal − discount) and rounded to whole rupiah
+ *   tax_inclusive: the tax is already inside the prices, so it is extracted instead of added
  * The server recomputes everything from the database; this is only the live preview.
  */
 
@@ -31,6 +32,7 @@ export interface StoreLike {
     service_charge?: number | string | null;
     settings?: {
         tax_enabled?: boolean;
+        tax_inclusive?: boolean;
         service_charge_enabled?: boolean;
         service_charge_percentage?: number | string;
     } | null;
@@ -46,6 +48,7 @@ export interface Totals {
     taxRate: number;
     serviceChargeRate: number;
     taxEnabled: boolean;
+    taxInclusive: boolean;
     serviceChargeEnabled: boolean;
     voucherApplies: boolean;
 }
@@ -88,7 +91,9 @@ export function computeTotals(lines: PricedLine[], voucher: VoucherLike | null |
     const serviceChargeEnabled = !!settings.service_charge_enabled;
     const serviceChargeRate = num(settings.service_charge_percentage ?? store?.service_charge);
 
-    const tax = taxEnabled && taxRate > 0 ? Math.round(afterDiscount * (taxRate / 100)) : 0;
+    const taxInclusive = !!settings.tax_inclusive;
+    const tax =
+        taxEnabled && taxRate > 0 ? Math.round(taxInclusive ? afterDiscount - afterDiscount / (1 + taxRate / 100) : afterDiscount * (taxRate / 100)) : 0;
     const serviceCharge = serviceChargeEnabled && serviceChargeRate > 0 ? Math.round(afterDiscount * (serviceChargeRate / 100)) : 0;
 
     return {
@@ -96,11 +101,12 @@ export function computeTotals(lines: PricedLine[], voucher: VoucherLike | null |
         discountAmount,
         serviceCharge,
         tax,
-        total: Math.round(afterDiscount + tax + serviceCharge),
+        total: Math.round(afterDiscount + (taxInclusive ? 0 : tax) + serviceCharge),
         itemsCount,
         taxRate,
         serviceChargeRate,
         taxEnabled,
+        taxInclusive,
         serviceChargeEnabled,
         voucherApplies,
     };

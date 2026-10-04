@@ -60,7 +60,7 @@ class PagesSmokeTest extends TestCase
             '/customers', '/customers?tier=bronze&sort=total_spent&dir=desc', '/shifts', '/expenses',
             '/reports', '/reports?period=month', '/reports?period=year', '/reports?from=2024-01-01&to=2024-02-01', '/analytics',
             '/employees', '/employees/create', '/roles', '/roles/create',
-            '/settings', '/storesetting', '/settings/receipt', '/settings/tax', '/settings/notifications', '/settings/appearance',
+            '/storesetting', '/settings/receipt', '/settings/tax', '/settings/notifications', '/settings/appearance',
             '/activity-log', '/backup', '/notifications',
         ]);
     }

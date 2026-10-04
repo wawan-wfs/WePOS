@@ -3,7 +3,8 @@ import { Link, router, usePage } from '@inertiajs/react';
 import { Menu, X, LogOut, ChevronDown, Sun, Moon, Bell, Search, Settings, ChevronsLeft, Command } from 'lucide-react';
 import { cn, Avatar, Dropdown, Kbd, PageTransition, Tooltip } from '@/Components/ui';
 import { CommandPalette } from '@/Components/CommandPalette';
-import { useTheme } from '@/hooks/useTheme';
+import { applyDefaultTheme, useTheme } from '@/hooks/useTheme';
+import { applyAccent } from '@/lib/appearance';
 import { useNow } from '@/hooks/useMotion';
 import { useHotkeys, useLocalStorage, useOnlineStatus } from '@/hooks/useUtility';
 import { visibleNavigation, isActiveRoute, can, type NavSection } from '@/lib/navigation';
@@ -196,9 +197,16 @@ interface AuthenticatedLayoutProps {
 export default function AuthenticatedLayout({ title, children, header }: AuthenticatedLayoutProps) {
     const { url, props } = usePage<SharedProps>();
     const [sidebarOpen, setSidebarOpen] = useState(false);
-    const [collapsed, setCollapsed] = useLocalStorage<boolean>('wepos-sidebar-collapsed', false);
+    const appearance = (props.store?.settings as { appearance?: { theme?: string; primary_color?: string; sidebar_compact?: boolean } } | undefined)?.appearance;
+    const [collapsed, setCollapsed] = useLocalStorage<boolean>('wepos-sidebar-collapsed', !!appearance?.sidebar_compact);
     const [paletteOpen, setPaletteOpen] = useState(false);
     const { toggleTheme, isDark } = useTheme();
+
+    // Store-wide look: accent colour always, theme as a default for users who haven't chosen one
+    useEffect(() => {
+        applyAccent(appearance?.primary_color);
+        applyDefaultTheme(appearance?.theme);
+    }, [appearance?.primary_color, appearance?.theme]);
 
     useHotkeys(
         {

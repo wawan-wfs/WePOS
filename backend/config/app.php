@@ -74,11 +74,14 @@ return [
     |
     | Here you may specify the default timezone for your application, which
     | will be used by the PHP date and date-time functions. The timezone
-    | is set to "UTC" by default as it is suitable for most use cases.
+    | WePOS is built for Indonesian outlets: "today", shifts, daily reports and the
+    | hour-of-day analytics all follow this timezone (WIB). Override with APP_TIMEZONE
+    | (e.g. Asia/Makassar for WITA). Browsers always render times in their own zone.
+    | Changing it on a database that already holds orders shifts how stored times read.
     |
     */
 
-    'timezone' => 'UTC',
+    'timezone' => env('APP_TIMEZONE', 'Asia/Jakarta'),
 
     /*
     |--------------------------------------------------------------------------

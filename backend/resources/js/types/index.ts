@@ -51,6 +51,8 @@ export interface Store {
 
 export interface StoreSettings {
     tax_enabled: boolean;
+    /** Tax is already part of the shelf prices (extracted from, not added to, the total) */
+    tax_inclusive?: boolean;
     service_charge_enabled: boolean;
     service_charge_percentage: number;
     receipt_header?: string;
@@ -69,6 +71,12 @@ export interface StoreSettings {
         low_stock_alert?: boolean;
         daily_report?: boolean;
         shift_report?: boolean;
+    };
+    /** Store-wide look: theme and compact sidebar are defaults, users can still override locally */
+    appearance?: {
+        theme?: 'dark' | 'light' | 'auto';
+        primary_color?: string;
+        sidebar_compact?: boolean;
     };
 }
 

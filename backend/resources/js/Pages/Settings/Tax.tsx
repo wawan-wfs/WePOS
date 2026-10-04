@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { Head, useForm, router } from '@inertiajs/react';
-import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardHeader, CardTitle, CardBody, Button, Input, Modal, Select, Badge } from '@/Components/ui';
-import { Calculator, Plus, Edit, Trash2, ArrowLeft, Save } from 'lucide-react';
+import { Head, router, useForm } from '@inertiajs/react';
+import SettingsLayout from '@/Layouts/SettingsLayout';
+import { SaveBar } from '@/Components/SaveBar';
+import { Badge, Button, Card, CardBody, CardHeader, CardTitle, Dropdown, EmptyState, Input, Modal, Segmented, Switch, useConfirm } from '@/Components/ui';
+import { CheckCircle2, Edit, MoreVertical, Percent, Plus, Receipt, Trash2 } from 'lucide-react';
+import { formatCurrency } from '@/lib/format';
 import type { Store, Tax } from '@/types';
 
 interface TaxSettingsProps {
@@ -11,197 +13,226 @@ interface TaxSettingsProps {
 }
 
 export default function TaxSettings({ store, taxes = [] }: TaxSettingsProps) {
-    const [isModalOpen, setIsModalOpen] = useState(false);
-    const [editingTax, setEditingTax] = useState<Tax | null>(null);
+    const confirm = useConfirm();
+    const settings = (store.settings || {}) as unknown as Record<string, unknown>;
 
-    const { data, setData, post, put, reset, processing } = useForm({
-        name: '',
-        rate: '',
-        type: 'exclusive' as 'inclusive' | 'exclusive',
-        is_default: false,
+    const form = useForm({
+        name: store.name,
+        tax_enabled: !!settings.tax_enabled,
+        tax_rate: String(Number(store.tax_rate ?? 0)),
+        tax_inclusive: !!settings.tax_inclusive,
+        service_charge_enabled: !!settings.service_charge_enabled,
+        service_charge: String(Number(store.service_charge ?? settings.service_charge_percentage ?? 0)),
     });
+    const { data, setData, errors } = form;
 
-    const openCreateModal = () => {
-        reset();
-        setEditingTax(null);
-        setIsModalOpen(true);
+    const save = () => form.put('/storesetting', { preserveScroll: true });
+
+    // Live example on a 100.000 sale (service on the amount, tax inclusive extracted / exclusive added)
+    const base = 100000;
+    const svcRate = data.service_charge_enabled ? Number(data.service_charge) || 0 : 0;
+    const taxRate = data.tax_enabled ? Number(data.tax_rate) || 0 : 0;
+    const service = Math.round(base * (svcRate / 100));
+    const tax = Math.round(data.tax_inclusive ? base - base / (1 + taxRate / 100) : base * (taxRate / 100));
+    const total = Math.round(base + service + (data.tax_inclusive ? 0 : tax));
+
+    // ---- presets ----
+    const [modalOpen, setModalOpen] = useState(false);
+    const [editing, setEditing] = useState<Tax | null>(null);
+    const preset = useForm({ name: '', rate: '', type: 'exclusive' as 'inclusive' | 'exclusive', is_default: false });
+
+    const openPreset = (t?: Tax) => {
+        setEditing(t ?? null);
+        preset.clearErrors();
+        preset.setData(t ? { name: t.name, rate: String(Number(t.rate)), type: t.type, is_default: !!t.is_default } : { name: '', rate: '', type: 'exclusive', is_default: taxes.length === 0 });
+        setModalOpen(true);
     };
 
-    const openEditModal = (tax: Tax) => {
-        setEditingTax(tax);
-        setData({
-            name: tax.name,
-            rate: tax.rate.toString(),
-            type: tax.type,
-            is_default: tax.is_default,
-        });
-        setIsModalOpen(true);
-    };
-
-    const handleSubmit = (e: React.FormEvent) => {
+    const submitPreset = (e: React.FormEvent) => {
         e.preventDefault();
-        if (editingTax) {
-            put(`/settings/tax/${editingTax.id}`, {
-                onSuccess: () => {
-                    setIsModalOpen(false);
-                    reset();
-                },
-            });
-        } else {
-            post('/settings/tax', {
-                onSuccess: () => {
-                    setIsModalOpen(false);
-                    reset();
-                },
-            });
-        }
+        const options = { preserveScroll: true, onSuccess: () => setModalOpen(false) };
+        if (editing) preset.put(`/settings/tax/${editing.id}`, options);
+        else preset.post('/settings/tax', options);
     };
 
-    const handleDelete = (tax: Tax) => {
-        if (confirm(`Hapus pajak "${tax.name}"?`)) {
-            router.delete(`/settings/tax/${tax.id}`);
-        }
+    const useAsDefault = (t: Tax) =>
+        router.put(`/settings/tax/${t.id}`, { name: t.name, rate: t.rate, type: t.type, is_default: true, is_active: true }, { preserveScroll: true });
+
+    const removePreset = async (t: Tax) => {
+        const ok = await confirm({ title: `Hapus ${t.name}?`, message: 'Preset pajak akan dihapus. Tarif aktif toko tidak berubah.', confirmText: 'Ya, hapus' });
+        if (ok) router.delete(`/settings/tax/${t.id}`, { preserveScroll: true });
     };
 
     return (
-        <AuthenticatedLayout
-            title="Pengaturan Pajak"
-            header={
-                <div className="flex justify-between items-center">
-                    <div className="flex items-center gap-4">
-                        <Button variant="ghost" size="sm" onClick={() => router.visit('/settings')}>
-                            <ArrowLeft size={20} />
-                        </Button>
-                        <div>
-                            <h1 className="page-title">Pengaturan Pajak</h1>
-                            <p className="page-subtitle">Kelola pajak yang diterapkan pada transaksi</p>
-                        </div>
-                    </div>
-                    <Button leftIcon={<Plus size={18} />} onClick={openCreateModal}>
-                        Tambah Pajak
-                    </Button>
-                </div>
-            }
-        >
-            <Head title="Pengaturan Pajak" />
+        <SettingsLayout title="Pajak & biaya" subtitle="PPN dan service charge yang dihitung otomatis di POS" icon={<Percent size={24} />}>
+            <Head title="Pajak & biaya" />
 
-            <div style={{ maxWidth: '48rem', margin: '0 auto' }}>
-                <Card>
-                    <CardHeader>
-                        <div className="flex items-center gap-3">
-                            <div
-                                style={{
-                                    width: '40px',
-                                    height: '40px',
-                                    borderRadius: '10px',
-                                    background: 'rgba(245, 158, 11, 0.15)',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                }}
-                            >
-                                <Calculator size={20} style={{ color: '#f59e0b' }} />
+            <Card>
+                <CardHeader>
+                    <CardTitle>Pajak penjualan (PPN)</CardTitle>
+                    <Badge variant={data.tax_enabled ? 'success' : 'neutral'} dot>
+                        {data.tax_enabled ? 'Aktif' : 'Nonaktif'}
+                    </Badge>
+                </CardHeader>
+                <CardBody>
+                    <Switch checked={data.tax_enabled} onChange={(v) => setData('tax_enabled', v)} label="Hitung pajak di setiap order" description="Dihitung dari nilai setelah diskon." />
+                    {data.tax_enabled && (
+                        <div className="settings-reveal">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" style={{ alignItems: 'start' }}>
+                                <Input label="Tarif (%)" type="number" min={0} max={100} step="0.01" value={data.tax_rate} onChange={(e) => setData('tax_rate', e.target.value)} error={errors.tax_rate} rightAddon={<span className="text-sm">%</span>} />
+                                <div>
+                                    <label className="label">Cara penghitungan</label>
+                                    <Segmented
+                                        value={data.tax_inclusive ? 'inclusive' : 'exclusive'}
+                                        onChange={(v) => setData('tax_inclusive', v === 'inclusive')}
+                                        options={[
+                                            { value: 'exclusive', label: 'Ditambahkan' },
+                                            { value: 'inclusive', label: 'Sudah termasuk' },
+                                        ]}
+                                    />
+                                </div>
                             </div>
-                            <CardTitle>Daftar Pajak</CardTitle>
+                            <p className="text-xs text-muted" style={{ marginTop: 8 }}>
+                                {data.tax_inclusive ? 'Harga menu sudah mengandung pajak; struk hanya menampilkan porsi pajaknya.' : 'Pajak ditambahkan di atas harga menu pada total pembayaran.'}
+                            </p>
                         </div>
-                    </CardHeader>
-                    <CardBody>
-                        {taxes.length === 0 ? (
-                            <div style={{ textAlign: 'center', padding: '3rem', color: '#9ca3af' }}>
-                                <Calculator size={48} style={{ margin: '0 auto 1rem', opacity: 0.5 }} />
-                                <p>Belum ada pajak yang dikonfigurasi</p>
-                                <Button className="mt-4" onClick={openCreateModal}>
-                                    Tambah Pajak Pertama
-                                </Button>
-                            </div>
-                        ) : (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                                {taxes.map((tax) => (
-                                    <div
-                                        key={tax.id}
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'space-between',
-                                            padding: '1rem',
-                                            background: 'var(--bg-tertiary)',
-                                            borderRadius: '10px',
-                                        }}
-                                    >
-                                        <div>
-                                            <div className="flex items-center gap-2">
-                                                <span style={{ fontWeight: '600' }}>{tax.name}</span>
-                                                {tax.is_default && (
-                                                    <Badge variant="primary">Default</Badge>
-                                                )}
-                                                {!tax.is_active && (
-                                                    <Badge variant="neutral">Nonaktif</Badge>
-                                                )}
-                                            </div>
-                                            <p style={{ fontSize: '0.875rem', color: '#9ca3af' }}>
-                                                {tax.rate}% - {tax.type === 'inclusive' ? 'Inklusif' : 'Eksklusif'}
-                                            </p>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <Button variant="ghost" size="sm" onClick={() => openEditModal(tax)}>
-                                                <Edit size={16} />
-                                            </Button>
-                                            <Button variant="ghost" size="sm" onClick={() => handleDelete(tax)}>
-                                                <Trash2 size={16} style={{ color: '#ef4444' }} />
-                                            </Button>
-                                        </div>
-                                    </div>
-                                ))}
+                    )}
+                </CardBody>
+            </Card>
+
+            <Card>
+                <CardHeader>
+                    <CardTitle>Biaya layanan (service charge)</CardTitle>
+                    <Badge variant={data.service_charge_enabled ? 'success' : 'neutral'} dot>
+                        {data.service_charge_enabled ? 'Aktif' : 'Nonaktif'}
+                    </Badge>
+                </CardHeader>
+                <CardBody>
+                    <Switch checked={data.service_charge_enabled} onChange={(v) => setData('service_charge_enabled', v)} label="Tambahkan service charge" description="Dihitung dari nilai setelah diskon, sebelum pajak." />
+                    {data.service_charge_enabled && (
+                        <div className="settings-reveal">
+                            <Input label="Persentase (%)" type="number" min={0} max={100} step="0.01" value={data.service_charge} onChange={(e) => setData('service_charge', e.target.value)} error={errors.service_charge} rightAddon={<span className="text-sm">%</span>} />
+                        </div>
+                    )}
+                </CardBody>
+            </Card>
+
+            <Card className="receipt-sim">
+                <CardHeader>
+                    <CardTitle>
+                        <Receipt size={18} className="title-icon" /> Simulasi untuk belanja {formatCurrency(base)}
+                    </CardTitle>
+                </CardHeader>
+                <CardBody>
+                    <dl className="order-dl">
+                        <div>
+                            <dt>Subtotal</dt>
+                            <dd>{formatCurrency(base)}</dd>
+                        </div>
+                        {service > 0 && (
+                            <div>
+                                <dt>Service charge ({svcRate}%)</dt>
+                                <dd>{formatCurrency(service)}</dd>
                             </div>
                         )}
-                    </CardBody>
-                </Card>
-            </div>
+                        {tax > 0 && (
+                            <div>
+                                <dt>{data.tax_inclusive ? `Termasuk PPN (${taxRate}%)` : `PPN (${taxRate}%)`}</dt>
+                                <dd style={data.tax_inclusive ? { opacity: 0.65, fontStyle: 'italic' } : undefined}>{formatCurrency(tax)}</dd>
+                            </div>
+                        )}
+                        <div className="is-total">
+                            <dt>Total bayar</dt>
+                            <dd>{formatCurrency(total)}</dd>
+                        </div>
+                    </dl>
+                </CardBody>
+            </Card>
 
-            {/* Modal */}
+            <Card>
+                <CardHeader>
+                    <CardTitle>Preset tarif</CardTitle>
+                    <Button size="sm" variant="secondary" leftIcon={<Plus size={15} />} onClick={() => openPreset()}>
+                        Tambah preset
+                    </Button>
+                </CardHeader>
+                <CardBody>
+                    {taxes.length === 0 ? (
+                        <EmptyState icon={<Percent size={26} />} title="Belum ada preset" description="Simpan tarif yang sering dipakai (mis. PPN 11%) lalu pakai dengan satu klik." />
+                    ) : (
+                        <ul className="tax-presets">
+                            {taxes.map((t) => (
+                                <li key={t.id} className={t.is_default ? 'is-default' : undefined}>
+                                    <div>
+                                        <strong>{t.name}</strong>
+                                        <small>
+                                            {Number(t.rate)}% • {t.type === 'inclusive' ? 'sudah termasuk' : 'ditambahkan'}
+                                        </small>
+                                    </div>
+                                    {t.is_default ? (
+                                        <Badge variant="success" dot>
+                                            Dipakai
+                                        </Badge>
+                                    ) : (
+                                        <Button size="sm" variant="ghost" onClick={() => useAsDefault(t)} leftIcon={<CheckCircle2 size={14} />}>
+                                            Pakai
+                                        </Button>
+                                    )}
+                                    <Dropdown
+                                        trigger={
+                                            <span className="icon-btn" style={{ width: 32, height: 32 }} aria-label={`Menu ${t.name}`}>
+                                                <MoreVertical size={15} />
+                                            </span>
+                                        }
+                                        items={[
+                                            { label: 'Ubah', icon: <Edit size={16} />, onClick: () => openPreset(t) },
+                                            { label: 'Hapus', icon: <Trash2 size={16} />, onClick: () => removePreset(t), variant: 'danger' as const, divider: true },
+                                        ]}
+                                    />
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                    <p className="text-xs text-muted" style={{ marginTop: 12 }}>
+                        Preset yang dipakai otomatis menjadi tarif PPN toko. Mengubah tarif di atas juga memperbarui preset tersebut.
+                    </p>
+                </CardBody>
+            </Card>
+
+            <SaveBar dirty={form.isDirty} processing={form.processing} onSave={save} onReset={() => form.reset()} />
+
             <Modal
-                isOpen={isModalOpen}
-                onClose={() => setIsModalOpen(false)}
-                title={editingTax ? 'Edit Pajak' : 'Tambah Pajak'}
-                size="md"
-            >
-                <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                    <Input
-                        label="Nama Pajak"
-                        value={data.name}
-                        onChange={(e) => setData('name', e.target.value)}
-                        placeholder="Contoh: PPN, Service Charge"
-                    />
-
-                    <Input
-                        label="Persentase (%)"
-                        type="number"
-                        step="0.01"
-                        value={data.rate}
-                        onChange={(e) => setData('rate', e.target.value)}
-                        placeholder="11"
-                    />
-
-                    <Select
-                        label="Tipe Pajak"
-                        value={data.type}
-                        onChange={(e) => setData('type', e.target.value as 'inclusive' | 'exclusive')}
-                        options={[
-                            { label: 'Eksklusif (ditambahkan ke harga)', value: 'exclusive' },
-                            { label: 'Inklusif (sudah termasuk harga)', value: 'inclusive' },
-                        ]}
-                    />
-
-                    <div className="flex justify-end gap-3 pt-4">
-                        <Button variant="secondary" onClick={() => setIsModalOpen(false)}>
+                isOpen={modalOpen}
+                onClose={() => setModalOpen(false)}
+                title={editing ? 'Ubah preset pajak' : 'Tambah preset pajak'}
+                size="sm"
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setModalOpen(false)}>
                             Batal
                         </Button>
-                        <Button type="submit" isLoading={processing} leftIcon={<Save size={18} />}>
-                            {editingTax ? 'Simpan' : 'Tambah'}
+                        <Button onClick={submitPreset} isLoading={preset.processing}>
+                            Simpan
                         </Button>
-                    </div>
+                    </>
+                }
+            >
+                <form onSubmit={submitPreset}>
+                    <Input label="Nama" value={preset.data.name} onChange={(e) => preset.setData('name', e.target.value)} error={preset.errors.name} placeholder="mis. PPN 11%" autoFocus />
+                    <Input label="Tarif (%)" type="number" min={0} max={100} step="0.01" value={preset.data.rate} onChange={(e) => preset.setData('rate', e.target.value)} error={preset.errors.rate} />
+                    <Segmented
+                        value={preset.data.type}
+                        onChange={(v) => preset.setData('type', v)}
+                        options={[
+                            { value: 'exclusive', label: 'Ditambahkan' },
+                            { value: 'inclusive', label: 'Sudah termasuk' },
+                        ]}
+                    />
+                    <div style={{ height: 14 }} />
+                    <Switch checked={preset.data.is_default} onChange={(v) => preset.setData('is_default', v)} label="Pakai sebagai tarif toko" />
+                    <button type="submit" hidden />
                 </form>
             </Modal>
-        </AuthenticatedLayout>
+        </SettingsLayout>
     );
 }

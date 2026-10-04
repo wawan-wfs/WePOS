@@ -24,7 +24,6 @@ import {
     Bell,
     History,
     HardDrive,
-    Store,
     Settings,
 } from 'lucide-react';
 
@@ -103,8 +102,7 @@ export const navigation: NavSection[] = [
             { name: 'Notifikasi', href: '/notifications', icon: <Bell size={s} />, keywords: 'notifications pemberitahuan', badgeKey: 'notifications' },
             { name: 'Log Aktivitas', href: '/activity-log', icon: <History size={s} />, permission: 'manage_settings', keywords: 'activity audit riwayat' },
             { name: 'Backup', href: '/backup', icon: <HardDrive size={s} />, permission: 'manage_settings', keywords: 'cadangan restore' },
-            { name: 'Pengaturan Toko', href: '/storesetting', icon: <Store size={s} />, permission: 'manage_store', keywords: 'store toko pajak service' },
-            { name: 'Sistem', href: '/settings', icon: <Settings size={s} />, permission: 'manage_settings', keywords: 'settings struk pajak tampilan' },
+            { name: 'Pengaturan', href: '/settings', icon: <Settings size={s} />, permission: 'manage_settings', keywords: 'settings toko store pajak service struk tampilan tema warna loyalitas' },
         ],
     },
 ];
@@ -128,5 +126,7 @@ export function visibleNavigation(userPermissions: string[]): NavSection[] {
 export function isActiveRoute(url: string, href: string): boolean {
     const path = url.split('?')[0];
     if (href === '/dashboard') return path === '/dashboard' || path === '/';
+    // the store profile lives at /storesetting but belongs to the Pengaturan section
+    if (href === '/settings' && (path === '/storesetting' || path.startsWith('/storesetting/'))) return true;
     return path === href || path.startsWith(`${href}/`);
 }

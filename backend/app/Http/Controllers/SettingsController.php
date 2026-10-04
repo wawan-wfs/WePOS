@@ -10,16 +10,11 @@ use Inertia\Response;
 class SettingsController extends Controller
 {
     /**
-     * Display settings index
+     * The settings section opens on the store profile (the section nav lives on every page).
      */
-    public function index(Request $request): Response
+    public function index(): \Illuminate\Http\RedirectResponse
     {
-        $user = $request->user();
-        $store = $user->store;
-
-        return Inertia::render('Settings/Index', [
-            'store' => $store,
-        ]);
+        return redirect()->route('settings.store');
     }
 
     /**
@@ -54,6 +49,7 @@ class SettingsController extends Controller
             'kitchen_display_enabled' => ['nullable', 'boolean'],
             'service_charge_enabled' => ['nullable', 'boolean'],
             'tax_enabled' => ['nullable', 'boolean'],
+            'tax_inclusive' => ['nullable', 'boolean'],
             'loyalty_idr_per_point' => ['nullable', 'integer', 'min:0', 'max:100000000'],
             'order_prefix' => ['nullable', 'string', 'alpha_num', 'max:6'],
             'service_charge_percentage' => ['nullable', 'numeric', 'min:0', 'max:100'],
@@ -87,6 +83,11 @@ class SettingsController extends Controller
             unset($validated['tax_enabled']);
         }
 
+        if (array_key_exists('tax_inclusive', $validated)) {
+            $settings['tax_inclusive'] = (bool) $validated['tax_inclusive'];
+            unset($validated['tax_inclusive']);
+        }
+
         // The percentage shown in POS comes from `service_charge` (store column); keep both in sync
         if (array_key_exists('service_charge', $validated) && $validated['service_charge'] !== null) {
             $settings['service_charge_percentage'] = (float) $validated['service_charge'];
@@ -96,6 +97,14 @@ class SettingsController extends Controller
         $store->settings = $settings;
         $store->fill($validated);
         $store->save();
+
+        // Keep the default tax preset in step with the rate / mode edited here
+        if (array_key_exists('tax_rate', $validated) && $validated['tax_rate'] !== null) {
+            \App\Models\Tax::where('store_id', $store->id)->where('is_default', true)->update([
+                'rate' => $validated['tax_rate'],
+                'type' => ($settings['tax_inclusive'] ?? false) ? 'inclusive' : 'exclusive',
+            ]);
+        }
 
         ActivityLogger::log('settings', 'updated', 'Memperbarui pengaturan toko', $store, [], $user);
 
@@ -185,6 +194,8 @@ class SettingsController extends Controller
             'is_active' => true,
         ]);
 
+        $this->syncDefaultTax($user->store);
+
         return back()->with('success', 'Pajak berhasil ditambahkan.');
     }
 
@@ -212,6 +223,8 @@ class SettingsController extends Controller
 
         $tax->update($validated);
 
+        $this->syncDefaultTax($user->store);
+
         return back()->with('success', 'Pajak berhasil diperbarui.');
     }
 
@@ -227,7 +240,27 @@ class SettingsController extends Controller
 
         $tax->delete();
 
+        $this->syncDefaultTax($user->store);
+
         return back()->with('success', 'Pajak berhasil dihapus.');
+    }
+
+    /**
+     * The POS prices orders from `stores.tax_rate` (+ the inclusive flag); the default active tax
+     * is the single source for both so the tax list is never decorative.
+     */
+    private function syncDefaultTax(\App\Models\Store $store): void
+    {
+        $default = \App\Models\Tax::where('store_id', $store->id)->where('is_default', true)->where('is_active', true)->first();
+        if (!$default) {
+            return;
+        }
+
+        $settings = $store->settings ?? [];
+        $settings['tax_inclusive'] = $default->type === 'inclusive';
+        $store->settings = $settings;
+        $store->tax_rate = $default->rate;
+        $store->save();
     }
 
     /**
@@ -287,8 +320,8 @@ class SettingsController extends Controller
     public function updateAppearance(Request $request)
     {
         $validated = $request->validate([
-            'theme' => ['string', 'in:dark,light,auto'],
-            'primary_color' => ['nullable', 'string', 'max:20'],
+            'theme' => ['required', 'string', 'in:dark,light,auto'],
+            'primary_color' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'sidebar_compact' => ['boolean'],
         ]);
 

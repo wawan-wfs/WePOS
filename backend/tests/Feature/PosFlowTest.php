@@ -47,6 +47,33 @@ class PosFlowTest extends TestCase
         $this->assertEquals(25000, $res->json('order.items.0.unit_price'));
     }
 
+    public function test_inclusive_tax_is_extracted_from_the_price_instead_of_added(): void
+    {
+        $this->configureStore(['tax_enabled' => true, 'tax_inclusive' => true], ['tax_rate' => 11]);
+        $this->openShift($this->cashier);
+
+        $res = $this->createOrder($this->cashier, [$this->line($this->product('Nasi Goreng Special'), 2)])->assertOk(); // 50.000
+
+        // 50.000 already contains 11% → 50.000 − 50.000 / 1.11 = 4.955 (rounded)
+        $this->assertEquals(50000, $res->json('order.subtotal'));
+        $this->assertEquals(4955, $res->json('order.tax_amount'));
+        $this->assertEquals(50000, $res->json('order.total'));
+    }
+
+    public function test_default_tax_in_settings_drives_the_store_rate_and_inclusive_flag(): void
+    {
+        $this->actingAs($this->owner)->post('/settings/tax', ['name' => 'PPN 12%', 'rate' => 12, 'type' => 'inclusive', 'is_default' => true])->assertRedirect();
+
+        $store = $this->store->fresh();
+        $this->assertEquals(12.0, (float) $store->tax_rate);
+        $this->assertTrue((bool) $store->settings['tax_inclusive']);
+
+        $this->actingAs($this->owner)->post('/settings/tax', ['name' => 'PPN 10%', 'rate' => 10, 'type' => 'exclusive', 'is_default' => true])->assertRedirect();
+        $store = $this->store->fresh();
+        $this->assertEquals(10.0, (float) $store->tax_rate);
+        $this->assertFalse((bool) $store->settings['tax_inclusive']);
+    }
+
     public function test_tax_and_service_charge_apply_after_discount_and_round_to_rupiah(): void
     {
         $this->configureStore(

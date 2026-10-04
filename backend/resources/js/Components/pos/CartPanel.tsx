@@ -287,8 +287,8 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                         </div>
                     )}
                     {totals.tax > 0 && (
-                        <div className="pos-summary-row anim-fade-down">
-                            <span>Pajak ({totals.taxRate}%)</span>
+                        <div className={cn('pos-summary-row anim-fade-down', totals.taxInclusive && 'is-info')}>
+                            <span>{totals.taxInclusive ? `Termasuk pajak (${totals.taxRate}%)` : `Pajak (${totals.taxRate}%)`}</span>
                             <span>{formatCurrency(totals.tax)}</span>
                         </div>
                     )}

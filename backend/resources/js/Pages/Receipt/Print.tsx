@@ -259,7 +259,7 @@ export default function ReceiptPrint({ order, store }: ReceiptPrintProps) {
                     )}
                     {Number(order?.tax_amount) > 0 && (
                         <div style={{ display: 'flex', justifyContent: 'space-between', color: '#000' }}>
-                            <span>Pajak</span>
+                            <span>{Math.abs(Number(order.subtotal) - Number(order.discount_amount || 0) + Number(order.tax_amount) + Number(order.service_charge || 0) - Number(order.total)) > 1 ? 'Pajak (sudah termasuk)' : 'Pajak'}</span>
                             <span>{formatCurrency(Number(order.tax_amount))}</span>
                         </div>
                     )}

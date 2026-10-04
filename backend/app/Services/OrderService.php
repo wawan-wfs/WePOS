@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\DB;
  *
  *  price  → prices always come from the database (client-sent prices are ignored)
  *  total  → subtotal − discount, then service charge and tax on the discounted amount, rounded to whole rupiah
+ *           (tax_inclusive: tax is extracted from the amount instead of added)
  *  stock  → checked when the order is created, deducted when it is PAID (restored on void/refund)
  */
 class OrderService
@@ -150,10 +151,14 @@ class OrderService
             $serviceCharge = round($afterDiscount * ($pct / 100));
         }
 
+        // Tax is either added on top (exclusive, default) or already part of the shelf prices (inclusive)
         $tax = 0.0;
         $taxRate = (float) ($store->tax_rate ?? 0);
+        $taxInclusive = (bool) ($settings['tax_inclusive'] ?? false);
         if (($settings['tax_enabled'] ?? false) && $taxRate > 0) {
-            $tax = round($afterDiscount * ($taxRate / 100));
+            $tax = $taxInclusive
+                ? round($afterDiscount - $afterDiscount / (1 + $taxRate / 100))
+                : round($afterDiscount * ($taxRate / 100));
         }
 
         return [
@@ -162,7 +167,7 @@ class OrderService
             'discount_amount' => $discountAmount,
             'tax_amount' => $tax,
             'service_charge' => $serviceCharge,
-            'total' => round($afterDiscount + $tax + $serviceCharge),
+            'total' => round($afterDiscount + ($taxInclusive ? 0 : $tax) + $serviceCharge),
             'discount' => $discount,
         ];
     }
@@ -505,7 +510,9 @@ class OrderService
             }
         }
 
-        foreach ($low as $product) {
+        // Store preference (Pengaturan → Notifikasi); on unless explicitly switched off
+        $alertsOn = (bool) (($order->store?->settings['notifications']['low_stock_alert'] ?? true));
+        foreach ($alertsOn ? $low : [] as $product) {
             Notification::create([
                 'store_id' => $order->store_id,
                 'type' => 'stock',
