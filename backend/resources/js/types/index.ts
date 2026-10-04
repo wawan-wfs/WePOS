@@ -42,6 +42,8 @@ export interface Store {
     service_charge?: number;
     receipt_header?: string;
     receipt_footer?: string;
+    /** Receipt: show the logo (stored in settings.show_logo, exposed on the receipt settings page) */
+    show_logo?: boolean;
     settings: StoreSettings;
     created_at: string;
     updated_at: string;
@@ -57,6 +59,11 @@ export interface StoreSettings {
     currency_position: 'before' | 'after';
     decimal_places: number;
     kitchen_display_enabled?: boolean;
+    /** Rupiah spent per loyalty point (0 disables earning) */
+    loyalty_idr_per_point?: number;
+    order_prefix?: string;
+    show_logo?: boolean;
+    auto_print_receipt?: boolean;
     notifications?: {
         email_notifications?: boolean;
         low_stock_alert?: boolean;
@@ -153,6 +160,7 @@ export interface Tax {
     name: string;
     rate: number;
     type: 'inclusive' | 'exclusive';
+    is_default?: boolean;
     is_active: boolean;
     created_at: string;
     updated_at: string;
@@ -177,6 +185,9 @@ export interface Order {
     paid_amount: number;
     change_amount: number;
     notes?: string;
+    cancelled_at?: string | null;
+    cancel_reason?: string | null;
+    completed_at?: string | null;
     items: OrderItem[];
     payments: Payment[];
     user?: User;
@@ -197,6 +208,7 @@ export interface OrderItem {
     tax_amount: number;
     subtotal: number;
     notes?: string;
+    kitchen_status?: 'pending' | 'preparing' | 'done';
     modifiers: OrderItemModifier[];
     product?: Product;
     variant?: ProductVariant;
@@ -214,7 +226,10 @@ export interface Payment {
     id: number;
     order_id: number;
     payment_method: 'cash' | 'card' | 'transfer' | 'qris' | 'other';
+    /** Amount applied to the bill (net of change) */
     amount: number;
+    /** Cash handed over by the customer */
+    tendered_amount?: number | null;
     reference?: string;
     notes?: string;
     created_at: string;
@@ -281,6 +296,8 @@ export interface Customer {
     total_transactions: number;
     total_spent: number;
     loyalty_points: number;
+    birthday?: string | null;
+    tier?: 'bronze' | 'silver' | 'gold' | 'platinum';
     created_at: string;
     updated_at: string;
 }
@@ -292,6 +309,9 @@ export interface PageProps {
         user: User | null;
     };
     store?: Store;
+    notifications?: {
+        unreadCount: number;
+    };
     flash?: {
         success?: string;
         error?: string;
