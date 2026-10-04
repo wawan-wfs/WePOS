@@ -129,7 +129,7 @@ export default function Dashboard({ stats, previous, weekly, hourly, live, payme
             <Head title="Dashboard" />
 
             {/* KPI row */}
-            <Stagger className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
+            <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
                 <StatCard
                     label="Pendapatan Hari Ini"
                     count={stats.revenue_today}
