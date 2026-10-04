@@ -22,30 +22,60 @@ class PurchaseOrderController extends Controller
         $user = $request->user();
 
         $purchaseOrders = PurchaseOrder::where('store_id', $user->store_id)
-            ->with(['supplier:id,name', 'user:id,name'])
+            ->with(['supplier:id,name,phone', 'user:id,name', 'items.product:id,name,unit'])
             ->withCount('items')
             ->orderBy('created_at', 'desc')
             ->get()
-            ->map(fn($po) => [
+            ->map(fn ($po) => [
                 'id' => $po->id,
                 'po_number' => $po->po_number,
                 'supplier_id' => $po->supplier_id,
                 'supplier_name' => $po->supplier?->name ?? '-',
+                'supplier_phone' => $po->supplier?->phone,
+                'created_by' => $po->user?->name,
                 'status' => $po->status,
-                'total' => $po->total,
+                'total' => (float) $po->total,
                 'items_count' => $po->items_count,
                 'order_date' => $po->order_date?->format('Y-m-d'),
                 'expected_date' => $po->expected_date?->format('Y-m-d'),
                 'received_date' => $po->received_date?->format('Y-m-d'),
+                'is_overdue' => in_array($po->status, ['pending', 'ordered', 'partial'], true) && $po->expected_date && $po->expected_date->lt(today()),
                 'notes' => $po->notes,
+                'items' => $po->items->map(fn ($i) => [
+                    'id' => $i->id,
+                    'product_name' => $i->product?->name ?? '-',
+                    'unit' => $i->product?->unit,
+                    'quantity' => (int) $i->quantity,
+                    'received_quantity' => (int) $i->received_quantity,
+                    'unit_price' => (float) $i->unit_price,
+                    'subtotal' => (float) $i->subtotal,
+                ])->values(),
             ]);
 
         $stats = [
             'pending' => $purchaseOrders->where('status', 'pending')->count(),
             'ordered' => $purchaseOrders->whereIn('status', ['ordered', 'partial'])->count(),
             'received' => $purchaseOrders->where('status', 'received')->count(),
-            'total_value' => $purchaseOrders->where('status', '!=', 'cancelled')->sum('total'),
+            'overdue' => $purchaseOrders->where('is_overdue', true)->count(),
+            'total_value' => (float) $purchaseOrders->where('status', '!=', 'cancelled')->sum('total'),
+            'open_value' => (float) $purchaseOrders->whereIn('status', ['pending', 'ordered', 'partial'])->sum('total'),
         ];
+
+        // Restock suggestions: low / empty tracked products, sized to roughly three times the minimum
+        $lowStock = Product::where('store_id', $user->store_id)
+            ->where('track_stock', true)
+            ->where('is_active', true)
+            ->whereColumn('stock_quantity', '<=', 'low_stock_threshold')
+            ->orderBy('stock_quantity')
+            ->get(['id', 'name', 'unit', 'stock_quantity', 'low_stock_threshold', 'cost_price'])
+            ->map(fn ($p) => [
+                'id' => $p->id,
+                'name' => $p->name,
+                'unit' => $p->unit,
+                'stock_quantity' => (int) $p->stock_quantity,
+                'suggested_quantity' => max(1, ((int) $p->low_stock_threshold * 3) - (int) $p->stock_quantity),
+                'cost_price' => (float) ($p->cost_price ?? 0),
+            ]);
 
         $suppliers = Supplier::where('store_id', $user->store_id)
             ->active()
@@ -55,12 +85,13 @@ class PurchaseOrderController extends Controller
         $products = Product::where('store_id', $user->store_id)
             ->where('is_active', true)
             ->orderBy('name')
-            ->get(['id', 'name', 'sku', 'cost_price']);
+            ->get(['id', 'name', 'sku', 'unit', 'cost_price']);
 
         return Inertia::render('PurchaseOrders/Index', [
             'purchaseOrders' => $purchaseOrders,
             'suppliers' => $suppliers,
             'products' => $products,
+            'lowStock' => $lowStock,
             'stats' => $stats,
         ]);
     }

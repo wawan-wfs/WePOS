@@ -24,22 +24,24 @@ class StockOpnameController extends Controller
         $products = Product::where('store_id', $storeId)
             ->where('track_stock', true)
             ->orderBy('name')
-            ->get(['id', 'name', 'sku', 'stock_quantity', 'unit']);
+            ->get(['id', 'name', 'sku', 'stock_quantity', 'unit', 'cost_price']);
 
         // Get recent stock opname history
         $history = StockLedger::whereHas('product', fn($q) => $q->where('store_id', $storeId))
             ->whereIn('type', ['adjustment', 'opname'])
-            ->with(['product:id,name', 'user:id,name'])
+            ->with(['product:id,name,unit', 'user:id,name'])
             ->orderBy('created_at', 'desc')
-            ->limit(20)
+            ->limit(30)
             ->get()
             ->map(fn($ledger) => [
                 'id' => $ledger->id,
                 'product_name' => $ledger->product?->name,
-                'quantity' => $ledger->quantity,
+                'unit' => $ledger->product?->unit,
+                'type' => $ledger->type,
+                'quantity' => (int) $ledger->quantity,
                 'notes' => $ledger->notes,
                 'user_name' => $ledger->user?->name,
-                'created_at' => $ledger->created_at->format('Y-m-d H:i'),
+                'created_at' => $ledger->created_at->toISOString(),
             ]);
 
         return Inertia::render('StockOpname/Index', [

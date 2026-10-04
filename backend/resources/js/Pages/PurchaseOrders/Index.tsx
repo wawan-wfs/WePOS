@@ -1,14 +1,18 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Head, router, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardBody, Badge, Button, Select, Modal, Table, Input, useToast } from '@/Components/ui';
-import { FileText, Clock, Check, Package, Plus, Eye, Truck, X, Trash2 } from 'lucide-react';
+import { Badge, Button, Card, CardBody, Drawer, EmptyState, FilterChips, Input, Modal, PageHeader, SearchInput, Select, Stagger, StatCard, Table, Textarea, cn, useConfirm } from '@/Components/ui';
+import { AlertTriangle, CheckCircle2, CircleDollarSign, ClipboardList, Clock, FileText, PackageCheck, Phone, Plus, Send, Sparkles, Trash2, Truck, XCircle } from 'lucide-react';
+import { formatCurrency, formatDate, formatNumber } from '@/lib/format';
 
-interface Product {
+interface POLine {
     id: number;
-    name: string;
-    sku: string;
-    cost_price: number;
+    product_name: string;
+    unit: string | null;
+    quantity: number;
+    received_quantity: number;
+    unit_price: number;
+    subtotal: number;
 }
 
 interface PurchaseOrder {
@@ -16,489 +20,425 @@ interface PurchaseOrder {
     po_number: string;
     supplier_id: number;
     supplier_name: string;
+    supplier_phone?: string | null;
+    created_by?: string | null;
     status: string;
     total: number;
     items_count: number;
     order_date: string;
     expected_date: string;
-    received_date?: string;
-    notes?: string;
+    received_date?: string | null;
+    is_overdue: boolean;
+    notes?: string | null;
+    items: POLine[];
+}
+
+interface ProductOption {
+    id: number;
+    name: string;
+    sku: string | null;
+    unit: string;
+    cost_price: number | string | null;
+}
+
+interface LowStock {
+    id: number;
+    name: string;
+    unit: string;
+    stock_quantity: number;
+    suggested_quantity: number;
+    cost_price: number;
 }
 
 interface PurchaseOrdersIndexProps {
     purchaseOrders: PurchaseOrder[];
     suppliers: Array<{ id: number; name: string }>;
-    products?: Product[];
-    stats: {
-        pending: number;
-        ordered: number;
-        received: number;
-        total_value: number;
-    };
+    products: ProductOption[];
+    lowStock: LowStock[];
+    stats: { pending: number; ordered: number; received: number; overdue: number; total_value: number; open_value: number };
 }
 
-const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-    }).format(amount);
-};
-
-const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('id-ID', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-    });
-};
-
-interface POItem {
-    product_id: number;
-    product_name: string;
+interface DraftLine {
+    product_id: number | '';
     quantity: number;
     unit_price: number;
 }
 
-export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, products = [], stats }: PurchaseOrdersIndexProps) {
-    const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-    const [selectedPO, setSelectedPO] = useState<PurchaseOrder | null>(null);
-    const [poItems, setPoItems] = useState<POItem[]>([]);
+const statusMeta: Record<string, { label: string; variant: 'warning' | 'info' | 'success' | 'danger' | 'neutral' }> = {
+    pending: { label: 'Draft', variant: 'warning' },
+    ordered: { label: 'Dipesan', variant: 'info' },
+    partial: { label: 'Sebagian', variant: 'info' },
+    received: { label: 'Diterima', variant: 'success' },
+    cancelled: { label: 'Dibatalkan', variant: 'danger' },
+};
 
-    const { data, setData, post, processing, reset, errors } = useForm({
-        supplier_id: '',
-        expected_date: '',
-        notes: '',
-        items: [] as Array<{ product_id: number; quantity: number; unit_price: number }>,
-    });
+const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+const blankLine = (): DraftLine => ({ product_id: '', quantity: 1, unit_price: 0 });
 
-    const statusColors: Record<string, 'warning' | 'neutral' | 'success' | 'danger'> = {
-        pending: 'warning',
-        ordered: 'neutral',
-        received: 'success',
-        cancelled: 'danger',
-    };
+export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, products, lowStock, stats }: PurchaseOrdersIndexProps) {
+    const confirm = useConfirm();
+    const [filter, setFilter] = useState('');
+    const [search, setSearch] = useState('');
+    const [createOpen, setCreateOpen] = useState(false);
+    const [selectedId, setSelectedId] = useState<number | null>(null);
+    const selected = purchaseOrders.find((p) => p.id === selectedId) ?? null;
 
-    const statusLabels: Record<string, string> = {
-        pending: 'Pending',
-        ordered: 'Dipesan',
-        received: 'Diterima',
-        cancelled: 'Dibatalkan',
-    };
+    const form = useForm({ supplier_id: '', expected_date: tomorrow(), notes: '', items: [blankLine()] as DraftLine[] });
+    const total = form.data.items.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.unit_price) || 0), 0);
 
-    const toast = useToast();
-
-    const handleStatusUpdate = (id: number, status: string) => {
-        router.post(`/purchase-orders/${id}/status`, { status }, {
-            preserveScroll: true,
-            onSuccess: () => toast.success('Status PO diperbarui'),
+    const visible = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        return purchaseOrders.filter((po) => {
+            if (filter === 'open' && !['pending', 'ordered', 'partial'].includes(po.status)) return false;
+            if (filter === 'overdue' && !po.is_overdue) return false;
+            if (filter && !['open', 'overdue'].includes(filter) && po.status !== filter) return false;
+            return !q || po.po_number.toLowerCase().includes(q) || po.supplier_name.toLowerCase().includes(q);
         });
+    }, [purchaseOrders, filter, search]);
+
+    const openCreate = (preset?: DraftLine[]) => {
+        form.reset();
+        form.clearErrors();
+        form.setData({ supplier_id: '', expected_date: tomorrow(), notes: '', items: preset && preset.length ? preset : [blankLine()] });
+        setCreateOpen(true);
     };
 
-    const handleReceive = (id: number) => {
-        router.post(`/purchase-orders/${id}/receive`, {}, {
-            preserveScroll: true,
-            onSuccess: () => toast.success('Barang berhasil diterima, stok diperbarui'),
-            onError: () => toast.error('Gagal menerima barang'),
-        });
+    const fillFromLowStock = () =>
+        form.setData(
+            'items',
+            lowStock.map((p) => ({ product_id: p.id, quantity: p.suggested_quantity, unit_price: Math.round(p.cost_price) }))
+        );
+
+    const setLine = (index: number, patch: Partial<DraftLine>) =>
+        form.setData(
+            'items',
+            form.data.items.map((l, i) => (i === index ? { ...l, ...patch } : l))
+        );
+
+    const pickProduct = (index: number, id: string) => {
+        const product = products.find((p) => p.id === Number(id));
+        setLine(index, { product_id: id === '' ? '' : Number(id), unit_price: product ? Math.round(Number(product.cost_price ?? 0)) : 0 });
     };
 
-    const addItem = () => {
-        setPoItems([...poItems, { product_id: 0, product_name: '', quantity: 1, unit_price: 0 }]);
-    };
-
-    const updateItem = (index: number, field: keyof POItem, value: any) => {
-        const newItems = [...poItems];
-        newItems[index] = { ...newItems[index], [field]: value };
-
-        if (field === 'product_id' && products.length > 0) {
-            const product = products.find(p => p.id === Number(value));
-            if (product) {
-                newItems[index].product_name = product.name;
-                newItems[index].unit_price = product.cost_price || 0;
-            }
-        }
-
-        setPoItems(newItems);
-    };
-
-    const removeItem = (index: number) => {
-        setPoItems(poItems.filter((_, i) => i !== index));
-    };
-
-    const handleCreatePO = (e: React.FormEvent) => {
+    const submit = (e: React.FormEvent) => {
         e.preventDefault();
-
-        if (poItems.length === 0) {
-            toast.error('Tambahkan minimal 1 item');
-            return;
-        }
-
-        // Set items before posting
-        const formData = {
-            supplier_id: data.supplier_id,
-            expected_date: data.expected_date,
-            notes: data.notes,
-            items: poItems.map(item => ({
-                product_id: item.product_id,
-                quantity: item.quantity,
-                unit_price: item.unit_price,
-            })),
-        };
-
-        router.post('/purchase-orders', formData, {
-            onSuccess: () => {
-                setIsCreateModalOpen(false);
-                reset();
-                setPoItems([]);
-                toast.success('Purchase Order berhasil dibuat');
-            },
-            onError: () => toast.error('Gagal membuat Purchase Order'),
+        form.transform((d) => ({ ...d, items: d.items.filter((l) => l.product_id !== '') }));
+        form.post('/purchase-orders', {
+            preserveScroll: true,
+            onSuccess: () => setCreateOpen(false),
         });
     };
 
-    const openCreateModal = () => {
-        reset();
-        setPoItems([]);
-        setIsCreateModalOpen(true);
+    const setStatus = (po: PurchaseOrder, status: string) => router.post(`/purchase-orders/${po.id}/status`, { status }, { preserveScroll: true });
+
+    const receive = async (po: PurchaseOrder) => {
+        const ok = await confirm({
+            title: `Terima barang ${po.po_number}?`,
+            message: `${po.items_count} item akan masuk ke stok dan harga modal produk diperbarui mengikuti harga di PO. Tindakan ini tidak bisa dibatalkan.`,
+            confirmText: 'Ya, terima barang',
+            variant: 'primary',
+        });
+        if (ok) router.post(`/purchase-orders/${po.id}/receive`, {}, { preserveScroll: true });
     };
 
-    const poTotal = poItems.reduce((sum, item) => sum + (item.quantity * item.unit_price), 0);
+    const cancel = async (po: PurchaseOrder) => {
+        const ok = await confirm({ title: `Batalkan ${po.po_number}?`, message: 'PO yang dibatalkan tidak bisa diterima lagi.', confirmText: 'Ya, batalkan' });
+        if (ok) setStatus(po, 'cancelled');
+    };
 
     const columns = [
         {
-            key: 'po_number',
+            key: 'po',
             header: 'No. PO',
             render: (po: PurchaseOrder) => (
                 <div className="flex items-center gap-3">
-                    <div style={{
-                        width: '40px',
-                        height: '40px',
-                        background: 'rgba(99, 102, 241, 0.15)',
-                        borderRadius: '10px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center'
-                    }}>
-                        <FileText size={20} style={{ color: '#6366f1' }} />
+                    <div className="icon-tile icon-tile-primary" style={{ width: 40, height: 40 }}>
+                        <FileText size={18} />
                     </div>
                     <div>
-                        <p className="font-medium">{po.po_number}</p>
-                        <p className="text-xs text-muted">{po.items_count} items</p>
+                        <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            {po.po_number}
+                        </p>
+                        <p className="text-xs text-muted">{po.supplier_name}</p>
                     </div>
                 </div>
             ),
         },
+        { key: 'items', header: 'Item', render: (po: PurchaseOrder) => <span className="tabular-nums">{po.items_count}</span> },
+        { key: 'total', header: 'Total', render: (po: PurchaseOrder) => <span className="font-bold tabular-nums">{formatCurrency(po.total)}</span> },
         {
-            key: 'supplier',
-            header: 'Supplier',
-            render: (po: PurchaseOrder) => <span>{po.supplier_name}</span>,
+            key: 'status',
+            header: 'Status',
+            render: (po: PurchaseOrder) => {
+                const meta = statusMeta[po.status] ?? { label: po.status, variant: 'neutral' as const };
+                return (
+                    <div className="flex flex-wrap gap-1">
+                        <Badge variant={meta.variant} dot>
+                            {meta.label}
+                        </Badge>
+                        {po.is_overdue && <Badge variant="danger">Terlambat</Badge>}
+                    </div>
+                );
+            },
         },
         {
             key: 'dates',
             header: 'Tanggal',
             render: (po: PurchaseOrder) => (
                 <div className="text-sm">
-                    <p>Order: {formatDate(po.order_date)}</p>
-                    <p className="text-muted">Target: {formatDate(po.expected_date)}</p>
-                </div>
-            ),
-        },
-        {
-            key: 'total',
-            header: 'Total',
-            render: (po: PurchaseOrder) => (
-                <span className="font-semibold">{formatCurrency(po.total)}</span>
-            ),
-        },
-        {
-            key: 'status',
-            header: 'Status',
-            render: (po: PurchaseOrder) => (
-                <Badge variant={statusColors[po.status] || 'neutral'}>
-                    {statusLabels[po.status] || po.status}
-                </Badge>
-            ),
-        },
-        {
-            key: 'actions',
-            header: '',
-            className: 'text-right',
-            render: (po: PurchaseOrder) => (
-                <div className="flex items-center justify-end gap-1">
-                    <Button variant="ghost" size="sm" onClick={() => setSelectedPO(po)}>
-                        <Eye size={16} />
-                    </Button>
-                    {po.status === 'pending' && (
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleStatusUpdate(po.id, 'ordered')}
-                            title="Tandai Dipesan"
-                        >
-                            <Truck size={16} style={{ color: '#3b82f6' }} />
-                        </Button>
-                    )}
-                    {po.status === 'ordered' && (
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleReceive(po.id)}
-                            title="Terima Barang"
-                        >
-                            <Check size={16} style={{ color: '#10b981' }} />
-                        </Button>
-                    )}
+                    <p>{formatDate(po.order_date, { day: 'numeric', month: 'short' })}</p>
+                    <p className="text-xs text-muted">{po.received_date ? `diterima ${formatDate(po.received_date, { day: 'numeric', month: 'short' })}` : `target ${formatDate(po.expected_date, { day: 'numeric', month: 'short' })}`}</p>
                 </div>
             ),
         },
     ];
 
+    const timeline = (po: PurchaseOrder) => {
+        const cancelled = po.status === 'cancelled';
+        const orderedDone = ['ordered', 'partial', 'received'].includes(po.status);
+        return [
+            { label: 'Dibuat', time: po.order_date, state: 'done' },
+            { label: cancelled ? 'Dibatalkan' : 'Dipesan ke supplier', time: null, state: cancelled ? 'failed' : orderedDone ? 'done' : po.status === 'pending' ? 'current' : 'todo' },
+            ...(cancelled ? [] : [{ label: 'Barang diterima', time: po.received_date ?? null, state: po.status === 'received' ? 'done' : orderedDone ? 'current' : 'todo' }]),
+        ];
+    };
+
     return (
         <AuthenticatedLayout
-            title="Purchase Orders"
+            title="Purchase order"
             header={
-                <div className="flex justify-between items-center">
-                    <div>
-                        <h1 className="page-title">Purchase Orders</h1>
-                        <p className="page-subtitle">Kelola pesanan ke supplier</p>
-                    </div>
-                    <Button leftIcon={<Plus size={18} />} onClick={openCreateModal}>
-                        Buat PO Baru
-                    </Button>
-                </div>
+                <PageHeader
+                    icon={<ClipboardList size={24} />}
+                    title="Purchase order"
+                    subtitle="Pesan barang ke supplier dan terima ke stok"
+                    actions={
+                        <Button leftIcon={<Plus size={18} />} onClick={() => openCreate()}>
+                            Buat PO
+                        </Button>
+                    }
+                />
             }
         >
-            <Head title="Purchase Orders" />
+            <Head title="Purchase order" />
 
-            {/* Stats */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
-                <Card>
-                    <CardBody className="text-center p-4">
-                        <Clock size={24} style={{ color: '#f59e0b', margin: '0 auto' }} />
-                        <p className="text-2xl font-bold mt-2">{stats.pending}</p>
-                        <p className="text-sm text-muted">Pending</p>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody className="text-center p-4">
-                        <Truck size={24} style={{ color: '#3b82f6', margin: '0 auto' }} />
-                        <p className="text-2xl font-bold mt-2">{stats.ordered}</p>
-                        <p className="text-sm text-muted">Dipesan</p>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody className="text-center p-4">
-                        <Check size={24} style={{ color: '#10b981', margin: '0 auto' }} />
-                        <p className="text-2xl font-bold mt-2">{stats.received}</p>
-                        <p className="text-sm text-muted">Diterima</p>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody className="text-center p-4">
-                        <Package size={24} style={{ color: '#8b5cf6', margin: '0 auto' }} />
-                        <p className="text-2xl font-bold mt-2">{formatCurrency(stats.total_value)}</p>
-                        <p className="text-sm text-muted">Total Nilai</p>
-                    </CardBody>
-                </Card>
-            </div>
+            <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                <StatCard label="Draft" count={stats.pending} icon={<Clock size={22} />} iconColor="warning" />
+                <StatCard label="Dipesan" count={stats.ordered} icon={<Truck size={22} />} iconColor="primary" hint={stats.overdue > 0 ? `${stats.overdue} terlambat` : 'menunggu barang'} />
+                <StatCard label="Diterima" count={stats.received} icon={<PackageCheck size={22} />} iconColor="success" />
+                <StatCard label="Nilai berjalan" count={stats.open_value} format={formatCurrency} icon={<CircleDollarSign size={22} />} iconColor="primary" hint={`total semua ${formatCurrency(stats.total_value)}`} />
+            </Stagger>
 
-            {/* Table */}
-            <Card>
+            {lowStock.length > 0 && (
+                <div className="restock-banner anim-fade-up">
+                    <AlertTriangle size={20} />
+                    <div>
+                        <strong>{lowStock.length} produk perlu restock</strong>
+                        <span>{lowStock.slice(0, 4).map((p) => p.name).join(', ')}{lowStock.length > 4 ? ' …' : ''}</span>
+                    </div>
+                    <Button size="sm" variant="secondary" leftIcon={<Sparkles size={15} />} onClick={() => openCreate(lowStock.map((p) => ({ product_id: p.id, quantity: p.suggested_quantity, unit_price: Math.round(p.cost_price) })))}>
+                        Buat PO otomatis
+                    </Button>
+                </div>
+            )}
+
+            <Card className="mb-6">
                 <CardBody>
-                    <Table
-                        columns={columns}
-                        data={purchaseOrders}
-                        keyExtractor={(po) => po.id}
-                        emptyMessage="Belum ada purchase order"
-                    />
+                    <div className="flex items-center justify-between gap-4 flex-wrap">
+                        <div style={{ flex: '1 1 260px', maxWidth: 420 }}>
+                            <SearchInput placeholder="Cari no. PO atau supplier…" value={search} onChange={(e) => setSearch(e.target.value)} onClear={() => setSearch('')} />
+                        </div>
+                        <FilterChips
+                            value={filter}
+                            onChange={setFilter}
+                            options={[
+                                { value: '', label: 'Semua', count: purchaseOrders.length },
+                                { value: 'open', label: 'Berjalan', count: stats.pending + stats.ordered },
+                                { value: 'overdue', label: 'Terlambat', count: stats.overdue },
+                                { value: 'received', label: 'Diterima', count: stats.received },
+                                { value: 'cancelled', label: 'Batal' },
+                            ]}
+                        />
+                    </div>
                 </CardBody>
             </Card>
 
-            {/* Create PO Modal */}
-            <Modal
-                isOpen={isCreateModalOpen}
-                onClose={() => setIsCreateModalOpen(false)}
-                title="Buat Purchase Order Baru"
-                size="lg"
-            >
-                <form onSubmit={handleCreatePO} className="space-y-4">
-                    <div className="grid grid-cols-2 gap-4">
-                        <Select
-                            label="Supplier"
-                            value={data.supplier_id}
-                            onChange={(e) => setData('supplier_id', e.target.value)}
-                            required
-                        >
-                            <option value="">Pilih Supplier</option>
-                            {suppliers.map((s) => (
-                                <option key={s.id} value={s.id}>{s.name}</option>
-                            ))}
-                        </Select>
-                        <Input
-                            label="Tanggal Target Terima"
-                            type="date"
-                            value={data.expected_date}
-                            onChange={(e) => setData('expected_date', e.target.value)}
-                            required
-                        />
-                    </div>
+            <Table
+                columns={columns}
+                data={visible}
+                keyExtractor={(po) => po.id}
+                onRowClick={(po) => setSelectedId(po.id)}
+                emptyMessage={purchaseOrders.length === 0 ? 'Belum ada purchase order' : 'Tidak ada PO yang cocok'}
+                emptyDescription="Buat PO untuk memesan stok ke supplier."
+                emptyIcon={<ClipboardList size={30} />}
+            />
 
-                    {/* Items */}
-                    <div>
-                        <div className="flex justify-between items-center mb-2">
-                            <label className="text-sm font-medium">Items</label>
-                            <Button type="button" variant="secondary" size="sm" onClick={addItem}>
-                                <Plus size={14} /> Tambah Item
+            {/* ---------- Detail drawer ---------- */}
+            <Drawer
+                isOpen={!!selected}
+                onClose={() => setSelectedId(null)}
+                title={selected?.po_number}
+                width={520}
+                footer={
+                    selected && ['pending', 'ordered', 'partial'].includes(selected.status) ? (
+                        <>
+                            <Button variant="ghost" leftIcon={<XCircle size={16} />} onClick={() => cancel(selected)}>
+                                Batalkan
                             </Button>
-                        </div>
-
-                        {poItems.length === 0 ? (
-                            <div className="text-center py-8 border border-dashed rounded-lg" style={{ borderColor: 'var(--border-primary)' }}>
-                                <Package size={32} style={{ color: 'var(--text-muted)', margin: '0 auto' }} />
-                                <p className="text-muted mt-2">Klik "Tambah Item" untuk menambah produk</p>
-                            </div>
-                        ) : (
-                            <div className="space-y-2">
-                                {poItems.map((item, idx) => (
-                                    <div key={idx} className="grid grid-cols-12 gap-2 items-end p-3 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                                        <div className="col-span-5">
-                                            {products.length > 0 ? (
-                                                <Select
-                                                    label={idx === 0 ? 'Produk' : ''}
-                                                    value={item.product_id}
-                                                    onChange={(e) => updateItem(idx, 'product_id', e.target.value)}
-                                                >
-                                                    <option value="">Pilih Produk</option>
-                                                    {products.map((p) => (
-                                                        <option key={p.id} value={p.id}>{p.name}</option>
-                                                    ))}
-                                                </Select>
-                                            ) : (
-                                                <Input
-                                                    label={idx === 0 ? 'Nama Produk' : ''}
-                                                    value={item.product_name}
-                                                    onChange={(e) => updateItem(idx, 'product_name', e.target.value)}
-                                                    placeholder="Nama produk"
-                                                />
-                                            )}
-                                        </div>
-                                        <div className="col-span-2">
-                                            <Input
-                                                label={idx === 0 ? 'Qty' : ''}
-                                                type="number"
-                                                value={item.quantity}
-                                                onChange={(e) => updateItem(idx, 'quantity', parseInt(e.target.value) || 0)}
-                                                min={1}
-                                            />
-                                        </div>
-                                        <div className="col-span-3">
-                                            <Input
-                                                label={idx === 0 ? 'Harga' : ''}
-                                                type="number"
-                                                value={item.unit_price}
-                                                onChange={(e) => updateItem(idx, 'unit_price', parseInt(e.target.value) || 0)}
-                                                min={0}
-                                            />
-                                        </div>
-                                        <div className="col-span-2 flex items-center justify-between">
-                                            <span className="text-sm font-medium">
-                                                {formatCurrency(item.quantity * item.unit_price)}
-                                            </span>
-                                            <Button type="button" variant="ghost" size="sm" onClick={() => removeItem(idx)}>
-                                                <X size={16} style={{ color: '#ef4444' }} />
-                                            </Button>
-                                        </div>
-                                    </div>
-                                ))}
-                                <div className="flex justify-end pt-2">
-                                    <div className="text-right">
-                                        <p className="text-sm text-muted">Total</p>
-                                        <p className="text-xl font-bold">{formatCurrency(poTotal)}</p>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-                    </div>
-
-                    <Input
-                        label="Catatan"
-                        value={data.notes}
-                        onChange={(e) => setData('notes', e.target.value)}
-                        placeholder="Catatan tambahan (opsional)"
-                    />
-
-                    <div className="flex justify-end gap-3 pt-4">
-                        <Button variant="secondary" type="button" onClick={() => setIsCreateModalOpen(false)}>
-                            Batal
-                        </Button>
-                        <Button type="submit" isLoading={processing} disabled={poItems.length === 0}>
-                            Buat PO
-                        </Button>
-                    </div>
-                </form>
-            </Modal>
-
-            {/* Detail Modal */}
-            <Modal
-                isOpen={!!selectedPO}
-                onClose={() => setSelectedPO(null)}
-                title={`Detail ${selectedPO?.po_number}`}
+                            {selected.status === 'pending' && (
+                                <Button variant="secondary" leftIcon={<Send size={16} />} onClick={() => setStatus(selected, 'ordered')}>
+                                    Tandai dipesan
+                                </Button>
+                            )}
+                            <Button leftIcon={<PackageCheck size={16} />} onClick={() => receive(selected)}>
+                                Terima barang
+                            </Button>
+                        </>
+                    ) : undefined
+                }
             >
-                {selectedPO && (
-                    <div className="space-y-4">
-                        <div className="grid grid-cols-2 gap-4">
-                            <div className="p-3 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                                <p className="text-sm text-muted">Supplier</p>
-                                <p className="font-medium">{selectedPO.supplier_name}</p>
+                {selected && (
+                    <div className="po-detail">
+                        <div className="po-head">
+                            <div>
+                                <small>Supplier</small>
+                                <strong>{selected.supplier_name}</strong>
+                                {selected.supplier_phone && (
+                                    <a href={`tel:${selected.supplier_phone}`}>
+                                        <Phone size={12} /> {selected.supplier_phone}
+                                    </a>
+                                )}
                             </div>
-                            <div className="p-3 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                                <p className="text-sm text-muted">Status</p>
-                                <Badge variant={statusColors[selectedPO.status]}>
-                                    {statusLabels[selectedPO.status]}
+                            <div style={{ textAlign: 'right' }}>
+                                <Badge variant={(statusMeta[selected.status] ?? { variant: 'neutral' }).variant} dot>
+                                    {(statusMeta[selected.status] ?? { label: selected.status }).label}
                                 </Badge>
+                                {selected.is_overdue && (
+                                    <div style={{ marginTop: 6 }}>
+                                        <Badge variant="danger">Terlambat</Badge>
+                                    </div>
+                                )}
                             </div>
                         </div>
-                        <div className="grid grid-cols-2 gap-4">
-                            <div className="p-3 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                                <p className="text-sm text-muted">Tanggal Order</p>
-                                <p className="font-medium">{formatDate(selectedPO.order_date)}</p>
+
+                        <ol className="po-steps">
+                            {timeline(selected).map((s) => (
+                                <li key={s.label} className={cn('po-step', `is-${s.state}`)}>
+                                    <span className="po-dot">{s.state === 'done' ? <CheckCircle2 size={14} /> : s.state === 'failed' ? <XCircle size={14} /> : <i />}</span>
+                                    <div>
+                                        <strong>{s.label}</strong>
+                                        {s.time && <small>{formatDate(s.time, { day: 'numeric', month: 'short', year: 'numeric' })}</small>}
+                                    </div>
+                                </li>
+                            ))}
+                        </ol>
+
+                        <dl className="order-dl" style={{ marginTop: 18 }}>
+                            <div>
+                                <dt>Tanggal order</dt>
+                                <dd>{formatDate(selected.order_date, { day: 'numeric', month: 'long', year: 'numeric' })}</dd>
                             </div>
-                            <div className="p-3 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                                <p className="text-sm text-muted">Target Terima</p>
-                                <p className="font-medium">{formatDate(selectedPO.expected_date)}</p>
+                            <div>
+                                <dt>Target tiba</dt>
+                                <dd style={selected.is_overdue ? { color: 'var(--color-danger-500)' } : undefined}>{formatDate(selected.expected_date, { day: 'numeric', month: 'long', year: 'numeric' })}</dd>
                             </div>
-                        </div>
-                        <div className="p-4 rounded-lg" style={{ background: 'rgba(16, 185, 129, 0.1)' }}>
-                            <p className="text-sm text-muted">Total</p>
-                            <p className="text-2xl font-bold" style={{ color: '#10b981' }}>
-                                {formatCurrency(selectedPO.total)}
-                            </p>
-                            <p className="text-sm text-muted">{selectedPO.items_count} items</p>
-                        </div>
-                        {selectedPO.notes && (
-                            <div className="p-3 rounded-lg" style={{ background: 'var(--bg-tertiary)' }}>
-                                <p className="text-sm text-muted">Catatan</p>
-                                <p>{selectedPO.notes}</p>
-                            </div>
-                        )}
-                        <div className="flex justify-end gap-2 pt-4">
-                            {selectedPO.status === 'pending' && (
-                                <Button onClick={() => { handleStatusUpdate(selectedPO.id, 'ordered'); setSelectedPO(null); }}>
-                                    <Truck size={16} /> Tandai Dipesan
-                                </Button>
+                            {selected.created_by && (
+                                <div>
+                                    <dt>Dibuat oleh</dt>
+                                    <dd>{selected.created_by}</dd>
+                                </div>
                             )}
-                            {selectedPO.status === 'ordered' && (
-                                <Button onClick={() => { handleReceive(selectedPO.id); setSelectedPO(null); }}>
-                                    <Check size={16} /> Terima Barang
-                                </Button>
-                            )}
-                            <Button variant="secondary" onClick={() => setSelectedPO(null)}>
-                                Tutup
-                            </Button>
+                        </dl>
+
+                        <h4 className="po-section">Item ({selected.items.length})</h4>
+                        <ul className="po-lines">
+                            {selected.items.map((l) => (
+                                <li key={l.id}>
+                                    <div>
+                                        <strong>{l.product_name}</strong>
+                                        <small>
+                                            {formatNumber(l.quantity)} {l.unit ?? ''} × {formatCurrency(l.unit_price)}
+                                            {selected.status === 'received' ? ' • diterima penuh' : ''}
+                                        </small>
+                                    </div>
+                                    <span>{formatCurrency(l.subtotal)}</span>
+                                </li>
+                            ))}
+                        </ul>
+                        <div className="po-total">
+                            <span>Total</span>
+                            <strong>{formatCurrency(selected.total)}</strong>
                         </div>
+
+                        {selected.notes && <p className="recon-note">“{selected.notes}”</p>}
                     </div>
                 )}
+            </Drawer>
+
+            {/* ---------- Create modal ---------- */}
+            <Modal
+                isOpen={createOpen}
+                onClose={() => setCreateOpen(false)}
+                title="Buat purchase order"
+                size="xl"
+                footer={
+                    <>
+                        <div className="po-footer-total">
+                            Total <strong>{formatCurrency(total)}</strong>
+                        </div>
+                        <Button variant="secondary" onClick={() => setCreateOpen(false)}>
+                            Batal
+                        </Button>
+                        <Button onClick={submit} isLoading={form.processing} disabled={total <= 0 || !form.data.supplier_id}>
+                            Simpan PO
+                        </Button>
+                    </>
+                }
+            >
+                <form onSubmit={submit}>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <Select label="Supplier" value={form.data.supplier_id} onChange={(e) => form.setData('supplier_id', e.target.value)} error={form.errors.supplier_id} placeholder="Pilih supplier" options={suppliers.map((s) => ({ value: s.id, label: s.name }))} />
+                        <Input label="Target tiba" type="date" min={new Date().toISOString().slice(0, 10)} value={form.data.expected_date} onChange={(e) => form.setData('expected_date', e.target.value)} error={form.errors.expected_date} />
+                    </div>
+
+                    <div className="po-lines-editor">
+                        <div className="po-lines-head">
+                            <strong>Barang yang dipesan</strong>
+                            {lowStock.length > 0 && (
+                                <Button type="button" size="sm" variant="ghost" leftIcon={<Sparkles size={15} />} onClick={fillFromLowStock}>
+                                    Isi dari stok menipis
+                                </Button>
+                            )}
+                        </div>
+                        {form.data.items.map((line, i) => {
+                            const err = (form.errors as Record<string, string>)[`items.${i}.product_id`] || (form.errors as Record<string, string>)[`items.${i}.quantity`] || (form.errors as Record<string, string>)[`items.${i}.unit_price`];
+                            return (
+                                <div key={i} className="po-line">
+                                    <Select
+                                        aria-label="Produk"
+                                        value={line.product_id === '' ? '' : String(line.product_id)}
+                                        onChange={(e) => pickProduct(i, e.target.value)}
+                                        placeholder="Pilih produk"
+                                        options={products.map((p) => ({ value: p.id, label: `${p.name}${p.sku ? ` (${p.sku})` : ''}` }))}
+                                    />
+                                    <Input aria-label="Jumlah" type="number" min={1} value={line.quantity} onChange={(e) => setLine(i, { quantity: Math.max(1, parseInt(e.target.value) || 1) })} rightAddon={<span className="text-xs">{products.find((p) => p.id === line.product_id)?.unit ?? 'unit'}</span>} />
+                                    <Input aria-label="Harga satuan" type="number" min={0} value={line.unit_price} onChange={(e) => setLine(i, { unit_price: Math.max(0, Number(e.target.value) || 0) })} leftAddon={<span className="text-xs">Rp</span>} />
+                                    <span className="po-line-sub">{formatCurrency((Number(line.quantity) || 0) * (Number(line.unit_price) || 0))}</span>
+                                    <button type="button" className="icon-btn" aria-label="Hapus baris" disabled={form.data.items.length <= 1} onClick={() => form.setData('items', form.data.items.filter((_, idx) => idx !== i))} style={{ width: 36, height: 36 }}>
+                                        <Trash2 size={15} />
+                                    </button>
+                                    {err && <p className="form-error" style={{ gridColumn: '1 / -1' }}>{err}</p>}
+                                </div>
+                            );
+                        })}
+                        {form.errors.items && <p className="form-error">{form.errors.items}</p>}
+                        <Button type="button" variant="ghost" size="sm" leftIcon={<Plus size={16} />} onClick={() => form.setData('items', [...form.data.items, blankLine()])}>
+                            Tambah baris
+                        </Button>
+                    </div>
+
+                    <Textarea label="Catatan" rows={2} value={form.data.notes} onChange={(e) => form.setData('notes', e.target.value)} error={form.errors.notes} placeholder="Instruksi pengiriman, syarat pembayaran, dll." />
+                    <button type="submit" hidden />
+                </form>
             </Modal>
         </AuthenticatedLayout>
     );

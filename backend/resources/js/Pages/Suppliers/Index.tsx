@@ -1,288 +1,277 @@
-import React, { useState } from 'react';
-import { Head, router, useForm } from '@inertiajs/react';
+import React, { useMemo, useState } from 'react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardHeader, CardTitle, CardBody, Badge, Button, Input, Modal, Table, useToast } from '@/Components/ui';
-import { Building, Phone, Mail, MapPin, Plus, Edit, Trash2, ShoppingCart, DollarSign } from 'lucide-react';
+import { Avatar, Badge, Button, Card, CardBody, Dropdown, EmptyState, FilterChips, Input, Modal, PageHeader, SearchInput, Stagger, StatCard, Switch, Textarea, useConfirm } from '@/Components/ui';
+import { Building2, CircleDollarSign, Edit, FileText, Mail, MapPin, MoreVertical, Phone, Plus, ShoppingCart, Trash2, Truck } from 'lucide-react';
+import { formatCurrency, formatDate } from '@/lib/format';
 
 interface Supplier {
     id: number;
     name: string;
     contact_person: string;
     phone: string;
-    email?: string;
-    address?: string;
-    category: string;
+    email?: string | null;
+    address?: string | null;
+    category?: string | null;
     status: string;
     total_orders: number;
     total_value: number;
-    last_order?: string;
+    open_po_count: number;
+    last_order?: string | null;
 }
 
 interface SuppliersIndexProps {
     suppliers: Supplier[];
-    stats: {
-        total_suppliers: number;
-        active_suppliers: number;
-        total_orders: number;
-        total_value: number;
-    };
+    stats: { total_suppliers: number; active_suppliers: number; total_orders: number; total_value: number; open_orders: number };
 }
 
-const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-    }).format(amount);
+const isMobile = (phone: string) => /^(\+?62|0)8/.test(phone.replace(/[\s-]/g, ''));
+const whatsapp = (phone: string) => {
+    const digits = phone.replace(/\D/g, '');
+    return `https://wa.me/${digits.startsWith('0') ? `62${digits.slice(1)}` : digits}`;
 };
 
 export default function SuppliersIndex({ suppliers, stats }: SuppliersIndexProps) {
-    const [isModalOpen, setIsModalOpen] = useState(false);
-    const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
+    const confirm = useConfirm();
+    const [search, setSearch] = useState('');
+    const [filter, setFilter] = useState('');
+    const [modalOpen, setModalOpen] = useState(false);
+    const [editing, setEditing] = useState<Supplier | null>(null);
+    const form = useForm({ name: '', contact_person: '', phone: '', email: '', address: '', category: '', status: 'active' });
 
-    const { data, setData, post, put, processing, reset } = useForm({
-        name: '',
-        contact_person: '',
-        phone: '',
-        email: '',
-        address: '',
-        category: '',
-    });
+    const categories = useMemo(() => [...new Set(suppliers.map((s) => s.category).filter(Boolean) as string[])], [suppliers]);
 
-    const openCreateModal = () => {
-        setEditingSupplier(null);
-        reset();
-        setIsModalOpen(true);
-    };
-
-    const openEditModal = (supplier: Supplier) => {
-        setEditingSupplier(supplier);
-        setData({
-            name: supplier.name,
-            contact_person: supplier.contact_person,
-            phone: supplier.phone,
-            email: supplier.email || '',
-            address: supplier.address || '',
-            category: supplier.category,
+    const visible = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        return suppliers.filter((s) => {
+            if (filter === 'active' && s.status !== 'active') return false;
+            if (filter === 'inactive' && s.status === 'active') return false;
+            if (filter.startsWith('cat:') && s.category !== filter.slice(4)) return false;
+            return !q || [s.name, s.contact_person, s.phone, s.category ?? ''].some((v) => v.toLowerCase().includes(q));
         });
-        setIsModalOpen(true);
+    }, [suppliers, search, filter]);
+
+    const openCreate = () => {
+        setEditing(null);
+        form.reset();
+        form.clearErrors();
+        setModalOpen(true);
     };
 
-    const toast = useToast();
+    const openEdit = (s: Supplier) => {
+        setEditing(s);
+        form.clearErrors();
+        form.setData({ name: s.name, contact_person: s.contact_person, phone: s.phone, email: s.email ?? '', address: s.address ?? '', category: s.category ?? '', status: s.status === 'active' ? 'active' : 'inactive' });
+        setModalOpen(true);
+    };
 
-    const handleSubmit = (e: React.FormEvent) => {
+    const submit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (editingSupplier) {
-            put(`/suppliers/${editingSupplier.id}`, {
-                onSuccess: () => {
-                    setIsModalOpen(false);
-                    reset();
-                    toast.success('Supplier berhasil diperbarui');
-                },
-                onError: () => toast.error('Gagal memperbarui supplier'),
-            });
-        } else {
-            post('/suppliers', {
-                onSuccess: () => {
-                    setIsModalOpen(false);
-                    reset();
-                    toast.success('Supplier berhasil ditambahkan');
-                },
-                onError: () => toast.error('Gagal menambahkan supplier'),
-            });
-        }
+        const options = {
+            preserveScroll: true,
+            onSuccess: () => {
+                setModalOpen(false);
+                setEditing(null);
+            },
+        };
+        if (editing) form.put(`/suppliers/${editing.id}`, options);
+        else form.post('/suppliers', options);
     };
 
-    const columns = [
-        {
-            key: 'name',
-            header: 'Supplier',
-            render: (s: Supplier) => (
-                <div className="flex items-center gap-3">
-                    <div style={{
-                        width: '40px',
-                        height: '40px',
-                        background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                        borderRadius: '10px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        color: 'white',
-                        fontWeight: 'bold'
-                    }}>
-                        {s.name.charAt(0)}
-                    </div>
-                    <div>
-                        <p className="font-medium">{s.name}</p>
-                        <p className="text-xs text-muted">{s.contact_person}</p>
-                    </div>
-                </div>
-            ),
-        },
-        {
-            key: 'contact',
-            header: 'Kontak',
-            render: (s: Supplier) => (
-                <div className="text-sm">
-                    <p className="flex items-center gap-1"><Phone size={12} /> {s.phone}</p>
-                    {s.email && <p className="flex items-center gap-1 text-muted"><Mail size={12} /> {s.email}</p>}
-                </div>
-            ),
-        },
-        {
-            key: 'category',
-            header: 'Kategori',
-            render: (s: Supplier) => <Badge variant="neutral">{s.category}</Badge>,
-        },
-        {
-            key: 'orders',
-            header: 'Total Order',
-            render: (s: Supplier) => (
-                <div>
-                    <p className="font-medium">{s.total_orders}x</p>
-                    <p className="text-xs text-muted">{formatCurrency(s.total_value)}</p>
-                </div>
-            ),
-        },
-        {
-            key: 'status',
-            header: 'Status',
-            render: (s: Supplier) => (
-                <Badge variant={s.status === 'active' ? 'success' : 'neutral'}>
-                    {s.status === 'active' ? 'Aktif' : 'Nonaktif'}
-                </Badge>
-            ),
-        },
-        {
-            key: 'actions',
-            header: '',
-            className: 'text-right',
-            render: (s: Supplier) => (
-                <div className="flex items-center justify-end gap-2">
-                    <Button variant="ghost" size="sm" onClick={() => openEditModal(s)}>
-                        <Edit size={16} />
-                    </Button>
-                    <Button variant="ghost" size="sm" onClick={() => router.delete(`/suppliers/${s.id}`)}>
-                        <Trash2 size={16} style={{ color: '#ef4444' }} />
-                    </Button>
-                </div>
-            ),
-        },
-    ];
+    const toggleStatus = (s: Supplier) => router.put(`/suppliers/${s.id}`, { name: s.name, contact_person: s.contact_person, phone: s.phone, status: s.status === 'active' ? 'inactive' : 'active' }, { preserveScroll: true });
+
+    const remove = async (s: Supplier) => {
+        const ok = await confirm({
+            title: `Hapus ${s.name}?`,
+            message: s.open_po_count > 0 ? 'Supplier masih punya PO berjalan, sistem akan menolak penghapusan.' : 'Data supplier akan dihapus permanen.',
+            confirmText: 'Ya, hapus',
+        });
+        if (ok) router.delete(`/suppliers/${s.id}`, { preserveScroll: true });
+    };
 
     return (
         <AuthenticatedLayout
-            title="Suppliers"
+            title="Supplier"
             header={
-                <div className="flex justify-between items-center">
-                    <div>
-                        <h1 className="page-title">Suppliers</h1>
-                        <p className="page-subtitle">Kelola supplier dan vendor</p>
-                    </div>
-                    <Button leftIcon={<Plus size={18} />} onClick={openCreateModal}>
-                        Tambah Supplier
-                    </Button>
-                </div>
+                <PageHeader
+                    icon={<Truck size={24} />}
+                    title="Supplier"
+                    subtitle="Pemasok bahan dan barang"
+                    actions={
+                        <>
+                            <Link href="/purchase-orders">
+                                <Button variant="secondary" leftIcon={<FileText size={18} />}>
+                                    Purchase order
+                                </Button>
+                            </Link>
+                            <Button leftIcon={<Plus size={18} />} onClick={openCreate}>
+                                Tambah supplier
+                            </Button>
+                        </>
+                    }
+                />
             }
         >
-            <Head title="Suppliers" />
+            <Head title="Supplier" />
 
-            {/* Stats */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
-                <Card>
-                    <CardBody className="text-center p-4">
-                        <Building size={24} style={{ color: '#6366f1', margin: '0 auto' }} />
-                        <p className="text-2xl font-bold mt-2">{stats.total_suppliers}</p>
-                        <p className="text-sm text-muted">Total Supplier</p>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody className="text-center p-4">
-                        <Building size={24} style={{ color: '#10b981', margin: '0 auto' }} />
-                        <p className="text-2xl font-bold mt-2">{stats.active_suppliers}</p>
-                        <p className="text-sm text-muted">Supplier Aktif</p>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody className="text-center p-4">
-                        <ShoppingCart size={24} style={{ color: '#f59e0b', margin: '0 auto' }} />
-                        <p className="text-2xl font-bold mt-2">{stats.total_orders}</p>
-                        <p className="text-sm text-muted">Total Order</p>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody className="text-center p-4">
-                        <DollarSign size={24} style={{ color: '#8b5cf6', margin: '0 auto' }} />
-                        <p className="text-2xl font-bold mt-2">{formatCurrency(stats.total_value)}</p>
-                        <p className="text-sm text-muted">Total Nilai</p>
-                    </CardBody>
-                </Card>
-            </div>
+            <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                <StatCard label="Supplier" count={stats.total_suppliers} icon={<Building2 size={22} />} iconColor="primary" hint={`${stats.active_suppliers} aktif`} />
+                <StatCard label="PO berjalan" count={stats.open_orders} icon={<Truck size={22} />} iconColor="warning" hint="menunggu / dipesan" />
+                <StatCard label="Total PO" count={stats.total_orders} icon={<ShoppingCart size={22} />} iconColor="success" hint="tidak termasuk batal" />
+                <StatCard label="Nilai pembelian" count={stats.total_value} format={formatCurrency} icon={<CircleDollarSign size={22} />} iconColor="primary" hint="PO yang sudah diterima" />
+            </Stagger>
 
-            {/* Table */}
-            <Card>
+            <Card className="mb-6">
                 <CardBody>
-                    <Table
-                        columns={columns}
-                        data={suppliers}
-                        keyExtractor={(s) => s.id}
-                        emptyMessage="Belum ada supplier"
-                    />
+                    <div className="flex items-center justify-between gap-4 flex-wrap">
+                        <div style={{ flex: '1 1 260px', maxWidth: 420 }}>
+                            <SearchInput placeholder="Cari nama, kontak, atau telepon…" value={search} onChange={(e) => setSearch(e.target.value)} onClear={() => setSearch('')} />
+                        </div>
+                        <FilterChips
+                            value={filter}
+                            onChange={setFilter}
+                            options={[
+                                { value: '', label: 'Semua', count: suppliers.length },
+                                { value: 'active', label: 'Aktif' },
+                                { value: 'inactive', label: 'Nonaktif' },
+                                ...categories.map((c) => ({ value: `cat:${c}`, label: c })),
+                            ]}
+                        />
+                    </div>
                 </CardBody>
             </Card>
 
-            {/* Modal */}
+            {visible.length === 0 ? (
+                <Card>
+                    <EmptyState
+                        icon={<Truck size={30} />}
+                        title={suppliers.length === 0 ? 'Belum ada supplier' : 'Tidak ada supplier yang cocok'}
+                        description="Catat pemasok agar pembelian stok lebih terorganisir."
+                        action={
+                            <Button leftIcon={<Plus size={18} />} onClick={openCreate}>
+                                Tambah supplier
+                            </Button>
+                        }
+                    />
+                </Card>
+            ) : (
+                <Stagger className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5" variant="scale" step={45}>
+                    {visible.map((s) => (
+                        <Card key={s.id} hover className={s.status !== 'active' ? 'sup-card is-inactive' : 'sup-card'}>
+                            <CardBody>
+                                <div className="sup-head">
+                                    <Avatar fallback={s.name} size="lg" />
+                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                        <h3>{s.name}</h3>
+                                        <small>
+                                            {s.contact_person}
+                                            {s.category ? ` • ${s.category}` : ''}
+                                        </small>
+                                    </div>
+                                    <Dropdown
+                                        trigger={
+                                            <span className="icon-btn" style={{ width: 34, height: 34 }} aria-label={`Menu ${s.name}`}>
+                                                <MoreVertical size={16} />
+                                            </span>
+                                        }
+                                        items={[
+                                            { label: 'Ubah', icon: <Edit size={16} />, onClick: () => openEdit(s) },
+                                            { label: 'Hapus', icon: <Trash2 size={16} />, onClick: () => remove(s), variant: 'danger' as const, divider: true },
+                                        ]}
+                                    />
+                                </div>
+
+                                <ul className="sup-contact">
+                                    <li>
+                                        <Phone size={14} />
+                                        <a href={`tel:${s.phone}`}>{s.phone}</a>
+                                        {isMobile(s.phone) && (
+                                            <a href={whatsapp(s.phone)} target="_blank" rel="noreferrer" className="sup-wa">
+                                                WhatsApp
+                                            </a>
+                                        )}
+                                    </li>
+                                    {s.email && (
+                                        <li>
+                                            <Mail size={14} />
+                                            <a href={`mailto:${s.email}`}>{s.email}</a>
+                                        </li>
+                                    )}
+                                    {s.address && (
+                                        <li>
+                                            <MapPin size={14} />
+                                            <span>{s.address}</span>
+                                        </li>
+                                    )}
+                                </ul>
+
+                                <div className="sup-stats">
+                                    <div>
+                                        <small>PO</small>
+                                        <strong>{s.total_orders}</strong>
+                                    </div>
+                                    <div>
+                                        <small>Nilai diterima</small>
+                                        <strong>{formatCurrency(s.total_value)}</strong>
+                                    </div>
+                                    <div>
+                                        <small>Terakhir</small>
+                                        <strong>{s.last_order ? formatDate(s.last_order, { day: 'numeric', month: 'short' }) : '—'}</strong>
+                                    </div>
+                                </div>
+
+                                <div className="sup-foot">
+                                    {s.open_po_count > 0 ? (
+                                        <Badge variant="warning" dot>
+                                            {s.open_po_count} PO berjalan
+                                        </Badge>
+                                    ) : (
+                                        <span className="text-xs text-muted">Tidak ada PO berjalan</span>
+                                    )}
+                                    <Switch checked={s.status === 'active'} onChange={() => toggleStatus(s)} label={s.status === 'active' ? 'Aktif' : 'Nonaktif'} />
+                                </div>
+                            </CardBody>
+                        </Card>
+                    ))}
+                </Stagger>
+            )}
+
             <Modal
-                isOpen={isModalOpen}
-                onClose={() => setIsModalOpen(false)}
-                title={editingSupplier ? 'Edit Supplier' : 'Tambah Supplier'}
-            >
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <Input
-                        label="Nama Supplier"
-                        value={data.name}
-                        onChange={(e) => setData('name', e.target.value)}
-                        required
-                    />
-                    <Input
-                        label="Contact Person"
-                        value={data.contact_person}
-                        onChange={(e) => setData('contact_person', e.target.value)}
-                        required
-                    />
-                    <div className="grid grid-cols-2 gap-4">
-                        <Input
-                            label="Telepon"
-                            value={data.phone}
-                            onChange={(e) => setData('phone', e.target.value)}
-                            required
-                        />
-                        <Input
-                            label="Email"
-                            type="email"
-                            value={data.email}
-                            onChange={(e) => setData('email', e.target.value)}
-                        />
-                    </div>
-                    <Input
-                        label="Alamat"
-                        value={data.address}
-                        onChange={(e) => setData('address', e.target.value)}
-                    />
-                    <Input
-                        label="Kategori"
-                        value={data.category}
-                        onChange={(e) => setData('category', e.target.value)}
-                        placeholder="Bahan Baku, Packaging, dll"
-                    />
-                    <div className="flex justify-end gap-3 pt-4">
-                        <Button variant="secondary" type="button" onClick={() => setIsModalOpen(false)}>
+                isOpen={modalOpen}
+                onClose={() => setModalOpen(false)}
+                title={editing ? 'Ubah supplier' : 'Tambah supplier'}
+                size="md"
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setModalOpen(false)}>
                             Batal
                         </Button>
-                        <Button type="submit" isLoading={processing}>
-                            {editingSupplier ? 'Simpan' : 'Tambah'}
+                        <Button onClick={submit} isLoading={form.processing}>
+                            {editing ? 'Simpan perubahan' : 'Tambah'}
                         </Button>
+                    </>
+                }
+            >
+                <form onSubmit={submit}>
+                    <Input label="Nama supplier" value={form.data.name} onChange={(e) => form.setData('name', e.target.value)} error={form.errors.name} placeholder="mis. PT Sumber Pangan" autoFocus />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <Input label="Nama kontak" value={form.data.contact_person} onChange={(e) => form.setData('contact_person', e.target.value)} error={form.errors.contact_person} />
+                        <Input label="Telepon" type="tel" inputMode="tel" value={form.data.phone} onChange={(e) => form.setData('phone', e.target.value)} error={form.errors.phone} placeholder="08xxxxxxxxxx" />
                     </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <Input label="Email" type="email" value={form.data.email} onChange={(e) => form.setData('email', e.target.value)} error={form.errors.email} />
+                        <div>
+                            <Input label="Kategori" list="supplier-categories" value={form.data.category} onChange={(e) => form.setData('category', e.target.value)} error={form.errors.category} placeholder="mis. Daging & Ayam" />
+                            <datalist id="supplier-categories">
+                                {categories.map((c) => (
+                                    <option key={c} value={c} />
+                                ))}
+                            </datalist>
+                        </div>
+                    </div>
+                    <Textarea label="Alamat" rows={2} value={form.data.address} onChange={(e) => form.setData('address', e.target.value)} error={form.errors.address} />
+                    {editing && <Switch checked={form.data.status === 'active'} onChange={(v) => form.setData('status', v ? 'active' : 'inactive')} label="Supplier aktif" description="Supplier nonaktif tidak muncul saat membuat PO." />}
+                    <button type="submit" hidden />
                 </form>
             </Modal>
         </AuthenticatedLayout>

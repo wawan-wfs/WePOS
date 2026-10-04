@@ -16,21 +16,31 @@ class SupplierController extends Controller
     {
         $user = $request->user();
 
+        // Aggregates come straight from the purchase orders (the stored columns only refresh on receiving)
         $suppliers = Supplier::where('store_id', $user->store_id)
+            ->withCount([
+                'purchaseOrders as po_count' => fn ($q) => $q->where('status', '!=', 'cancelled'),
+                'purchaseOrders as open_po_count' => fn ($q) => $q->whereIn('status', ['pending', 'ordered', 'partial']),
+            ])
+            ->withSum(['purchaseOrders as po_value' => fn ($q) => $q->where('status', 'received')], 'total')
+            ->withMax('purchaseOrders as last_po_date', 'order_date')
             ->orderBy('name')
-            ->get();
+            ->get()
+            ->map(function ($s) {
+                $s->status = $s->status ?: ($s->is_active ? 'active' : 'inactive');
+                $s->total_orders = (int) $s->po_count;
+                $s->total_value = (float) ($s->po_value ?? 0);
+                $s->last_order = $s->last_po_date;
 
-        $suppliers = $suppliers->map(function ($s) {
-            $s->status = $s->status ?: ($s->is_active ? 'active' : 'inactive');
-
-            return $s;
-        });
+                return $s;
+            });
 
         $stats = [
             'total_suppliers' => $suppliers->count(),
             'active_suppliers' => $suppliers->where('status', 'active')->count(),
-            'total_orders' => $suppliers->sum('total_orders'),
-            'total_value' => $suppliers->sum('total_value'),
+            'total_orders' => (int) $suppliers->sum('total_orders'),
+            'total_value' => (float) $suppliers->sum('total_value'),
+            'open_orders' => (int) $suppliers->sum('open_po_count'),
         ];
 
         return Inertia::render('Suppliers/Index', [
