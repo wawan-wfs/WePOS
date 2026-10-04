@@ -6,6 +6,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
+    <script>
+        // Apply the saved theme before first paint (no dark→light flash)
+        (function () {
+            try {
+                var t = localStorage.getItem('wepos-theme');
+                if (t !== 'dark' && t !== 'light') {
+                    t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+                }
+                document.documentElement.setAttribute('data-theme', t);
+                document.documentElement.style.colorScheme = t;
+            } catch (e) { document.documentElement.setAttribute('data-theme', 'dark'); }
+        })();
+    </script>
+
     <title inertia>{{ config('app.name', 'WePOS Solo') }}</title>
 
     <!-- Favicon -->
@@ -18,7 +32,7 @@
 
     <!-- Scripts -->
     @viteReactRefresh
-    @vite(['resources/css/app.css', 'resources/js/app.tsx'])
+    @vite(['resources/js/app.tsx'])
     @inertiaHead
 </head>
 

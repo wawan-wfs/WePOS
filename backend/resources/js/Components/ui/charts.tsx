@@ -126,7 +126,7 @@ export const AreaChart: React.FC<AreaChartProps> = ({
     const [len, setLen] = React.useState(1200);
     const [hover, setHover] = React.useState<number | null>(null);
 
-    const pad = { top: 14, right: 14, bottom: 30, left: 46 };
+    const pad = { top: 14, right: 14, bottom: 30, left: 64 };
     const innerW = Math.max(10, width - pad.left - pad.right);
     const innerH = height - pad.top - pad.bottom;
     const max = niceMax(Math.max(0, ...data.map((d) => d.value)));

@@ -30,7 +30,6 @@ export const AnimatedNumber: React.FC<AnimatedNumberProps> = ({ value, format = 
    ============================================ */
 interface StaggerProps extends React.HTMLAttributes<HTMLDivElement> {
     variant?: 'up' | 'scale' | 'left';
-    as?: 'div' | 'ul' | 'section' | 'tbody';
     step?: number;
 }
 

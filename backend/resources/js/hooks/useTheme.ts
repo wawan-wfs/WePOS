@@ -1,35 +1,66 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
-type Theme = 'dark' | 'light';
+export type Theme = 'dark' | 'light';
 
-export function useTheme() {
-    const [theme, setTheme] = useState<Theme>(() => {
-        // Check localStorage first
-        if (typeof window !== 'undefined') {
-            const saved = localStorage.getItem('wepos-theme') as Theme;
-            if (saved) return saved;
+const STORAGE_KEY = 'wepos-theme';
+const listeners = new Set<() => void>();
 
-            // Check system preference
-            if (window.matchMedia('(prefers-color-scheme: light)').matches) {
-                return 'light';
-            }
-        }
-        return 'dark';
-    });
+function readInitial(): Theme {
+    if (typeof window === 'undefined') return 'dark';
+    try {
+        const saved = window.localStorage.getItem(STORAGE_KEY) as Theme | null;
+        if (saved === 'dark' || saved === 'light') return saved;
+        if (window.matchMedia?.('(prefers-color-scheme: light)').matches) return 'light';
+    } catch {
+        /* storage blocked */
+    }
+    return 'dark';
+}
 
-    useEffect(() => {
-        // Apply theme to document
+let current: Theme = readInitial();
+
+function apply(theme: Theme) {
+    if (typeof document !== 'undefined') {
         document.documentElement.setAttribute('data-theme', theme);
-        localStorage.setItem('wepos-theme', theme);
-    }, [theme]);
+        document.documentElement.style.colorScheme = theme;
+    }
+}
 
-    const toggleTheme = useCallback(() => {
-        setTheme(prev => prev === 'dark' ? 'light' : 'dark');
-    }, []);
+apply(current);
 
-    const setThemeValue = useCallback((newTheme: Theme) => {
-        setTheme(newTheme);
-    }, []);
+function setTheme(next: Theme) {
+    if (next === current) return;
+    current = next;
+    try {
+        window.localStorage.setItem(STORAGE_KEY, next);
+    } catch {
+        /* ignore */
+    }
+    apply(next);
+    listeners.forEach((l) => l());
+}
+
+function subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+}
+
+// Keep tabs in sync
+if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (e) => {
+        if (e.key === STORAGE_KEY && (e.newValue === 'dark' || e.newValue === 'light')) setTheme(e.newValue);
+    });
+}
+
+/**
+ * Shared theme state (one source of truth for every component) persisted in localStorage.
+ * The initial value is also applied by the inline script in app.blade.php to avoid a flash.
+ */
+export function useTheme() {
+    const theme = useSyncExternalStore(subscribe, () => current, () => 'dark' as Theme);
+
+    const toggleTheme = useCallback(() => setTheme(current === 'dark' ? 'light' : 'dark'), []);
+    const setThemeValue = useCallback((t: Theme) => setTheme(t), []);
 
     return { theme, toggleTheme, setTheme: setThemeValue, isDark: theme === 'dark' };
 }

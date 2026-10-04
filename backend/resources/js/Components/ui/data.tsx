@@ -52,6 +52,7 @@ interface StatCardProps {
     sparkline?: number[];
     hint?: React.ReactNode;
     className?: string;
+    style?: React.CSSProperties;
 }
 
 export const StatCard: React.FC<StatCardProps> = ({
@@ -65,6 +66,7 @@ export const StatCard: React.FC<StatCardProps> = ({
     sparkline,
     hint,
     className,
+    style,
 }) => {
     const iconColors = {
         primary: 'stat-icon-primary',
@@ -82,25 +84,27 @@ export const StatCard: React.FC<StatCardProps> = ({
     const ChangeIcon = change?.type === 'up' ? ArrowUpRight : change?.type === 'down' ? ArrowDownRight : Minus;
 
     return (
-        <div className={cn('stat-card', className)}>
-            {icon && <div className={cn('stat-icon', iconColors[iconColor])}>{icon}</div>}
-            <div className="stat-content">
-                <p className="stat-label">{label}</p>
-                <p className="stat-value">
-                    {typeof count === 'number' ? <AnimatedNumber value={count} format={format} /> : value}
-                </p>
-                {change && (
-                    <span className={cn('stat-change', change.type === 'up' ? 'stat-change-up' : change.type === 'down' ? 'stat-change-down' : 'stat-change-flat')}>
-                        <ChangeIcon size={12} />
-                        {Math.abs(change.value).toFixed(1)}%
-                        {change.suffix && <span className="stat-change-suffix">{change.suffix}</span>}
-                    </span>
-                )}
-                {hint && <p className="stat-hint">{hint}</p>}
+        <div className={cn('stat-card', className)} style={style}>
+            <div className="stat-top">
+                {icon && <div className={cn('stat-icon', iconColors[iconColor])}>{icon}</div>}
+                <div className="stat-content">
+                    <p className="stat-label">{label}</p>
+                    <p className="stat-value">{typeof count === 'number' ? <AnimatedNumber value={count} format={format} /> : value}</p>
+                </div>
             </div>
-            {sparkline && sparkline.length > 1 && (
-                <div className="stat-spark">
-                    <Sparkline data={sparkline} color={sparkColors[iconColor]} width={84} height={34} />
+            {(change || hint || (sparkline && sparkline.length > 1)) && (
+                <div className="stat-foot">
+                    <div className="stat-foot-left">
+                        {change && (
+                            <span className={cn('stat-change', change.type === 'up' ? 'stat-change-up' : change.type === 'down' ? 'stat-change-down' : 'stat-change-flat')}>
+                                <ChangeIcon size={12} />
+                                {Math.abs(change.value).toFixed(1)}%
+                                {change.suffix && <span className="stat-change-suffix">{change.suffix}</span>}
+                            </span>
+                        )}
+                        {hint && <p className="stat-hint">{hint}</p>}
+                    </div>
+                    {sparkline && sparkline.length > 1 && <Sparkline data={sparkline} color={sparkColors[iconColor]} width={96} height={30} />}
                 </div>
             )}
         </div>
@@ -282,9 +286,11 @@ interface TabsProps {
     value?: string;
     onChange?: (tabId: string) => void;
     className?: string;
+    /** `line` = underline tabs (default), `pill` = compact segmented control */
+    variant?: 'line' | 'pill';
 }
 
-export const Tabs: React.FC<TabsProps> = ({ tabs, defaultTab, value, onChange, className }) => {
+export const Tabs: React.FC<TabsProps> = ({ tabs, defaultTab, value, onChange, className, variant = 'line' }) => {
     const [internal, setInternal] = React.useState(defaultTab || tabs[0]?.id);
     const active = value ?? internal;
     const listRef = React.useRef<HTMLDivElement>(null);
@@ -310,7 +316,7 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, defaultTab, value, onChange, c
 
     return (
         <div className={className}>
-            <div className="tabs" role="tablist" ref={listRef}>
+            <div className={cn('tabs', variant === 'pill' && 'tabs-pill')} role="tablist" ref={listRef}>
                 {tabs.map((tab) => (
                     <button
                         key={tab.id}
@@ -377,3 +383,51 @@ export const IconTile: React.FC<{
         {children}
     </div>
 );
+
+/* ============================================
+   Segmented — compact single-choice control with a sliding thumb
+   ============================================ */
+interface SegmentedProps<T extends string> {
+    options: Array<{ value: T; label: React.ReactNode; icon?: React.ReactNode }>;
+    value: T;
+    onChange: (value: T) => void;
+    className?: string;
+    size?: 'sm' | 'md';
+    fullWidth?: boolean;
+}
+
+export function Segmented<T extends string>({ options, value, onChange, className, size = 'md', fullWidth = true }: SegmentedProps<T>) {
+    const ref = React.useRef<HTMLDivElement>(null);
+    const [thumb, setThumb] = React.useState<{ left: number; width: number } | null>(null);
+
+    const measure = React.useCallback(() => {
+        const el = ref.current?.querySelector<HTMLElement>(`[data-value="${CSS.escape(String(value))}"]`);
+        if (el) setThumb({ left: el.offsetLeft, width: el.offsetWidth });
+    }, [value]);
+
+    React.useLayoutEffect(() => {
+        measure();
+        window.addEventListener('resize', measure);
+        return () => window.removeEventListener('resize', measure);
+    }, [measure, options.length]);
+
+    return (
+        <div ref={ref} role="radiogroup" className={cn('segmented', `segmented-${size}`, fullWidth && 'is-full', className)}>
+            {thumb && <span className="segmented-thumb" style={{ transform: `translateX(${thumb.left}px)`, width: thumb.width }} />}
+            {options.map((o) => (
+                <button
+                    key={o.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={o.value === value}
+                    data-value={o.value}
+                    className={cn('segmented-item', o.value === value && 'is-active')}
+                    onClick={() => onChange(o.value)}
+                >
+                    {o.icon}
+                    {o.label}
+                </button>
+            ))}
+        </div>
+    );
+}

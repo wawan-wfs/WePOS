@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Notification;
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\Product;
 use App\Models\Shift;
 use App\Support\SqlDate;
@@ -23,7 +24,8 @@ class DashboardController extends Controller
         $revenueOn = fn ($date) => Order::where('store_id', $storeId)->revenue()->whereDate('created_at', $date);
 
         $today = $revenueOn(today());
-        $yesterday = $revenueOn(today()->subDay());
+        // Compare like with like: yesterday only up to this time of day
+        $yesterday = $revenueOn(today()->subDay())->where('created_at', '<=', now()->subDay());
 
         $revenueToday = (float) (clone $today)->sum('total');
         $transactionsToday = (clone $today)->count();
@@ -89,11 +91,19 @@ class DashboardController extends Controller
             ];
         }
 
+        // Payment methods taken today (Payment.amount is net of change)
+        $paymentsToday = Payment::whereHas('order', fn ($q) => $q->where('store_id', $storeId)->revenue()->whereDate('created_at', today()))
+            ->select('payment_method', DB::raw('SUM(amount) as total'), DB::raw('COUNT(*) as count'))
+            ->groupBy('payment_method')
+            ->orderByDesc('total')
+            ->get()
+            ->map(fn ($p) => ['method' => $p->payment_method, 'total' => (float) $p->total, 'count' => (int) $p->count]);
+
         // Recent orders
         $recentOrders = Order::where('store_id', $storeId)
             ->with(['customer:id,name', 'user:id,name'])
             ->orderBy('created_at', 'desc')
-            ->limit(6)
+            ->limit(8)
             ->get()
             ->map(fn ($order) => [
                 'id' => $order->id,
@@ -172,6 +182,7 @@ class DashboardController extends Controller
             'weekly' => $weekly,
             'hourly' => $hourly,
             'live' => $live,
+            'payments_today' => $paymentsToday,
             'recent_orders' => $recentOrders,
             'top_products' => $topProducts,
             'low_stock_alerts' => $lowStockAlerts,

@@ -1,5 +1,5 @@
-import React from 'react';
-import { Head, Link } from '@inertiajs/react';
+import React, { useState } from 'react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import {
     StatCard,
@@ -9,7 +9,16 @@ import {
     CardBody,
     Badge,
     Button,
-    Progress
+    Progress,
+    PageHeader,
+    Tabs,
+    AreaChart,
+    BarChart,
+    BarRow,
+    EmptyState,
+    AnimatedNumber,
+    Stagger,
+    cn,
 } from '@/Components/ui';
 import {
     DollarSign,
@@ -20,369 +29,457 @@ import {
     AlertTriangle,
     ArrowRight,
     Clock,
-    CheckCircle2
+    ChefHat,
+    BellRing,
+    Hourglass,
+    FileBarChart,
+    ClipboardCheck,
+    Plus,
+    Receipt,
 } from 'lucide-react';
+import { formatCurrency, formatCurrencyCompact, formatTime, greeting, orderStatusMeta, paymentMethodLabel, percentChange, timeAgo } from '@/lib/format';
+import { can } from '@/lib/navigation';
+import type { PageProps } from '@/types';
 
 interface DashboardProps {
-    stats?: {
-        revenue_today: number;
-        transactions_today: number;
-        avg_order_value: number;
-        customers_today: number;
+    stats: { revenue_today: number; transactions_today: number; avg_order_value: number; customers_today: number };
+    previous: { revenue: number; transactions: number; avg_order_value: number; customers: number };
+    weekly: Array<{ date: string; label: string; revenue: number; orders: number }>;
+    hourly: Array<{ hour: string; revenue: number; orders: number }>;
+    live: {
+        kitchen_queue: number;
+        ready_orders: number;
+        unpaid_orders: number;
+        unread_notifications: number;
+        low_stock: number;
+        shift: { id: number; opened_at: string; opening_cash: number; sales: number; orders: number } | null;
     };
-    recent_orders?: Array<{
+    recent_orders: Array<{
         id: number;
         order_number: string;
         customer_name: string;
         total: number;
         status: string;
+        payment_status: string;
+        order_type: string;
         created_at: string;
     }>;
-    top_products?: Array<{
-        id: number;
-        name: string;
-        sold: number;
-        revenue: number;
-    }>;
-    low_stock_alerts?: Array<{
-        id: number;
-        name: string;
-        stock: number;
-        threshold: number;
-    }>;
+    payments_today: Array<{ method: string; total: number; count: number }>;
+    top_products: Array<{ id: number; name: string; sold: number; revenue: number }>;
+    low_stock_alerts: Array<{ id: number; name: string; stock: number; threshold: number; unit?: string }>;
 }
 
-// Helper function to format currency
-const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 0,
-    }).format(amount);
-};
+const payColors = ['#10b981', '#6366f1', '#f59e0b', '#ec4899', '#3b82f6'];
 
-// Helper function to format time
-const formatTime = (dateString: string) => {
-    const date = new Date(dateString);
-    return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-};
+function delta(current: number, previous: number) {
+    const pct = percentChange(current, previous);
+    if (pct === null) return null;
+    if (Math.abs(pct) < 0.05) return { value: 0, type: 'flat' as const, suffix: 'vs kemarin' };
+    return { value: pct, type: pct > 0 ? ('up' as const) : ('down' as const), suffix: 'vs kemarin' };
+}
 
-export default function Dashboard({
-    stats = {
-        revenue_today: 2450000,
-        transactions_today: 47,
-        avg_order_value: 52128,
-        customers_today: 35
-    },
-    recent_orders = [
-        { id: 1, order_number: 'ORD-001', customer_name: 'John Doe', total: 125000, status: 'completed', created_at: new Date().toISOString() },
-        { id: 2, order_number: 'ORD-002', customer_name: 'Jane Smith', total: 85000, status: 'processing', created_at: new Date().toISOString() },
-        { id: 3, order_number: 'ORD-003', customer_name: 'Bob Wilson', total: 210000, status: 'pending', created_at: new Date().toISOString() },
-        { id: 4, order_number: 'ORD-004', customer_name: 'Alice Brown', total: 55000, status: 'completed', created_at: new Date().toISOString() },
-        { id: 5, order_number: 'ORD-005', customer_name: 'Charlie Davis', total: 175000, status: 'ready', created_at: new Date().toISOString() },
-    ],
-    top_products = [
-        { id: 1, name: 'Nasi Goreng Special', sold: 45, revenue: 675000 },
-        { id: 2, name: 'Es Teh Manis', sold: 82, revenue: 410000 },
-        { id: 3, name: 'Ayam Geprek', sold: 38, revenue: 570000 },
-        { id: 4, name: 'Mie Goreng', sold: 29, revenue: 377000 },
-        { id: 5, name: 'Kopi Susu', sold: 56, revenue: 336000 },
-    ],
-    low_stock_alerts = [
-        { id: 1, name: 'Beras Premium', stock: 5, threshold: 10 },
-        { id: 2, name: 'Minyak Goreng', stock: 3, threshold: 5 },
-        { id: 3, name: 'Gula Pasir', stock: 2, threshold: 5 },
-    ]
-}: DashboardProps) {
-    const statusColors: Record<string, 'success' | 'warning' | 'info' | 'danger' | 'neutral'> = {
-        completed: 'success',
-        processing: 'info',
-        ready: 'success',
-        pending: 'warning',
-        cancelled: 'danger',
-    };
+export default function Dashboard({ stats, previous, weekly, hourly, live, payments_today, recent_orders, top_products, low_stock_alerts }: DashboardProps) {
+    const { props } = usePage<PageProps>();
+    const user = props.auth.user;
+    const permissions = user?.permissions ?? [];
+    const firstName = (user?.name ?? '').split(' ')[0] || 'Tim';
+    const [chartTab, setChartTab] = useState('week');
 
-    const statusLabels: Record<string, string> = {
-        completed: 'Selesai',
-        processing: 'Diproses',
-        ready: 'Siap',
-        pending: 'Pending',
-        cancelled: 'Batal',
-    };
+    const weekSeries = weekly.map((d) => d.revenue);
+    const orderSeries = weekly.map((d) => d.orders);
+    const weekTotal = weekSeries.reduce((a, b) => a + b, 0);
+    const maxSold = Math.max(0, ...top_products.map((p) => p.sold));
+
+    const today = new Date();
 
     return (
         <AuthenticatedLayout
             title="Dashboard"
             header={
-                <div className="flex justify-between items-start">
-                    <div>
-                        <h1 className="page-title">Dashboard</h1>
-                        <p className="page-subtitle">
-                            Overview bisnis Anda hari ini, {new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-                        </p>
-                    </div>
-                    <Link href="/pos">
-                        <Button leftIcon={<ShoppingCart size={18} />}>
-                            Buka POS
-                        </Button>
-                    </Link>
-                </div>
+                <PageHeader
+                    title={
+                        <>
+                            {greeting()}, <span className="text-gradient">{firstName}</span>
+                        </>
+                    }
+                    subtitle={`Ringkasan bisnis hari ini — ${today.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}`}
+                    actions={
+                        <>
+                            {live.shift ? (
+                                <Link href="/shifts" className="shift-pill is-open" title="Shift aktif">
+                                    <span className="status-dot live" />
+                                    Shift aktif · {timeAgo(live.shift.opened_at).replace(' lalu', '')}
+                                </Link>
+                            ) : can(permissions, 'access_pos') ? (
+                                <Link href="/pos" className="shift-pill is-closed" title="Belum ada shift">
+                                    <span className="status-dot" />
+                                    Belum buka shift
+                                </Link>
+                            ) : null}
+                            {can(permissions, 'access_pos') && (
+                                <Link href="/pos">
+                                    <Button leftIcon={<ShoppingCart size={18} />}>Buka POS</Button>
+                                </Link>
+                            )}
+                        </>
+                    }
+                />
             }
         >
             <Head title="Dashboard" />
 
-            {/* Stats Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+            {/* KPI row */}
+            <Stagger className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
                 <StatCard
                     label="Pendapatan Hari Ini"
-                    value={formatCurrency(stats.revenue_today)}
-                    change={{ value: 12.5, type: 'up' }}
+                    count={stats.revenue_today}
+                    format={formatCurrency}
+                    change={delta(stats.revenue_today, previous.revenue)}
                     icon={<DollarSign size={24} />}
                     iconColor="success"
+                    sparkline={weekSeries}
                 />
                 <StatCard
                     label="Total Transaksi"
-                    value={stats.transactions_today.toString()}
-                    change={{ value: 8.2, type: 'up' }}
+                    count={stats.transactions_today}
+                    change={delta(stats.transactions_today, previous.transactions)}
                     icon={<ShoppingCart size={24} />}
                     iconColor="primary"
+                    sparkline={orderSeries}
                 />
                 <StatCard
                     label="Rata-rata Pesanan"
-                    value={formatCurrency(stats.avg_order_value)}
-                    change={{ value: 3.1, type: 'up' }}
+                    count={stats.avg_order_value}
+                    format={formatCurrency}
+                    change={delta(stats.avg_order_value, previous.avg_order_value)}
                     icon={<TrendingUp size={24} />}
                     iconColor="warning"
                 />
                 <StatCard
                     label="Pelanggan Hari Ini"
-                    value={stats.customers_today.toString()}
-                    change={{ value: 5.4, type: 'down' }}
+                    count={stats.customers_today}
+                    change={delta(stats.customers_today, previous.customers)}
                     icon={<Users size={24} />}
                     iconColor="danger"
                 />
-            </div>
+            </Stagger>
 
-            {/* Main Content Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Recent Orders */}
-                <Card className="lg:col-span-2">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+                {/* Revenue chart */}
+                <Card className="lg:col-span-2 anim-fade-up" style={{ animationDelay: '120ms' }}>
                     <CardHeader>
-                        <CardTitle>Pesanan Terbaru</CardTitle>
-                        <Link href="/orders">
-                            <Button variant="ghost" size="sm" rightIcon={<ArrowRight size={16} />}>
-                                Lihat Semua
-                            </Button>
-                        </Link>
+                        <div>
+                            <CardTitle>Pendapatan</CardTitle>
+                            <p className="text-xs text-muted" style={{ marginTop: 2 }}>
+                                {chartTab === 'week' ? (
+                                    <>
+                                        7 hari terakhir · total <strong style={{ color: 'var(--text-primary)' }}>{formatCurrency(weekTotal)}</strong>
+                                    </>
+                                ) : (
+                                    'Penjualan hari ini per jam'
+                                )}
+                            </p>
+                        </div>
+                        <Tabs
+                            variant="pill"
+                            value={chartTab}
+                            onChange={setChartTab}
+                            tabs={[
+                                { id: 'week', label: '7 Hari' },
+                                { id: 'hour', label: 'Hari Ini' },
+                            ]}
+                        />
                     </CardHeader>
                     <CardBody>
-                        <div className="space-y-3">
-                            {recent_orders.map((order) => (
-                                <Link
-                                    key={order.id}
-                                    href={`/orders/${order.id}`}
-                                    className="flex items-center justify-between p-4 bg-secondary rounded-xl hover:bg-tertiary transition cursor-pointer block"
-                                >
-                                    <div className="flex items-center gap-4">
-                                        <div className="w-10 h-10 bg-primary-500/20 rounded-lg flex items-center justify-center">
-                                            <ShoppingCart size={18} className="text-primary-400" />
-                                        </div>
-                                        <div>
-                                            <p className="font-medium">{order.order_number}</p>
-                                            <p className="text-sm text-muted">{order.customer_name}</p>
-                                        </div>
-                                    </div>
-                                    <div className="text-right">
-                                        <p className="font-semibold">{formatCurrency(order.total)}</p>
-                                        <div className="flex items-center gap-2 mt-1">
-                                            <Clock size={12} className="text-muted" />
-                                            <span className="text-xs text-muted">{formatTime(order.created_at)}</span>
-                                            <Badge variant={statusColors[order.status]}>
-                                                {statusLabels[order.status]}
-                                            </Badge>
-                                        </div>
-                                    </div>
-                                </Link>
-                            ))}
-                        </div>
+                        {chartTab === 'week' ? (
+                            <AreaChart
+                                key="week"
+                                height={260}
+                                data={weekly.map((d) => ({ label: d.label, value: d.revenue, sub: `${d.orders} transaksi` }))}
+                                formatValue={formatCurrency}
+                                formatTick={formatCurrencyCompact}
+                            />
+                        ) : (
+                            <BarChart
+                                key="hour"
+                                height={260}
+                                highlightMax
+                                data={hourly.map((h) => ({ label: h.hour, value: h.revenue, sub: `${h.orders} transaksi` }))}
+                                formatValue={formatCurrency}
+                            />
+                        )}
                     </CardBody>
                 </Card>
 
-                {/* Right Column */}
-                <div className="space-y-6">
-                    {/* Low Stock Alerts */}
-                    {low_stock_alerts.length > 0 && (
-                        <Card>
-                            <CardHeader>
-                                <div className="flex items-center gap-2">
-                                    <AlertTriangle size={18} className="text-warning-500" />
-                                    <CardTitle>Stok Menipis</CardTitle>
+                {/* Live operations */}
+                <Card className="anim-fade-up" style={{ animationDelay: '180ms' }}>
+                    <CardHeader>
+                        <CardTitle>Operasional Langsung</CardTitle>
+                        <span className="live-chip">
+                            <span className="status-dot live" /> Live
+                        </span>
+                    </CardHeader>
+                    <CardBody>
+                        <div className="ops-grid">
+                            <OpsTile href="/kitchen" icon={<ChefHat size={20} />} tone="warning" value={live.kitchen_queue} label="Antrian dapur" disabled={!can(permissions, 'access_pos')} />
+                            <OpsTile href="/kitchen" icon={<BellRing size={20} />} tone="success" value={live.ready_orders} label="Siap diantar" disabled={!can(permissions, 'access_pos')} />
+                            <OpsTile href="/pos" icon={<Hourglass size={20} />} tone="info" value={live.unpaid_orders} label="Belum dibayar" disabled={!can(permissions, 'access_pos')} />
+                            <OpsTile href="/inventory" icon={<AlertTriangle size={20} />} tone="danger" value={live.low_stock} label="Stok menipis" disabled={!can(permissions, 'view_inventory')} />
+                        </div>
+
+                        <div className="pay-mix">
+                            <p className="pay-mix-title">Metode pembayaran hari ini</p>
+                            {payments_today.length === 0 ? (
+                                <p className="text-xs text-muted">Belum ada pembayaran.</p>
+                            ) : (
+                                <>
+                                    <div className="pay-mix-bar">
+                                        {payments_today.map((p, i) => (
+                                            <span
+                                                key={p.method}
+                                                className="pay-mix-seg"
+                                                style={{ flexGrow: p.total, background: payColors[i % payColors.length], animationDelay: `${i * 90}ms` }}
+                                                title={`${paymentMethodLabel[p.method] ?? p.method}: ${formatCurrency(p.total)}`}
+                                            />
+                                        ))}
+                                    </div>
+                                    <div className="pay-mix-legend">
+                                        {payments_today.map((p, i) => (
+                                            <span key={p.method}>
+                                                <i style={{ background: payColors[i % payColors.length] }} />
+                                                {paymentMethodLabel[p.method] ?? p.method}
+                                                <strong>{formatCurrencyCompact(p.total)}</strong>
+                                            </span>
+                                        ))}
+                                    </div>
+                                </>
+                            )}
+                        </div>
+
+                        {live.shift && (
+                            <div className="shift-summary">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-xs text-muted flex items-center gap-2">
+                                        <Clock size={14} /> Shift #{live.shift.id} sejak {formatTime(live.shift.opened_at)}
+                                    </span>
+                                    <Badge variant="success" dot>
+                                        Aktif
+                                    </Badge>
                                 </div>
-                                <Badge variant="warning">{low_stock_alerts.length}</Badge>
-                            </CardHeader>
-                            <CardBody>
+                                <div className="flex items-end justify-between" style={{ marginTop: 10 }}>
+                                    <div>
+                                        <p className="text-xs text-muted">Penjualan shift</p>
+                                        <p className="font-bold" style={{ fontSize: '1.35rem', color: 'var(--text-primary)' }}>
+                                            <AnimatedNumber value={live.shift.sales} format={formatCurrency} />
+                                        </p>
+                                    </div>
+                                    <p className="text-xs text-muted">{live.shift.orders} transaksi</p>
+                                </div>
+                            </div>
+                        )}
+                    </CardBody>
+                </Card>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+                {/* Recent orders */}
+                <Card className="lg:col-span-2 anim-fade-up" style={{ animationDelay: '220ms' }}>
+                    <CardHeader>
+                        <CardTitle>Pesanan Terbaru</CardTitle>
+                        {can(permissions, 'view_orders') && (
+                            <Link href="/orders">
+                                <Button variant="ghost" size="sm" rightIcon={<ArrowRight size={16} />}>
+                                    Lihat Semua
+                                </Button>
+                            </Link>
+                        )}
+                    </CardHeader>
+                    <CardBody>
+                        {recent_orders.length === 0 ? (
+                            <EmptyState icon={<Receipt size={30} />} title="Belum ada pesanan" description="Pesanan yang masuk dari POS akan muncul di sini." />
+                        ) : (
+                            <Stagger variant="left" className="recent-orders">
+                                {recent_orders.map((order) => {
+                                    const meta = orderStatusMeta[order.status] ?? { label: order.status, variant: 'neutral' as const };
+                                    const href = can(permissions, 'view_orders') ? `/orders/${order.id}` : '#';
+                                    return (
+                                        <Link key={order.id} href={href} className="recent-order">
+                                            <div className="recent-order-icon">
+                                                <Receipt size={18} />
+                                            </div>
+                                            <div style={{ minWidth: 0, flex: 1 }}>
+                                                <p className="recent-order-number">{order.order_number}</p>
+                                                <p className="recent-order-customer">{order.customer_name}</p>
+                                            </div>
+                                            <div className="recent-order-right">
+                                                <p className="recent-order-total">{formatCurrency(order.total)}</p>
+                                                <div className="flex items-center gap-2" style={{ justifyContent: 'flex-end' }}>
+                                                    <span className="text-xs text-muted">{timeAgo(order.created_at)}</span>
+                                                    <Badge variant={meta.variant}>{meta.label}</Badge>
+                                                </div>
+                                            </div>
+                                        </Link>
+                                    );
+                                })}
+                            </Stagger>
+                        )}
+                    </CardBody>
+                </Card>
+
+                <div className="space-y-6">
+                    {/* Low stock */}
+                    <Card className="anim-fade-up" style={{ animationDelay: '260ms' }}>
+                        <CardHeader>
+                            <div className="flex items-center gap-2">
+                                <AlertTriangle size={18} className="text-warning-500" />
+                                <CardTitle>Stok Menipis</CardTitle>
+                            </div>
+                            <Badge variant={low_stock_alerts.length ? 'warning' : 'success'}>{live.low_stock}</Badge>
+                        </CardHeader>
+                        <CardBody>
+                            {low_stock_alerts.length === 0 ? (
+                                <p className="text-sm text-muted text-center" style={{ padding: '12px 0' }}>
+                                    Semua stok aman 🎉
+                                </p>
+                            ) : (
                                 <div className="space-y-4">
                                     {low_stock_alerts.map((item) => (
                                         <div key={item.id}>
-                                            <div className="flex justify-between mb-2">
-                                                <span className="text-sm font-medium">{item.name}</span>
-                                                <span className="text-sm text-danger-500 font-semibold">
-                                                    {item.stock} tersisa
+                                            <div className="flex justify-between" style={{ marginBottom: 6 }}>
+                                                <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                                                    {item.name}
+                                                </span>
+                                                <span className={cn('text-sm font-semibold', item.stock <= 0 ? 'text-danger-500' : 'text-warning-500')}>
+                                                    {item.stock <= 0 ? 'Habis' : `${item.stock} ${item.unit ?? ''} tersisa`}
                                                 </span>
                                             </div>
-                                            <Progress
-                                                value={item.stock}
-                                                max={item.threshold * 2}
-                                            />
+                                            <Progress value={item.stock} max={Math.max(item.threshold * 2, 1)} variant={item.stock <= 0 ? 'danger' : 'warning'} />
                                         </div>
                                     ))}
                                 </div>
+                            )}
+                            {can(permissions, 'view_inventory') && (
                                 <Link href="/inventory">
                                     <Button variant="secondary" className="w-full mt-4" size="sm">
                                         Kelola Stok
                                     </Button>
                                 </Link>
-                            </CardBody>
-                        </Card>
-                    )}
+                            )}
+                        </CardBody>
+                    </Card>
 
-                    {/* Top Products */}
-                    <Card>
+                    {/* Top products */}
+                    <Card className="anim-fade-up" style={{ animationDelay: '300ms' }}>
                         <CardHeader>
-                            <CardTitle>Produk Terlaris</CardTitle>
-                            <Link href="/products">
-                                <Button variant="ghost" size="sm">
-                                    <ArrowRight size={16} />
-                                </Button>
-                            </Link>
+                            <div>
+                                <CardTitle>Produk Terlaris</CardTitle>
+                                <p className="text-xs text-muted" style={{ marginTop: 2 }}>
+                                    30 hari terakhir
+                                </p>
+                            </div>
                         </CardHeader>
                         <CardBody>
-                            <div className="space-y-4">
-                                {top_products.slice(0, 5).map((product, index) => (
-                                    <div key={product.id} className="flex items-center gap-3">
-                                        <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary-500/20 to-secondary-500/20 flex items-center justify-center text-sm font-bold text-primary-400">
-                                            {index + 1}
-                                        </div>
-                                        <div className="flex-1 min-w-0">
-                                            <p className="text-sm font-medium truncate">{product.name}</p>
-                                            <p className="text-xs text-muted">{product.sold} terjual</p>
-                                        </div>
-                                        <p className="text-sm font-semibold text-success-500">
-                                            {formatCurrency(product.revenue)}
-                                        </p>
-                                    </div>
-                                ))}
-                            </div>
+                            {top_products.length === 0 ? (
+                                <p className="text-sm text-muted text-center" style={{ padding: '12px 0' }}>
+                                    Belum ada penjualan.
+                                </p>
+                            ) : (
+                                <div className="space-y-4">
+                                    {top_products.map((product, index) => (
+                                        <BarRow
+                                            key={product.id}
+                                            index={index}
+                                            label={
+                                                <span className="flex items-center gap-2">
+                                                    <span className="rank-chip">{index + 1}</span>
+                                                    {product.name}
+                                                </span>
+                                            }
+                                            value={product.sold}
+                                            max={maxSold}
+                                            right={`${product.sold}×`}
+                                            sub={formatCurrency(product.revenue)}
+                                            color={index === 0 ? 'linear-gradient(90deg,#6366f1,#a855f7)' : undefined}
+                                        />
+                                    ))}
+                                </div>
+                            )}
                         </CardBody>
                     </Card>
                 </div>
             </div>
 
-            {/* Quick Actions */}
-            <div className="mt-8">
-                <h3 className="text-lg font-semibold mb-4">Aksi Cepat</h3>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    <QuickActionCard
-                        icon={<ShoppingCart size={24} />}
-                        title="Buka POS"
-                        description="Mulai transaksi baru"
-                        color="primary"
-                        href="/pos"
-                    />
-                    <QuickActionCard
-                        icon={<Package size={24} />}
-                        title="Tambah Produk"
-                        description="Buat produk baru"
-                        color="success"
-                        href="/products/create"
-                    />
-                    <QuickActionCard
-                        icon={<Users size={24} />}
-                        title="Laporan"
-                        description="Lihat laporan penjualan"
-                        color="warning"
-                        href="/reports"
-                    />
-                    <QuickActionCard
-                        icon={<CheckCircle2 size={24} />}
-                        title="Stock Opname"
-                        description="Cek stok barang"
-                        color="danger"
-                        href="/stock-opname"
-                    />
-                </div>
-            </div>
+            {/* Quick actions */}
+            <h3 className="text-lg font-semibold mb-4">Aksi Cepat</h3>
+            <Stagger variant="scale" className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                {can(permissions, 'access_pos') && <QuickAction icon={<ShoppingCart size={24} />} title="Buka POS" description="Mulai transaksi baru" tone="primary" href="/pos" />}
+                {can(permissions, 'create_products') && <QuickAction icon={<Plus size={24} />} title="Tambah Produk" description="Buat produk baru" tone="success" href="/products/create" />}
+                {can(permissions, 'view_reports') && <QuickAction icon={<FileBarChart size={24} />} title="Laporan" description="Lihat laporan penjualan" tone="warning" href="/reports" />}
+                {can(permissions, 'stock_opname') && <QuickAction icon={<ClipboardCheck size={24} />} title="Stock Opname" description="Cek stok barang" tone="danger" href="/stock-opname" />}
+                {!can(permissions, 'access_pos') && <QuickAction icon={<Package size={24} />} title="Produk" description="Lihat daftar produk" tone="primary" href="/products" />}
+            </Stagger>
         </AuthenticatedLayout>
     );
 }
 
-interface QuickActionCardProps {
-    icon: React.ReactNode;
-    title: string;
-    description: string;
-    color: 'primary' | 'success' | 'warning' | 'danger';
+function OpsTile({
+    href,
+    icon,
+    tone,
+    value,
+    label,
+    disabled,
+}: {
     href: string;
-}
-
-function QuickActionCard({ icon, title, description, color, href }: QuickActionCardProps) {
-    const colorStyles: Record<string, { bg: string; iconColor: string; hoverBg: string; titleColor: string; descColor: string }> = {
-        primary: {
-            bg: 'rgba(99, 102, 241, 0.12)',
-            iconColor: '#6366f1',
-            hoverBg: 'rgba(99, 102, 241, 0.2)',
-            titleColor: '#4338ca',
-            descColor: '#6366f1'
-        },
-        success: {
-            bg: 'rgba(16, 185, 129, 0.12)',
-            iconColor: '#10b981',
-            hoverBg: 'rgba(16, 185, 129, 0.2)',
-            titleColor: '#047857',
-            descColor: '#10b981'
-        },
-        warning: {
-            bg: 'rgba(245, 158, 11, 0.12)',
-            iconColor: '#f59e0b',
-            hoverBg: 'rgba(245, 158, 11, 0.2)',
-            titleColor: '#b45309',
-            descColor: '#d97706'
-        },
-        danger: {
-            bg: 'rgba(239, 68, 68, 0.12)',
-            iconColor: '#ef4444',
-            hoverBg: 'rgba(239, 68, 68, 0.2)',
-            titleColor: '#b91c1c',
-            descColor: '#ef4444'
-        },
-    };
-
-    const style = colorStyles[color];
-
-    return (
-        <Link
-            href={href}
-            style={{
-                display: 'block',
-                padding: '1.25rem',
-                borderRadius: '12px',
-                background: style.bg,
-                border: `1px solid ${style.iconColor}30`,
-                cursor: 'pointer',
-                transition: 'all 0.2s ease',
-            }}
-            className="hover:scale-[1.02] hover:shadow-lg quick-action-card"
-            onMouseEnter={(e) => {
-                e.currentTarget.style.background = style.hoverBg;
-            }}
-            onMouseLeave={(e) => {
-                e.currentTarget.style.background = style.bg;
-            }}
-        >
-            <div style={{ marginBottom: '0.75rem', color: style.iconColor }}>{icon}</div>
-            <h4 style={{ fontWeight: '600', marginBottom: '0.25rem', color: style.titleColor }}>{title}</h4>
-            <p style={{ fontSize: '0.75rem', color: style.descColor, opacity: 0.8 }}>{description}</p>
+    icon: React.ReactNode;
+    tone: 'primary' | 'success' | 'warning' | 'danger' | 'info';
+    value: number;
+    label: string;
+    disabled?: boolean;
+}) {
+    const content = (
+        <>
+            <div className={cn('icon-tile', `icon-tile-${tone}`)} style={{ width: 38, height: 38 }}>
+                {icon}
+            </div>
+            <div>
+                <p className="ops-tile-value">
+                    <AnimatedNumber value={value} duration={700} />
+                </p>
+                <p className="ops-tile-label">{label}</p>
+            </div>
+        </>
+    );
+    return disabled ? (
+        <div className="ops-tile is-disabled">{content}</div>
+    ) : (
+        <Link href={href} className="ops-tile">
+            {content}
         </Link>
     );
 }
 
+function QuickAction({
+    icon,
+    title,
+    description,
+    tone,
+    href,
+    style,
+}: {
+    icon: React.ReactNode;
+    title: string;
+    description: string;
+    tone: 'primary' | 'success' | 'warning' | 'danger';
+    href: string;
+    style?: React.CSSProperties;
+}) {
+    return (
+        <Link href={href} className={cn('quick-action', `quick-action-${tone}`)} style={style}>
+            <div className="quick-action-icon">{icon}</div>
+            <h4 className="quick-action-title">{title}</h4>
+            <p className="quick-action-desc">{description}</p>
+            <ArrowRight size={16} className="quick-action-arrow" />
+        </Link>
+    );
+}

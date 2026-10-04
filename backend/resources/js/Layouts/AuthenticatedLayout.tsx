@@ -1,288 +1,185 @@
-import React, { useState } from 'react';
-import { Link, usePage } from '@inertiajs/react';
-import {
-    LayoutDashboard,
-    ShoppingCart,
-    Package,
-    Users,
-    Settings,
-    BarChart3,
-    Wallet,
-    Tag,
-    ClipboardList,
-    UserCog,
-    CalendarDays,
-    Bell,
-    Menu,
-    X,
-    LogOut,
-    ChevronDown,
-    Store,
-    Layers,
-    Sun,
-    Moon
-} from 'lucide-react';
-import { cn, Avatar, Dropdown, Button } from '@/Components/ui';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, router, usePage } from '@inertiajs/react';
+import { Menu, X, LogOut, ChevronDown, Sun, Moon, Bell, Search, Settings, ChevronsLeft, Command } from 'lucide-react';
+import { cn, Avatar, Dropdown, Kbd, PageTransition, Tooltip } from '@/Components/ui';
+import { CommandPalette } from '@/Components/CommandPalette';
 import { useTheme } from '@/hooks/useTheme';
+import { useNow } from '@/hooks/useMotion';
+import { useHotkeys, useLocalStorage, useOnlineStatus } from '@/hooks/useUtility';
+import { visibleNavigation, isActiveRoute, can, type NavSection } from '@/lib/navigation';
 import type { PageProps } from '@/types';
 
-interface NavItem {
-    name: string;
-    href: string;
-    icon: React.ReactNode;
-    badge?: number;
-    permission?: string; // Required permission to see this item
-    children?: NavItem[];
-}
+type SharedProps = PageProps & { counts?: { kitchen?: number; notifications?: number } };
 
-interface NavSection {
-    title: string;
-    items: NavItem[];
-    permission?: string; // Required permission to see this section
-}
-
-const navigation: NavSection[] = [
-    {
-        title: 'Main',
-        items: [
-            { name: 'Dashboard', href: '/dashboard', icon: <LayoutDashboard size={20} /> },
-            { name: 'POS / Kasir', href: '/pos', icon: <ShoppingCart size={20} />, permission: 'access_pos' },
-            { name: 'Orders', href: '/orders', icon: <ClipboardList size={20} />, permission: 'view_orders' },
-            { name: 'Tables', href: '/tables', icon: <Layers size={20} />, permission: 'access_pos' },
-            { name: 'Reservations', href: '/reservations', icon: <CalendarDays size={20} />, permission: 'access_pos' },
-            { name: 'Kitchen', href: '/kitchen', icon: <Package size={20} />, permission: 'access_pos' },
-        ],
-    },
-    {
-        title: 'Catalog',
-        items: [
-            { name: 'Products', href: '/products', icon: <Package size={20} />, permission: 'view_products' },
-            { name: 'Categories', href: '/categories', icon: <Layers size={20} />, permission: 'manage_categories' },
-            { name: 'Modifiers', href: '/modifiers', icon: <Tag size={20} />, permission: 'edit_products' },
-            { name: 'Discounts', href: '/discounts', icon: <Tag size={20} />, permission: 'apply_discount' },
-        ],
-    },
-    {
-        title: 'Inventory',
-        permission: 'view_inventory',
-        items: [
-            { name: 'Stock', href: '/inventory', icon: <Package size={20} />, permission: 'view_inventory' },
-            { name: 'Stock Opname', href: '/stock-opname', icon: <ClipboardList size={20} />, permission: 'stock_opname' },
-            { name: 'Suppliers', href: '/suppliers', icon: <Users size={20} />, permission: 'manage_inventory' },
-            { name: 'Purchase Orders', href: '/purchase-orders', icon: <ClipboardList size={20} />, permission: 'manage_inventory' },
-        ],
-    },
-    {
-        title: 'Finance',
-        items: [
-            { name: 'Customers', href: '/customers', icon: <Users size={20} />, permission: 'view_customers' },
-            { name: 'Shifts', href: '/shifts', icon: <CalendarDays size={20} />, permission: 'manage_shifts' },
-            { name: 'Expenses', href: '/expenses', icon: <Wallet size={20} />, permission: 'manage_expenses' },
-            { name: 'Reports', href: '/reports', icon: <BarChart3 size={20} />, permission: 'view_reports' },
-            { name: 'Analytics', href: '/analytics', icon: <BarChart3 size={20} />, permission: 'view_reports' },
-        ],
-    },
-    {
-        title: 'Team',
-        permission: 'manage_users',
-        items: [
-            { name: 'Employees', href: '/employees', icon: <Users size={20} />, permission: 'manage_users' },
-            { name: 'Roles & Permissions', href: '/roles', icon: <UserCog size={20} />, permission: 'manage_roles' },
-        ],
-    },
-    {
-        title: 'Settings',
-        items: [
-            { name: 'Notifications', href: '/notifications', icon: <Bell size={20} /> },
-            { name: 'Activity Log', href: '/activity-log', icon: <ClipboardList size={20} />, permission: 'manage_settings' },
-            { name: 'Backup', href: '/backup', icon: <Package size={20} />, permission: 'manage_settings' },
-            { name: 'Store Settings', href: '/storesetting', icon: <Store size={20} />, permission: 'manage_store' },
-            { name: 'System', href: '/settings', icon: <Settings size={20} />, permission: 'manage_settings' },
-        ],
-    },
-];
-
-// Helper function to check permission
-const hasPermission = (userPermissions: string[], requiredPermission?: string): boolean => {
-    if (!requiredPermission) return true;
-    return userPermissions.includes(requiredPermission);
-};
+// The shell remounts with every Inertia visit (pages wrap themselves), so remember the nav scroll position.
+let savedNavScroll = 0;
 
 interface SidebarProps {
     isOpen: boolean;
     onClose: () => void;
+    collapsed: boolean;
+    onToggleCollapsed: () => void;
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
-    const { url, props } = usePage<PageProps>();
-    const userPermissions = (props as any).auth?.user?.permissions || [];
+const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, collapsed, onToggleCollapsed }) => {
+    const { url, props } = usePage<SharedProps>();
+    const permissions = props.auth?.user?.permissions ?? [];
+    const sections: NavSection[] = React.useMemo(() => visibleNavigation(permissions), [permissions]);
+    const online = useOnlineStatus();
+    const navRef = useRef<HTMLElement>(null);
 
-    const isActive = (href: string) => {
-        if (href === '/dashboard') return url === '/dashboard' || url === '/';
-        return url.startsWith(href);
-    };
+    useEffect(() => {
+        if (navRef.current) navRef.current.scrollTop = savedNavScroll;
+    }, []);
 
-    // Filter navigation based on permissions
-    const filteredNavigation = navigation
-        .map((section) => {
-            // Check section-level permission
-            if (section.permission && !hasPermission(userPermissions, section.permission)) {
-                return null;
-            }
-
-            // Filter items based on item-level permission
-            const filteredItems = section.items.filter((item) =>
-                hasPermission(userPermissions, item.permission)
-            );
-
-            // Only return section if it has visible items
-            if (filteredItems.length === 0) return null;
-
-            return { ...section, items: filteredItems };
-        })
-        .filter(Boolean) as NavSection[];
+    const badgeFor = (key?: 'kitchen' | 'notifications') => (key ? props.counts?.[key] ?? 0 : 0);
 
     return (
-        <>
-            {/* Mobile overlay */}
-            {isOpen && (
-                <div
-                    className="fixed inset-0 bg-overlay z-40 lg:hidden"
-                    onClick={onClose}
-                />
-            )}
-
-            <aside className={cn(
-                'sidebar',
-                !isOpen && 'translate-x-[-100%] lg:translate-x-0'
-            )}>
-                {/* Logo */}
-                <div className="sidebar-header">
+        <aside className={cn('sidebar', isOpen && 'open')} aria-label="Navigasi utama">
+            <div className="sidebar-header">
+                <Link href="/dashboard" className="flex items-center gap-3" style={{ textDecoration: 'none', minWidth: 0 }}>
                     <div className="sidebar-logo">W</div>
-                    <span className="sidebar-brand">WePOS</span>
-                    <button
-                        className="lg:hidden ml-auto text-muted hover:text-primary"
-                        onClick={onClose}
-                    >
-                        <X size={24} />
-                    </button>
-                </div>
+                    <div className="sidebar-brand-wrap">
+                        <span className="sidebar-brand">WePOS</span>
+                        <span className="sidebar-store">{props.store?.name ?? 'Point of Sale'}</span>
+                    </div>
+                </Link>
+                <button className="sidebar-close-btn icon-btn" onClick={onClose} aria-label="Tutup menu">
+                    <X size={22} />
+                </button>
+                <button
+                    type="button"
+                    className="sidebar-collapse-btn"
+                    onClick={onToggleCollapsed}
+                    aria-label={collapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+                    title={collapsed ? 'Perluas sidebar (Ctrl+B)' : 'Ciutkan sidebar (Ctrl+B)'}
+                >
+                    <ChevronsLeft size={14} />
+                </button>
+            </div>
 
-                {/* Navigation */}
-                <nav className="sidebar-nav">
-                    {filteredNavigation.map((section) => (
-                        <div key={section.title} className="nav-section">
-                            <p className="nav-section-title">{section.title}</p>
-                            {section.items.map((item) => (
+            <nav
+                className="sidebar-nav"
+                ref={navRef}
+                onScroll={(e) => {
+                    savedNavScroll = e.currentTarget.scrollTop;
+                }}
+            >
+                {sections.map((section) => (
+                    <div key={section.title} className="nav-section">
+                        <p className="nav-section-title">{section.title}</p>
+                        {section.items.map((item) => {
+                            const badge = badgeFor(item.badgeKey);
+                            const active = isActiveRoute(url, item.href);
+                            return (
                                 <Link
-                                    key={item.name}
+                                    key={item.href}
                                     href={item.href}
-                                    className={cn('nav-item', isActive(item.href) && 'active')}
+                                    className={cn('nav-item', active && 'active')}
+                                    aria-current={active ? 'page' : undefined}
+                                    data-tip={item.name}
+                                    onClick={onClose}
                                 >
                                     <span className="nav-item-icon">{item.icon}</span>
-                                    <span>{item.name}</span>
-                                    {item.badge && item.badge > 0 && (
-                                        <span className="nav-item-badge">{item.badge}</span>
-                                    )}
+                                    <span className="nav-item-label">{item.name}</span>
+                                    {badge > 0 && <span className="nav-item-badge anim-pop">{badge > 99 ? '99+' : badge}</span>}
                                 </Link>
-                            ))}
-                        </div>
-                    ))}
-                </nav>
-
-                {/* Footer */}
-                <div className="sidebar-footer">
-                    <div className="flex items-center gap-3 p-2 rounded-lg bg-secondary">
-                        <div className="w-2 h-2 rounded-full bg-success-500" />
-                        <span className="text-sm text-secondary">System Online</span>
+                            );
+                        })}
                     </div>
+                ))}
+            </nav>
+
+            <div className="sidebar-footer">
+                <div className={cn('sidebar-status', !online && 'is-offline')} role="status">
+                    <span className={cn('status-dot', online && 'live')} />
+                    <span className="sidebar-status-text">{online ? 'Terhubung' : 'Offline — periksa koneksi'}</span>
                 </div>
-            </aside>
-        </>
+            </div>
+        </aside>
     );
 };
-
 
 interface HeaderProps {
     title: string;
     onMenuClick: () => void;
+    onOpenPalette: () => void;
 }
 
-const Header: React.FC<HeaderProps> = ({ title, onMenuClick }) => {
-    const { auth } = usePage<PageProps>().props;
-    const user = auth?.user;
-    const { theme, toggleTheme, isDark } = useTheme();
+const Header: React.FC<HeaderProps> = ({ title, onMenuClick, onOpenPalette }) => {
+    const { props } = usePage<SharedProps>();
+    const user = props.auth?.user;
+    const permissions = user?.permissions ?? [];
+    const { toggleTheme, isDark } = useTheme();
+    const now = useNow(30_000);
+    const unread = props.counts?.notifications ?? props.notifications?.unreadCount ?? 0;
+    const prevUnread = useRef(unread);
+    const [hasNew, setHasNew] = useState(false);
+
+    useEffect(() => {
+        if (unread > prevUnread.current) {
+            setHasNew(true);
+            const id = window.setTimeout(() => setHasNew(false), 3500);
+            prevUnread.current = unread;
+            return () => window.clearTimeout(id);
+        }
+        prevUnread.current = unread;
+    }, [unread]);
+
+    const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
     return (
         <header className="header">
-            <div className="flex items-center gap-4">
-                <button
-                    className="lg:hidden text-secondary hover:text-primary"
-                    onClick={onMenuClick}
-                >
-                    <Menu size={24} />
+            <div className="header-left">
+                <button className="icon-btn header-menu-btn" onClick={onMenuClick} aria-label="Buka menu">
+                    <Menu size={22} />
                 </button>
                 <h1 className="header-title">{title}</h1>
             </div>
 
             <div className="header-actions">
-                {/* Theme Toggle */}
-                <Button
-                    variant="ghost"
-                    className="btn-icon"
-                    onClick={toggleTheme}
-                    title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                >
-                    {isDark ? <Sun size={20} /> : <Moon size={20} />}
-                </Button>
+                <button type="button" className="header-search" onClick={onOpenPalette} aria-label="Cari halaman atau aksi">
+                    <Search size={16} />
+                    <span className="header-search-label">Cari…</span>
+                    <Kbd>{isMac ? '⌘' : 'Ctrl'}</Kbd>
+                    <Kbd>K</Kbd>
+                </button>
 
-                {/* Notifications */}
-                <Link href="/notifications">
-                    <Button variant="ghost" className="btn-icon relative">
-                        <Bell size={20} />
-                        {(usePage<PageProps>().props as any).notifications?.unreadCount > 0 && (
-                            <span className="absolute top-1 right-1 w-2 h-2 bg-danger-500 rounded-full" />
-                        )}
-                    </Button>
-                </Link>
+                <div className="header-clock" aria-label="Waktu sekarang">
+                    <span className="header-clock-time">{now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
+                    <span className="header-clock-date">{now.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+                </div>
 
-                {/* User Menu */}
+                <Tooltip content={isDark ? 'Mode terang' : 'Mode gelap'} side="bottom">
+                    <button type="button" className="icon-btn theme-toggle" onClick={toggleTheme} aria-label={isDark ? 'Ganti ke mode terang' : 'Ganti ke mode gelap'}>
+                        {isDark ? <Sun size={20} /> : <Moon size={20} />}
+                    </button>
+                </Tooltip>
+
+                <Tooltip content="Notifikasi" side="bottom">
+                    <Link href="/notifications" className="icon-btn" aria-label={`Notifikasi${unread ? `, ${unread} belum dibaca` : ''}`}>
+                        <Bell size={20} className={cn(hasNew && 'anim-wiggle')} />
+                        {unread > 0 && <span className={cn('notif-badge', hasNew && 'has-new')}>{unread > 9 ? '9+' : unread}</span>}
+                    </Link>
+                </Tooltip>
+
                 <Dropdown
                     trigger={
                         <div className="flex items-center gap-3 cursor-pointer p-2 rounded-lg hover:bg-tertiary transition">
-                            <Avatar
-                                src={user?.avatar}
-                                fallback={user?.name || 'User'}
-                                size="sm"
-                            />
-                            <div className="hidden sm:block">
-                                <p className="text-sm font-medium">{user?.name || 'User'}</p>
-                                <p className="text-xs text-muted">{user?.roles?.[0]?.name || 'Staff'}</p>
+                            <Avatar src={user?.avatar} fallback={user?.name || 'User'} size="sm" />
+                            <div className="hidden sm:block" style={{ lineHeight: 1.25 }}>
+                                <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>{user?.name || 'User'}</p>
+                                <p className="text-xs text-muted capitalize">{user?.roles?.[0]?.name || 'Staff'}</p>
                             </div>
                             <ChevronDown size={16} className="text-muted hidden sm:block" />
                         </div>
                     }
                     items={[
-                        {
-                            label: 'Profile',
-                            onClick: () => { window.location.href = '/settings'; },
-                            icon: <Users size={16} />
-                        },
-                        {
-                            label: 'Settings',
-                            onClick: () => { window.location.href = '/settings'; },
-                            icon: <Settings size={16} />
-                        },
-                        {
-                            label: 'Logout',
-                            onClick: () => {
-                                // Handle logout
-                                window.location.href = '/logout';
-                            },
-                            icon: <LogOut size={16} />,
-                            variant: 'danger',
-                            divider: true
-                        },
+                        ...(can(permissions, 'manage_settings')
+                            ? [{ label: 'Pengaturan', onClick: () => router.visit('/settings'), icon: <Settings size={16} /> }]
+                            : []),
+                        { label: 'Pintasan (Ctrl K)', onClick: onOpenPalette, icon: <Command size={16} /> },
+                        { label: 'Keluar', onClick: () => router.post('/logout'), icon: <LogOut size={16} />, variant: 'danger' as const, divider: true },
                     ]}
                 />
             </div>
@@ -296,25 +193,65 @@ interface AuthenticatedLayoutProps {
     header?: React.ReactNode;
 }
 
-export default function AuthenticatedLayout({
-    title,
-    children,
-    header
-}: AuthenticatedLayoutProps) {
+export default function AuthenticatedLayout({ title, children, header }: AuthenticatedLayoutProps) {
+    const { url, props } = usePage<SharedProps>();
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [collapsed, setCollapsed] = useLocalStorage<boolean>('wepos-sidebar-collapsed', false);
+    const [paletteOpen, setPaletteOpen] = useState(false);
+    const { toggleTheme, isDark } = useTheme();
+
+    useHotkeys(
+        {
+            'mod+k': (e) => {
+                e.preventDefault();
+                setPaletteOpen((o) => !o);
+            },
+            'mod+b': (e) => {
+                e.preventDefault();
+                setCollapsed((c) => !c);
+            },
+        },
+        { allowInInputs: true }
+    );
+
+    // Lock body scroll behind the mobile drawer
+    useEffect(() => {
+        if (!sidebarOpen) return;
+        const prev = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => {
+            document.body.style.overflow = prev;
+        };
+    }, [sidebarOpen]);
+
+    const routeKey = url.split('?')[0];
 
     return (
-        <div className="min-h-screen">
-            <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+        <div className={cn('app-shell', collapsed && 'is-collapsed')}>
+            <a href="#main-content" className="skip-link">
+                Lewati ke konten utama
+            </a>
+
+            {sidebarOpen && <div className="sidebar-overlay" onClick={() => setSidebarOpen(false)} aria-hidden="true" />}
+
+            <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} collapsed={collapsed} onToggleCollapsed={() => setCollapsed((c) => !c)} />
 
             <div className="main-content">
-                <Header title={title} onMenuClick={() => setSidebarOpen(true)} />
+                <Header title={title} onMenuClick={() => setSidebarOpen(true)} onOpenPalette={() => setPaletteOpen(true)} />
 
-                <main className="page-content">
+                <main id="main-content" className="page-content">
                     {header && <div className="page-header">{header}</div>}
-                    {children}
+                    <PageTransition routeKey={routeKey}>{children}</PageTransition>
                 </main>
             </div>
+
+            <CommandPalette
+                open={paletteOpen}
+                onClose={() => setPaletteOpen(false)}
+                permissions={props.auth?.user?.permissions ?? []}
+                isDark={isDark}
+                onToggleTheme={toggleTheme}
+            />
         </div>
     );
 }

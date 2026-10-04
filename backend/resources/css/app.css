@@ -294,6 +294,7 @@
 /* ============================================
    Base Styles
    ============================================ */
+@layer base {
 *,
 *::before,
 *::after {
@@ -376,7 +377,7 @@ h6 {
 
 p {
     color: var(--text-secondary);
-    margin-bottom: var(--spacing-4);
+    margin-bottom: 0;
 }
 
 a {
@@ -387,6 +388,7 @@ a {
 
 a:hover {
     color: var(--color-primary-300);
+}
 }
 
 /* ============================================

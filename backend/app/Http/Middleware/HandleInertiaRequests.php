@@ -38,10 +38,16 @@ class HandleInertiaRequests extends Middleware
     {
         $user = $request->user();
         $unreadNotifications = 0;
+        $kitchenQueue = 0;
 
         if ($user) {
             $unreadNotifications = \App\Models\Notification::where('store_id', $user->store_id)
                 ->where('read', false)
+                ->count();
+
+            // Sidebar badge: orders waiting for / being prepared by the kitchen
+            $kitchenQueue = \App\Models\Order::where('store_id', $user->store_id)
+                ->whereIn('status', ['pending', 'processing'])
                 ->count();
         }
 
@@ -68,6 +74,10 @@ class HandleInertiaRequests extends Middleware
             ] : null,
             'notifications' => [
                 'unreadCount' => $unreadNotifications,
+            ],
+            'counts' => [
+                'kitchen' => $kitchenQueue,
+                'notifications' => $unreadNotifications,
             ],
             'flash' => [
                 'success' => fn() => $request->session()->get('success'),
