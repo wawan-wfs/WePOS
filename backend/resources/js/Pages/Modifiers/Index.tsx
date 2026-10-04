@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { Head, router, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardHeader, CardTitle, CardBody, Badge, Button, Input, Checkbox, Modal, useToast } from '@/Components/ui';
-import { Settings, Plus, Edit, Trash2, X } from 'lucide-react';
+import { Badge, Button, Card, CardBody, Dropdown, EmptyState, Input, Modal, PageHeader, Stagger, Switch, cn, useConfirm } from '@/Components/ui';
+import { Edit, MoreVertical, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { formatCurrency } from '@/lib/format';
 
 interface ModifierOption {
     id?: number;
     name: string;
-    price: number;
+    price: number | string;
     is_default: boolean;
 }
 
@@ -25,337 +26,199 @@ interface ModifiersIndexProps {
     modifiers: Modifier[];
 }
 
-const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-    }).format(amount);
+const blank = () => ({ name: '', is_required: false, min_selections: 0, max_selections: 1, options: [{ name: '', price: 0, is_default: false }] as ModifierOption[] });
+
+const ruleText = (m: Pick<Modifier, 'is_required' | 'min_selections' | 'max_selections'>) => {
+    const min = m.is_required ? Math.max(1, m.min_selections) : m.min_selections;
+    if (m.max_selections === 1) return m.is_required ? 'Pilih 1 (wajib)' : 'Pilih maks. 1';
+    return min > 0 ? `Pilih ${min}–${m.max_selections}` : `Pilih hingga ${m.max_selections}`;
 };
 
 export default function ModifiersIndex({ modifiers }: ModifiersIndexProps) {
-    const [isModalOpen, setIsModalOpen] = useState(false);
-    const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-    const [modifierToDelete, setModifierToDelete] = useState<Modifier | null>(null);
-    const [editingModifier, setEditingModifier] = useState<Modifier | null>(null);
+    const confirm = useConfirm();
+    const [modalOpen, setModalOpen] = useState(false);
+    const [editing, setEditing] = useState<Modifier | null>(null);
+    const form = useForm(blank());
+    const { data, setData, errors } = form;
 
-    const { data, setData, post, put, processing, errors, reset } = useForm({
-        name: '',
-        is_required: false,
-        min_selections: 0,
-        max_selections: 1,
-        options: [{ name: '', price: 0, is_default: false }] as ModifierOption[],
-    });
+    const openCreate = () => {
+        setEditing(null);
+        form.setData(blank());
+        form.clearErrors();
+        setModalOpen(true);
+    };
 
-    const toast = useToast();
+    const openEdit = (m: Modifier) => {
+        setEditing(m);
+        form.clearErrors();
+        form.setData({
+            name: m.name,
+            is_required: !!m.is_required,
+            min_selections: m.min_selections,
+            max_selections: m.max_selections,
+            options: m.options.map((o) => ({ id: o.id, name: o.name, price: Math.round(Number(o.price)), is_default: !!o.is_default })),
+        });
+        setModalOpen(true);
+    };
 
-    const handleSubmit = (e: React.FormEvent) => {
+    const submit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (editingModifier) {
-            put(`/modifiers/${editingModifier.id}`, {
-                onSuccess: () => {
-                    setIsModalOpen(false);
-                    reset();
-                    setEditingModifier(null);
-                    toast.success('Modifier berhasil diperbarui');
-                },
-                onError: () => toast.error('Gagal memperbarui modifier'),
-            });
-        } else {
-            post('/modifiers', {
-                onSuccess: () => {
-                    setIsModalOpen(false);
-                    reset();
-                    toast.success('Modifier berhasil ditambahkan');
-                },
-                onError: () => toast.error('Gagal menambahkan modifier'),
-            });
-        }
-    };
-
-    const handleEdit = (modifier: Modifier) => {
-        setEditingModifier(modifier);
-        setData({
-            name: modifier.name,
-            is_required: modifier.is_required,
-            min_selections: modifier.min_selections,
-            max_selections: modifier.max_selections,
-            options: modifier.options.map(o => ({
-                id: o.id,
-                name: o.name,
-                price: o.price,
-                is_default: o.is_default,
-            })),
-        });
-        setIsModalOpen(true);
-    };
-
-    const handleDelete = () => {
-        if (!modifierToDelete) return;
-        router.delete(`/modifiers/${modifierToDelete.id}`, {
+        const options = {
+            preserveScroll: true,
             onSuccess: () => {
-                setIsDeleteModalOpen(false);
-                setModifierToDelete(null);
+                setModalOpen(false);
+                setEditing(null);
             },
+        };
+        if (editing) form.put(`/modifiers/${editing.id}`, options);
+        else form.post('/modifiers', options);
+    };
+
+    const remove = async (m: Modifier) => {
+        const ok = await confirm({
+            title: `Hapus modifier ${m.name}?`,
+            message: m.products_count > 0 ? `Dipakai oleh ${m.products_count} produk. Semua opsi akan ikut terhapus.` : 'Semua opsi akan ikut terhapus.',
+            confirmText: 'Ya, hapus',
         });
+        if (ok) router.delete(`/modifiers/${m.id}`, { preserveScroll: true });
     };
 
-    const openCreateModal = () => {
-        setEditingModifier(null);
-        setData({
-            name: '',
-            is_required: false,
-            min_selections: 0,
-            max_selections: 1,
-            options: [{ name: '', price: 0, is_default: false }],
-        });
-        setIsModalOpen(true);
-    };
+    const setOption = (index: number, patch: Partial<ModifierOption>) =>
+        setData(
+            'options',
+            data.options.map((o, i) => (i === index ? { ...o, ...patch } : patch.is_default && data.max_selections === 1 ? { ...o, is_default: false } : o))
+        );
 
-    const addOption = () => {
-        setData('options', [...data.options, { name: '', price: 0, is_default: false }]);
-    };
+    const addOption = () => setData('options', [...data.options, { name: '', price: 0, is_default: false }]);
+    const removeOption = (index: number) => data.options.length > 1 && setData('options', data.options.filter((_, i) => i !== index));
 
-    const removeOption = (index: number) => {
-        if (data.options.length <= 1) return;
-        setData('options', data.options.filter((_, i) => i !== index));
-    };
-
-    const updateOption = (index: number, field: keyof ModifierOption, value: any) => {
-        const newOptions = [...data.options];
-        newOptions[index] = { ...newOptions[index], [field]: value };
-        setData('options', newOptions);
-    };
+    const optionError = (index: number, field: string) => (errors as Record<string, string>)[`options.${index}.${field}`];
 
     return (
         <AuthenticatedLayout
-            title="Modifiers"
+            title="Modifier"
             header={
-                <div className="flex justify-between items-center">
-                    <div>
-                        <h1 className="page-title">Modifiers</h1>
-                        <p className="page-subtitle">Kelola opsi tambahan untuk produk</p>
-                    </div>
-                    <Button leftIcon={<Plus size={18} />} onClick={openCreateModal}>
-                        Tambah Modifier
-                    </Button>
-                </div>
+                <PageHeader
+                    icon={<SlidersHorizontal size={24} />}
+                    title="Modifier"
+                    subtitle="Opsi tambahan produk: level pedas, topping, ukuran, dll."
+                    actions={
+                        <Button leftIcon={<Plus size={18} />} onClick={openCreate}>
+                            Tambah modifier
+                        </Button>
+                    }
+                />
             }
         >
-            <Head title="Modifiers" />
+            <Head title="Modifier" />
 
-            {/* Modifiers Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {modifiers.length > 0 ? (
-                    modifiers.map((modifier) => (
-                        <Card key={modifier.id}>
-                            <CardHeader>
-                                <div className="flex items-center justify-between">
-                                    <div className="flex items-center gap-3">
-                                        <div style={{
-                                            width: '40px',
-                                            height: '40px',
-                                            background: 'rgba(139, 92, 246, 0.15)',
-                                            borderRadius: '10px',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center'
-                                        }}>
-                                            <Settings size={20} style={{ color: '#8b5cf6' }} />
-                                        </div>
-                                        <div>
-                                            <h3 className="font-semibold">{modifier.name}</h3>
-                                            <p className="text-xs text-muted">
-                                                {modifier.products_count} produk
-                                            </p>
-                                        </div>
-                                    </div>
-                                    {modifier.is_required && (
-                                        <Badge variant="warning">Wajib</Badge>
-                                    )}
-                                </div>
-                            </CardHeader>
+            {modifiers.length === 0 ? (
+                <Card>
+                    <EmptyState
+                        icon={<SlidersHorizontal size={30} />}
+                        title="Belum ada modifier"
+                        description="Buat grup opsi (mis. Level Pedas) lalu hubungkan ke produk di halaman ubah produk."
+                        action={
+                            <Button leftIcon={<Plus size={18} />} onClick={openCreate}>
+                                Buat modifier pertama
+                            </Button>
+                        }
+                    />
+                </Card>
+            ) : (
+                <Stagger className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5" variant="scale" step={50}>
+                    {modifiers.map((m) => (
+                        <Card key={m.id} hover className="mod-card">
                             <CardBody>
-                                <div className="space-y-2 mb-4">
-                                    {modifier.options.map((option) => (
-                                        <div
-                                            key={option.id}
-                                            className="flex items-center justify-between p-2 rounded-lg"
-                                            style={{ background: 'var(--bg-tertiary)' }}
-                                        >
-                                            <div className="flex items-center gap-2">
-                                                {option.is_default && (
-                                                    <div style={{
-                                                        width: '6px',
-                                                        height: '6px',
-                                                        borderRadius: '50%',
-                                                        background: '#10b981'
-                                                    }} />
-                                                )}
-                                                <span className="text-sm">{option.name}</span>
-                                            </div>
-                                            <span className="text-sm font-medium" style={{ color: '#818cf8' }}>
-                                                +{formatCurrency(option.price)}
+                                <div className="mod-head">
+                                    <div className="icon-tile icon-tile-primary" style={{ width: 42, height: 42 }}>
+                                        <SlidersHorizontal size={19} />
+                                    </div>
+                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                        <h3>{m.name}</h3>
+                                        <small>
+                                            {ruleText(m)} • {m.products_count} produk
+                                        </small>
+                                    </div>
+                                    {m.is_required && <Badge variant="warning">Wajib</Badge>}
+                                    <Dropdown
+                                        trigger={
+                                            <span className="icon-btn" style={{ width: 34, height: 34 }} aria-label={`Menu ${m.name}`}>
+                                                <MoreVertical size={16} />
                                             </span>
-                                        </div>
+                                        }
+                                        items={[
+                                            { label: 'Ubah', icon: <Edit size={16} />, onClick: () => openEdit(m) },
+                                            { label: 'Hapus', icon: <Trash2 size={16} />, onClick: () => remove(m), variant: 'danger' as const, divider: true },
+                                        ]}
+                                    />
+                                </div>
+                                <ul className="mod-options">
+                                    {m.options.map((o) => (
+                                        <li key={o.id ?? o.name}>
+                                            <span>
+                                                {o.is_default && <i title="Pilihan default" />}
+                                                {o.name}
+                                            </span>
+                                            <strong>{Number(o.price) > 0 ? `+${formatCurrency(Number(o.price))}` : 'Gratis'}</strong>
+                                        </li>
                                     ))}
-                                </div>
-                                <div className="flex gap-2">
-                                    <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        className="flex-1"
-                                        onClick={() => handleEdit(modifier)}
-                                    >
-                                        <Edit size={16} />
-                                        Edit
-                                    </Button>
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => {
-                                            setModifierToDelete(modifier);
-                                            setIsDeleteModalOpen(true);
-                                        }}
-                                    >
-                                        <Trash2 size={16} style={{ color: '#ef4444' }} />
-                                    </Button>
-                                </div>
+                                </ul>
                             </CardBody>
                         </Card>
-                    ))
-                ) : (
-                    <Card className="col-span-full">
-                        <CardBody className="py-16 text-center">
-                            <Settings size={64} className="mx-auto mb-4 opacity-30" />
-                            <p className="text-muted">Belum ada modifier</p>
-                            <Button className="mt-4" onClick={openCreateModal}>
-                                <Plus size={18} />
-                                Tambah Modifier Pertama
-                            </Button>
-                        </CardBody>
-                    </Card>
-                )}
-            </div>
+                    ))}
+                </Stagger>
+            )}
 
-            {/* Add/Edit Modal */}
             <Modal
-                isOpen={isModalOpen}
-                onClose={() => setIsModalOpen(false)}
-                title={editingModifier ? 'Edit Modifier' : 'Tambah Modifier'}
+                isOpen={modalOpen}
+                onClose={() => setModalOpen(false)}
+                title={editing ? 'Ubah modifier' : 'Tambah modifier'}
                 size="lg"
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setModalOpen(false)}>
+                            Batal
+                        </Button>
+                        <Button onClick={submit} isLoading={form.processing}>
+                            {editing ? 'Simpan perubahan' : 'Tambah'}
+                        </Button>
+                    </>
+                }
             >
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <Input
-                        label="Nama Modifier"
-                        value={data.name}
-                        onChange={(e) => setData('name', e.target.value)}
-                        error={errors.name}
-                        placeholder="Contoh: Level Pedas, Topping"
-                        required
-                    />
+                <form onSubmit={submit}>
+                    <Input label="Nama grup" value={data.name} onChange={(e) => setData('name', e.target.value)} error={errors.name} placeholder="mis. Level Pedas, Topping, Ukuran" autoFocus />
 
-                    <div className="grid grid-cols-2 gap-4">
-                        <Input
-                            label="Min Pilihan"
-                            type="number"
-                            value={data.min_selections.toString()}
-                            onChange={(e) => setData('min_selections', parseInt(e.target.value) || 0)}
-                            min="0"
-                        />
-                        <Input
-                            label="Max Pilihan"
-                            type="number"
-                            value={data.max_selections.toString()}
-                            onChange={(e) => setData('max_selections', parseInt(e.target.value) || 1)}
-                            min="1"
-                        />
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4" style={{ alignItems: 'end' }}>
+                        <Input label="Minimal pilih" type="number" min={0} value={data.min_selections} onChange={(e) => setData('min_selections', Math.max(0, parseInt(e.target.value) || 0))} error={errors.min_selections} />
+                        <Input label="Maksimal pilih" type="number" min={1} value={data.max_selections} onChange={(e) => setData('max_selections', Math.max(1, parseInt(e.target.value) || 1))} error={errors.max_selections} />
+                        <Switch checked={data.is_required} onChange={(v) => setData('is_required', v)} label="Wajib dipilih" />
                     </div>
 
-                    <Checkbox
-                        label="Wajib dipilih"
-                        checked={data.is_required}
-                        onChange={(e) => setData('is_required', e.target.checked)}
-                    />
-
-                    <div>
-                        <label className="block text-sm font-medium mb-2">Opsi</label>
-                        <div className="space-y-2">
-                            {data.options.map((option, index) => (
-                                <div key={index} className="flex items-center gap-2">
-                                    <Input
-                                        placeholder="Nama opsi"
-                                        value={option.name}
-                                        onChange={(e) => updateOption(index, 'name', e.target.value)}
-                                        className="flex-1"
-                                    />
-                                    <Input
-                                        type="number"
-                                        placeholder="Harga"
-                                        value={option.price.toString()}
-                                        onChange={(e) => updateOption(index, 'price', parseFloat(e.target.value) || 0)}
-                                        style={{ width: '120px' }}
-                                    />
-                                    <Checkbox
-                                        label="Default"
-                                        checked={option.is_default}
-                                        onChange={(e) => updateOption(index, 'is_default', e.target.checked)}
-                                    />
-                                    {data.options.length > 1 && (
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            type="button"
-                                            onClick={() => removeOption(index)}
-                                        >
-                                            <X size={16} style={{ color: '#ef4444' }} />
-                                        </Button>
-                                    )}
-                                </div>
-                            ))}
+                    <div className="mod-editor">
+                        <div className="mod-editor-head">
+                            <strong>Opsi</strong>
+                            <small>{data.max_selections === 1 ? 'Hanya satu opsi boleh jadi default' : 'Beberapa opsi boleh jadi default'}</small>
                         </div>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            type="button"
-                            onClick={addOption}
-                            className="mt-2"
-                        >
-                            <Plus size={16} /> Tambah Opsi
+                        {data.options.map((o, i) => (
+                            <div key={i} className={cn('mod-editor-row', o.is_default && 'is-default')}>
+                                <Input aria-label="Nama opsi" placeholder="Nama opsi" value={o.name} onChange={(e) => setOption(i, { name: e.target.value })} error={optionError(i, 'name')} />
+                                <Input aria-label="Harga tambahan" type="number" min={0} placeholder="0" value={o.price} onChange={(e) => setOption(i, { price: e.target.value === '' ? '' : Number(e.target.value) })} error={optionError(i, 'price')} leftAddon={<span className="text-xs">+Rp</span>} />
+                                <button type="button" className={cn('mod-default', o.is_default && 'is-on')} onClick={() => setOption(i, { is_default: !o.is_default })} aria-pressed={o.is_default}>
+                                    Default
+                                </button>
+                                <button type="button" className="icon-btn" aria-label="Hapus opsi" disabled={data.options.length <= 1} onClick={() => removeOption(i)} style={{ width: 36, height: 36 }}>
+                                    <X size={16} />
+                                </button>
+                            </div>
+                        ))}
+                        {errors.options && <p className="form-error">{errors.options}</p>}
+                        <Button type="button" variant="ghost" size="sm" leftIcon={<Plus size={16} />} onClick={addOption}>
+                            Tambah opsi
                         </Button>
                     </div>
-
-                    <div className="flex gap-3 justify-end pt-4">
-                        <Button variant="secondary" type="button" onClick={() => setIsModalOpen(false)}>
-                            Batal
-                        </Button>
-                        <Button type="submit" isLoading={processing}>
-                            {editingModifier ? 'Simpan' : 'Tambah'}
-                        </Button>
-                    </div>
+                    <button type="submit" hidden />
                 </form>
-            </Modal>
-
-            {/* Delete Modal */}
-            <Modal
-                isOpen={isDeleteModalOpen}
-                onClose={() => setIsDeleteModalOpen(false)}
-                title="Hapus Modifier"
-            >
-                <div className="space-y-4">
-                    <p>
-                        Hapus modifier <strong>{modifierToDelete?.name}</strong>?
-                        Semua opsi akan ikut terhapus.
-                    </p>
-                    <div className="flex gap-3 justify-end">
-                        <Button variant="secondary" onClick={() => setIsDeleteModalOpen(false)}>
-                            Batal
-                        </Button>
-                        <Button variant="danger" onClick={handleDelete}>
-                            Hapus
-                        </Button>
-                    </div>
-                </div>
             </Modal>
         </AuthenticatedLayout>
     );

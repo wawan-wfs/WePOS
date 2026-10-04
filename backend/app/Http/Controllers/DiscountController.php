@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Discount;
+use App\Models\Order;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -18,16 +20,30 @@ class DiscountController extends Controller
 
         $discounts = Discount::where('store_id', $user->store_id)
             ->orderBy('created_at', 'desc')
-            ->get();
+            ->get()
+            ->map(function (Discount $d) {
+                $d->setAttribute('status', match (true) {
+                    !$d->is_active => 'inactive',
+                    $d->end_date && $d->end_date->lt(today()) => 'expired',
+                    $d->start_date && $d->start_date->gt(today()) => 'scheduled',
+                    $d->usage_limit && $d->usage_count >= $d->usage_limit => 'exhausted',
+                    default => 'active',
+                });
+
+                return $d;
+            });
+
+        $given = (float) Order::where('store_id', $user->store_id)->revenue()->sum('discount_amount');
 
         $stats = [
             'total_discounts' => $discounts->count(),
-            'active_discounts' => $discounts->where('is_active', true)->count(),
-            'total_uses' => $discounts->sum('usage_count'),
+            'active_discounts' => $discounts->where('status', 'active')->count(),
+            'total_uses' => (int) $discounts->sum('usage_count'),
+            'discount_given' => $given,
         ];
 
         return Inertia::render('Discounts/Index', [
-            'discounts' => $discounts,
+            'discounts' => $discounts->values(),
             'stats' => $stats,
         ]);
     }
@@ -79,9 +95,11 @@ class DiscountController extends Controller
      */
     public function store(Request $request)
     {
+        $request->merge(['code' => strtoupper(trim((string) $request->input('code')))]);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'code' => ['required', 'string', 'max:50', 'unique:discounts,code'],
+            'code' => ['required', 'string', 'max:50', Rule::unique('discounts', 'code')->where('store_id', $request->user()->store_id)],
             'type' => ['required', 'in:percentage,fixed'],
             'value' => ['required', 'numeric', 'min:0'],
             'min_order' => ['required', 'numeric', 'min:0'],
@@ -92,6 +110,10 @@ class DiscountController extends Controller
         ]);
 
         $user = $request->user();
+
+        if ($validated['type'] === 'percentage' && $validated['value'] > 100) {
+            return back()->withErrors(['value' => 'Diskon persen maksimal 100.']);
+        }
 
         Discount::create([
             'store_id' => $user->store_id,
@@ -113,9 +135,11 @@ class DiscountController extends Controller
             abort(403);
         }
 
+        $request->merge(['code' => strtoupper(trim((string) $request->input('code')))]);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'code' => ['required', 'string', 'max:50', 'unique:discounts,code,' . $discount->id],
+            'code' => ['required', 'string', 'max:50', Rule::unique('discounts', 'code')->where('store_id', $user->store_id)->ignore($discount->id)],
             'type' => ['required', 'in:percentage,fixed'],
             'value' => ['required', 'numeric', 'min:0'],
             'min_order' => ['required', 'numeric', 'min:0'],
@@ -126,7 +150,10 @@ class DiscountController extends Controller
             'is_active' => ['boolean'],
         ]);
 
-        $validated['code'] = strtoupper($validated['code']);
+        if ($validated['type'] === 'percentage' && $validated['value'] > 100) {
+            return back()->withErrors(['value' => 'Diskon persen maksimal 100.']);
+        }
+
         $discount->update($validated);
 
         return redirect()->back()->with('success', 'Diskon berhasil diperbarui');

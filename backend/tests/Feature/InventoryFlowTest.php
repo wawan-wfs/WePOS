@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Category;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\StockLedger;
@@ -187,5 +188,30 @@ class InventoryFlowTest extends TestCase
     {
         $this->actingAs($this->owner)->post('/categories', ['name' => 'Makanan'])->assertRedirect();
         $this->assertDatabaseHas('categories', ['slug' => 'makanan-2']);
+    }
+
+    public function test_categories_can_be_reordered_toggled_and_legacy_form_urls_redirect(): void
+    {
+        $a = Category::create(['store_id' => $this->store->id, 'name' => 'Aaa', 'slug' => 'aaa', 'position' => 1, 'is_active' => true]);
+        $b = Category::create(['store_id' => $this->store->id, 'name' => 'Bbb', 'slug' => 'bbb', 'position' => 2, 'is_active' => true]);
+
+        $this->actingAs($this->owner)->post('/categories/reorder', ['ids' => [$b->id, $a->id]])->assertRedirect();
+        $this->assertSame(1, $b->fresh()->position);
+        $this->assertSame(2, $a->fresh()->position);
+
+        $this->actingAs($this->owner)->post("/categories/{$a->id}/toggle")->assertRedirect();
+        $this->assertFalse((bool) $a->fresh()->is_active);
+
+        $this->actingAs($this->owner)->get('/categories/create')->assertRedirect('/categories?new=1');
+        $this->actingAs($this->owner)->get("/categories/{$a->id}/edit")->assertRedirect("/categories?edit={$a->id}");
+    }
+
+    public function test_category_parent_must_belong_to_the_same_store(): void
+    {
+        $other = \App\Models\Store::create(['name' => 'Other', 'slug' => 'other']);
+        $foreign = Category::create(['store_id' => $other->id, 'name' => 'Foreign', 'slug' => 'foreign', 'position' => 1, 'is_active' => true]);
+
+        $this->actingAs($this->owner)->post('/categories', ['name' => 'Child', 'parent_id' => $foreign->id])
+            ->assertSessionHasErrors('parent_id');
     }
 }

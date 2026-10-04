@@ -152,6 +152,8 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::middleware('permission:manage_categories')->group(function () {
+        Route::post('/categories/reorder', [CategoryController::class, 'reorder'])->name('categories.reorder');
+        Route::post('/categories/{category}/toggle', [CategoryController::class, 'toggle'])->name('categories.toggle');
         Route::resource('categories', CategoryController::class);
     });
 

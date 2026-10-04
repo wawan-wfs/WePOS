@@ -19,31 +19,25 @@ class CategoryController extends Controller
 
         $categories = Category::where('store_id', $user->store_id)
             ->withCount('products')
-            ->with('children')
+            ->with(['children' => fn ($q) => $q->withCount('products')->ordered()])
             ->whereNull('parent_id')
             ->ordered()
             ->get();
 
         return Inertia::render('Categories/Index', [
+            'intent' => $request->boolean('new') ? 'new' : null,
+            'editId' => $request->integer('edit') ?: null,
             'categories' => $categories,
+            'parentOptions' => $categories->map(fn ($c) => ['id' => $c->id, 'name' => $c->name])->values(),
         ]);
     }
 
     /**
-     * Show the form for creating a new resource.
+     * Creating happens in a modal on the index page; keep the old URL working.
      */
-    public function create(Request $request): Response
+    public function create()
     {
-        $user = $request->user();
-
-        $parentCategories = Category::where('store_id', $user->store_id)
-            ->whereNull('parent_id')
-            ->ordered()
-            ->get(['id', 'name']);
-
-        return Inertia::render('Categories/Create', [
-            'parentCategories' => $parentCategories,
-        ]);
+        return redirect()->route('categories.index', ['new' => 1]);
     }
 
     /**
@@ -60,6 +54,10 @@ class CategoryController extends Controller
 
         $user = $request->user();
 
+        if (!empty($validated['parent_id']) && !Category::where('store_id', $user->store_id)->whereKey($validated['parent_id'])->exists()) {
+            return back()->withErrors(['parent_id' => 'Kategori induk tidak valid.']);
+        }
+
         Category::create([
             'store_id' => $user->store_id,
             'name' => $validated['name'],
@@ -75,27 +73,13 @@ class CategoryController extends Controller
     }
 
     /**
-     * Show the form for editing the specified resource.
+     * Editing happens in a modal on the index page; keep the old URL working.
      */
-    public function edit(Request $request, Category $category): Response
+    public function edit(Request $request, Category $category)
     {
-        $user = $request->user();
+        abort_unless($category->store_id === $request->user()->store_id, 403);
 
-        // Ensure category belongs to user's store
-        if ($category->store_id !== $user->store_id) {
-            abort(403);
-        }
-
-        $parentCategories = Category::where('store_id', $user->store_id)
-            ->whereNull('parent_id')
-            ->where('id', '!=', $category->id)
-            ->ordered()
-            ->get(['id', 'name']);
-
-        return Inertia::render('Categories/Edit', [
-            'category' => $category,
-            'parentCategories' => $parentCategories,
-        ]);
+        return redirect()->route('categories.index', ['edit' => $category->id]);
     }
 
     /**
@@ -116,9 +100,15 @@ class CategoryController extends Controller
             'is_active' => ['boolean'],
         ]);
 
-        // A category can't be its own parent (or be nested under its own child)
-        if (!empty($validated['parent_id']) && (int) $validated['parent_id'] === $category->id) {
-            return back()->withErrors(['parent_id' => 'Kategori tidak bisa menjadi induk dirinya sendiri.']);
+        // A category can't be its own parent (or be nested under its own child) and the parent must be ours
+        if (!empty($validated['parent_id'])) {
+            if ((int) $validated['parent_id'] === $category->id) {
+                return back()->withErrors(['parent_id' => 'Kategori tidak bisa menjadi induk dirinya sendiri.']);
+            }
+            $parent = Category::where('store_id', $user->store_id)->find($validated['parent_id']);
+            if (!$parent || $parent->parent_id === $category->id) {
+                return back()->withErrors(['parent_id' => 'Kategori induk tidak valid.']);
+            }
         }
 
         $category->update([
@@ -155,5 +145,39 @@ class CategoryController extends Controller
 
         return redirect()->route('categories.index')
             ->with('success', 'Kategori berhasil dihapus.');
+    }
+
+    /**
+     * Persist a new manual order (array of category ids, top to bottom).
+     */
+    public function reorder(Request $request)
+    {
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1'],
+            'ids.*' => ['integer'],
+        ]);
+
+        $storeId = $request->user()->store_id;
+        $owned = Category::where('store_id', $storeId)->whereIn('id', $validated['ids'])->pluck('id')->all();
+
+        foreach (array_values($validated['ids']) as $position => $id) {
+            if (in_array($id, $owned, true)) {
+                Category::whereKey($id)->update(['position' => $position + 1]);
+            }
+        }
+
+        return back();
+    }
+
+    /**
+     * Flip the active flag (quick switch on the list).
+     */
+    public function toggle(Request $request, Category $category)
+    {
+        abort_unless($category->store_id === $request->user()->store_id, 403);
+
+        $category->update(['is_active' => !$category->is_active]);
+
+        return back()->with('success', $category->is_active ? "{$category->name} diaktifkan." : "{$category->name} dinonaktifkan.");
     }
 }

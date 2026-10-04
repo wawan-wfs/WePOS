@@ -55,7 +55,7 @@ class PagesSmokeTest extends TestCase
         return array_map(fn ($url) => [$url], [
             '/dashboard', '/pos', '/orders', '/orders?status=active', '/orders?search=ORD&payment_status=paid',
             '/tables', '/reservations', '/kitchen',
-            '/products', '/products/create', '/categories', '/categories/create', '/modifiers', '/discounts',
+            '/products', '/products/create', '/categories', '/modifiers', '/discounts',
             '/inventory', '/stock-opname', '/suppliers', '/purchase-orders',
             '/customers', '/customers?tier=bronze&sort=total_spent&dir=desc', '/shifts', '/expenses',
             '/reports', '/reports?period=month', '/reports?period=year', '/reports?from=2024-01-01&to=2024-02-01', '/analytics',

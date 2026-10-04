@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Modifier;
-use App\Models\ModifierOption;
 use App\Models\Product;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -38,7 +37,7 @@ class ModifierController extends Controller
             'name' => ['required', 'string', 'max:100'],
             'is_required' => ['boolean'],
             'min_selections' => ['integer', 'min:0'],
-            'max_selections' => ['integer', 'min:1'],
+            'max_selections' => ['integer', 'min:1', 'gte:min_selections'],
             'options' => ['required', 'array', 'min:1'],
             'options.*.name' => ['required', 'string', 'max:100'],
             'options.*.price' => ['required', 'numeric', 'min:0'],
@@ -82,7 +81,7 @@ class ModifierController extends Controller
             'name' => ['required', 'string', 'max:100'],
             'is_required' => ['boolean'],
             'min_selections' => ['integer', 'min:0'],
-            'max_selections' => ['integer', 'min:1'],
+            'max_selections' => ['integer', 'min:1', 'gte:min_selections'],
             'options' => ['required', 'array', 'min:1'],
             'options.*.id' => ['nullable', 'integer'],
             'options.*.name' => ['required', 'string', 'max:100'],
@@ -109,7 +108,8 @@ class ModifierController extends Controller
         // Update or create options
         foreach ($validated['options'] as $option) {
             if (!empty($option['id'])) {
-                ModifierOption::where('id', $option['id'])->update([
+                // scoped through the relation so another store's option id can never be touched
+                $modifier->options()->where('id', $option['id'])->update([
                     'name' => $option['name'],
                     'price' => $option['price'],
                     'is_default' => $option['is_default'] ?? false,
