@@ -23,6 +23,7 @@ class AuthenticatedSessionController extends Controller
         return Inertia::render('Auth/Login', [
             'canResetPassword' => true,
             'status' => session('status'),
+            'demo' => (bool) config('app.demo'),
         ]);
     }
 

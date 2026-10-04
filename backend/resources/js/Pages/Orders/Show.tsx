@@ -1,286 +1,377 @@
-import React from 'react';
-import { Head, Link } from '@inertiajs/react';
+import React, { useState } from 'react';
+import { Head, Link, router } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardHeader, CardTitle, CardBody, Badge, Button, Table } from '@/Components/ui';
-import { ArrowLeft, Receipt, User, Calendar, CreditCard, ShoppingCart, Printer } from 'lucide-react';
+import { Card, CardHeader, CardTitle, CardBody, Badge, Button, Modal, Textarea, PageHeader, toast, cn } from '@/Components/ui';
+import { ArrowLeft, Receipt, User, CreditCard, ShoppingCart, Printer, Ban, Undo2, CheckCircle2, CircleDot, XCircle, Ticket, Phone, Utensils, Store } from 'lucide-react';
+import { apiRequest } from '@/lib/api';
+import { formatCurrency, formatDateTime, orderStatusMeta, orderTypeLabel, paymentMethodLabel, paymentStatusMeta } from '@/lib/format';
 import type { Order } from '@/types';
 
+type FullOrder = Order & {
+    refunds?: Array<{ id: number; amount: number | string; reason: string; created_at: string; user?: { name: string } }>;
+    discount?: { id: number; name: string; code: string } | null;
+};
+
 interface OrderShowProps {
-    order: Order;
+    order: FullOrder;
+    can: { void: boolean; refund: boolean };
 }
 
-const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-    }).format(amount);
-};
+interface Step {
+    key: string;
+    label: string;
+    time?: string | null;
+    state: 'done' | 'current' | 'todo' | 'failed';
+}
 
-const formatDateTime = (dateString: string) => {
-    const date = new Date(dateString);
-    return date.toLocaleString('id-ID', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    });
-};
+function buildTimeline(order: FullOrder): Step[] {
+    const paid = order.payment_status === 'paid' || order.payment_status === 'refunded';
+    const firstPayment = order.payments?.[0]?.created_at;
+    const rank: Record<string, number> = { pending: 0, processing: 1, ready: 2, completed: 3 };
+    const r = rank[order.status] ?? -1;
 
-export default function OrderShow({ order }: OrderShowProps) {
-    const statusColors: Record<string, 'success' | 'warning' | 'danger' | 'neutral'> = {
-        completed: 'success',
-        processing: 'warning',
-        pending: 'warning',
-        cancelled: 'danger',
-        ready: 'success',
-    };
+    if (order.status === 'cancelled') {
+        return [
+            { key: 'created', label: 'Order dibuat', time: order.created_at, state: 'done' },
+            ...(paid ? [{ key: 'paid', label: 'Dibayar', time: firstPayment, state: 'done' as const }] : []),
+            {
+                key: 'cancelled',
+                label: order.payment_status === 'refunded' ? 'Dibatalkan & dikembalikan' : 'Dibatalkan',
+                time: order.cancelled_at,
+                state: 'failed',
+            },
+        ];
+    }
 
-    const statusLabels: Record<string, string> = {
-        completed: 'Selesai',
-        processing: 'Diproses',
-        pending: 'Menunggu',
-        cancelled: 'Dibatalkan',
-        ready: 'Siap',
-    };
-
-    const paymentMethodLabels: Record<string, string> = {
-        cash: 'Tunai',
-        card: 'Kartu',
-        transfer: 'Transfer',
-        qris: 'QRIS',
-        other: 'Lainnya',
-    };
-
-    const itemColumns = [
-        {
-            key: 'name',
-            header: 'Produk',
-            render: (item: typeof order.items[0]) => (
-                <div>
-                    <p className="font-medium">{item.name}</p>
-                    {item.notes && <p className="text-xs text-muted">{item.notes}</p>}
-                </div>
-            ),
-        },
-        {
-            key: 'quantity',
-            header: 'Qty',
-            render: (item: typeof order.items[0]) => <span>{item.quantity}x</span>,
-        },
-        {
-            key: 'price',
-            header: 'Harga',
-            render: (item: typeof order.items[0]) => <span>{formatCurrency(item.unit_price)}</span>,
-        },
-        {
-            key: 'subtotal',
-            header: 'Subtotal',
-            render: (item: typeof order.items[0]) => (
-                <span className="font-medium">{formatCurrency(item.subtotal)}</span>
-            ),
-        },
+    return [
+        { key: 'created', label: 'Order dibuat', time: order.created_at, state: 'done' },
+        { key: 'paid', label: 'Pembayaran', time: paid ? firstPayment : null, state: paid ? 'done' : 'current' },
+        { key: 'processing', label: 'Diproses dapur', state: r >= 2 ? 'done' : r === 1 ? 'current' : 'todo' },
+        { key: 'ready', label: 'Siap diantar', state: r >= 3 ? 'done' : r === 2 ? 'current' : 'todo' },
+        { key: 'completed', label: 'Selesai', time: order.completed_at, state: r >= 3 ? 'done' : 'todo' },
     ];
+}
+
+export default function OrderShow({ order, can }: OrderShowProps) {
+    const [dialog, setDialog] = useState<null | 'void' | 'refund'>(null);
+    const [reason, setReason] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+
+    const status = orderStatusMeta[order.status] ?? { label: order.status, variant: 'neutral' as const };
+    const pay = paymentStatusMeta[order.payment_status] ?? { label: order.payment_status, variant: 'neutral' as const };
+    const steps = buildTimeline(order);
+
+    const canVoid = order.status !== 'cancelled' && order.status !== 'completed' && (order.payment_status !== 'paid' || can.void);
+    const canRefund = order.status === 'completed' && order.payment_status === 'paid' && can.refund;
+
+    const open = (kind: 'void' | 'refund') => {
+        setReason('');
+        setError('');
+        setDialog(kind);
+    };
+
+    const submit = async () => {
+        if (dialog === 'refund' && !reason.trim()) {
+            setError('Alasan refund wajib diisi');
+            return;
+        }
+        setBusy(true);
+        const url = dialog === 'refund' ? `/pos/orders/${order.id}/refund` : `/pos/orders/${order.id}/cancel`;
+        const res = await apiRequest(url, 'POST', { reason: reason.trim() || null });
+        setBusy(false);
+        if (!res.ok) {
+            setError(res.error ?? 'Gagal memproses');
+            return;
+        }
+        toast.success(dialog === 'refund' ? 'Order berhasil direfund' : 'Order dibatalkan');
+        setDialog(null);
+        router.reload();
+    };
+
+    const lineTotal = (i: Order['items'][number]) => Number(i.subtotal);
 
     return (
         <AuthenticatedLayout
             title={`Order ${order.order_number}`}
             header={
-                <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-4">
-                        <Link href="/orders">
-                            <Button variant="ghost" size="sm">
-                                <ArrowLeft size={20} />
-                            </Button>
-                        </Link>
-                        <div>
-                            <h1 className="page-title">{order.order_number}</h1>
-                            <p className="page-subtitle">{formatDateTime(order.created_at)}</p>
-                        </div>
-                    </div>
-                    <div className="flex gap-2">
-                        <Badge variant={statusColors[order.status] || 'neutral'} className="text-sm px-3 py-1">
-                            {statusLabels[order.status] || order.status}
-                        </Badge>
-                        <a href={`/receipt/${order.id}`} target="_blank" rel="noopener noreferrer">
-                            <Button variant="secondary" leftIcon={<Printer size={18} />}>
-                                Cetak Struk
-                            </Button>
-                        </a>
-                    </div>
-                </div>
+                <PageHeader
+                    icon={<Receipt size={24} />}
+                    title={order.order_number}
+                    subtitle={formatDateTime(order.created_at)}
+                    actions={
+                        <>
+                            <Link href="/orders">
+                                <Button variant="ghost" leftIcon={<ArrowLeft size={18} />}>
+                                    Kembali
+                                </Button>
+                            </Link>
+                            <Badge variant={status.variant} dot className="text-sm">
+                                {status.label}
+                            </Badge>
+                            <Badge variant={pay.variant} className="text-sm">
+                                {pay.label}
+                            </Badge>
+                            <a href={`/receipt/${order.id}`} target="_blank" rel="noopener noreferrer">
+                                <Button variant="secondary" leftIcon={<Printer size={18} />}>
+                                    Struk
+                                </Button>
+                            </a>
+                            {canVoid && (
+                                <Button variant="secondary" onClick={() => open('void')} leftIcon={<Ban size={18} />}>
+                                    Batalkan
+                                </Button>
+                            )}
+                            {canRefund && (
+                                <Button variant="danger" onClick={() => open('refund')} leftIcon={<Undo2 size={18} />}>
+                                    Refund
+                                </Button>
+                            )}
+                        </>
+                    }
+                />
             }
         >
             <Head title={`Order ${order.order_number}`} />
 
+            {/* Timeline */}
+            <Card className="mb-6">
+                <CardBody>
+                    <ol className="order-steps">
+                        {steps.map((s, i) => (
+                            <li key={s.key} className={cn('order-step', `is-${s.state}`)} style={{ ['--i' as string]: i } as React.CSSProperties}>
+                                <span className="order-step-dot">
+                                    {s.state === 'done' ? <CheckCircle2 size={18} /> : s.state === 'failed' ? <XCircle size={18} /> : <CircleDot size={18} />}
+                                </span>
+                                <div>
+                                    <strong>{s.label}</strong>
+                                    {s.time && <small>{formatDateTime(s.time)}</small>}
+                                </div>
+                            </li>
+                        ))}
+                    </ol>
+                    {order.cancel_reason && (
+                        <p className="order-cancel-reason">
+                            <Ban size={14} /> {order.cancel_reason}
+                        </p>
+                    )}
+                </CardBody>
+            </Card>
+
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Order Details */}
                 <div className="lg:col-span-2 space-y-6">
-                    {/* Items */}
                     <Card>
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2">
-                                <ShoppingCart size={20} />
-                                Item Pesanan
+                                <ShoppingCart size={20} /> Item pesanan
                             </CardTitle>
+                            <span className="text-sm text-muted">{order.items.reduce((s, i) => s + i.quantity, 0)} item</span>
                         </CardHeader>
                         <CardBody>
-                            <Table
-                                columns={itemColumns}
-                                data={order.items || []}
-                                keyExtractor={(item) => item.id}
-                                emptyMessage="Tidak ada item"
-                            />
+                            <ul className="order-items">
+                                {order.items.map((item, i) => (
+                                    <li key={item.id} style={{ ['--i' as string]: i } as React.CSSProperties}>
+                                        <span className="order-item-qty">{item.quantity}×</span>
+                                        <div className="order-item-main">
+                                            <strong>{item.name}</strong>
+                                            {item.modifiers?.length > 0 && <small>{item.modifiers.map((m) => m.name.split(': ')[1] ?? m.name).join(' • ')}</small>}
+                                            {item.notes && <em>“{item.notes}”</em>}
+                                            <span className="text-xs text-muted">{formatCurrency(item.unit_price)} / item</span>
+                                        </div>
+                                        <strong className="tabular-nums">{formatCurrency(lineTotal(item))}</strong>
+                                    </li>
+                                ))}
+                            </ul>
                         </CardBody>
                     </Card>
 
-                    {/* Payment Info */}
                     <Card>
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2">
-                                <CreditCard size={20} />
-                                Pembayaran
+                                <CreditCard size={20} /> Pembayaran
                             </CardTitle>
                         </CardHeader>
                         <CardBody>
-                            {order.payments && order.payments.length > 0 ? (
+                            {order.payments?.length ? (
                                 <div className="space-y-3">
-                                    {order.payments.map((payment) => (
-                                        <div
-                                            key={payment.id}
-                                            className="flex items-center justify-between p-3 rounded-lg"
-                                            style={{ background: 'var(--bg-tertiary)' }}
-                                        >
-                                            <div className="flex items-center gap-3">
-                                                <CreditCard size={18} style={{ color: '#818cf8' }} />
-                                                <span className="capitalize">
-                                                    {paymentMethodLabels[payment.payment_method] || payment.payment_method}
-                                                </span>
+                                    {order.payments.map((p) => (
+                                        <div key={p.id} className="order-payment">
+                                            <div className="icon-tile icon-tile-primary" style={{ width: 40, height: 40 }}>
+                                                <CreditCard size={18} />
                                             </div>
-                                            <span className="font-semibold">{formatCurrency(payment.amount)}</span>
+                                            <div style={{ flex: 1 }}>
+                                                <strong>{paymentMethodLabel[p.payment_method] ?? p.payment_method}</strong>
+                                                <small>{formatDateTime(p.created_at)}{p.reference ? ` · ref ${p.reference}` : ''}</small>
+                                            </div>
+                                            <div style={{ textAlign: 'right' }}>
+                                                <strong className="tabular-nums">{formatCurrency(p.amount)}</strong>
+                                                {p.tendered_amount && Number(p.tendered_amount) > Number(p.amount) && <small>diterima {formatCurrency(p.tendered_amount)}</small>}
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
                             ) : (
-                                <p className="text-muted text-center py-4">Belum ada pembayaran</p>
+                                <p className="text-muted text-center" style={{ padding: 16 }}>
+                                    Belum ada pembayaran
+                                </p>
+                            )}
+
+                            {order.refunds && order.refunds.length > 0 && (
+                                <div className="order-refunds">
+                                    {order.refunds.map((r) => (
+                                        <div key={r.id}>
+                                            <Undo2 size={16} />
+                                            <span>
+                                                Refund {formatCurrency(r.amount)} — {r.reason}
+                                                <small>
+                                                    {' '}
+                                                    · {r.user?.name} · {formatDateTime(r.created_at)}
+                                                </small>
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
                             )}
                         </CardBody>
                     </Card>
                 </div>
 
-                {/* Summary Sidebar */}
                 <div className="space-y-6">
-                    {/* Customer Info */}
                     <Card>
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2">
-                                <User size={20} />
-                                Pelanggan
+                                <User size={20} /> Pelanggan & layanan
                             </CardTitle>
                         </CardHeader>
                         <CardBody>
-                            <div className="space-y-3">
-                                <div className="flex justify-between">
-                                    <span className="text-muted">Nama</span>
-                                    <span className="font-medium">{order.customer?.name || 'Walk-in'}</span>
+                            <dl className="order-dl">
+                                <div>
+                                    <dt>Pelanggan</dt>
+                                    <dd>
+                                        {order.customer ? (
+                                            <Link href={`/customers/${order.customer.id}`} className="text-primary-400">
+                                                {order.customer.name}
+                                            </Link>
+                                        ) : (
+                                            'Walk-in'
+                                        )}
+                                    </dd>
                                 </div>
                                 {order.customer?.phone && (
-                                    <div className="flex justify-between">
-                                        <span className="text-muted">Telepon</span>
-                                        <span>{order.customer.phone}</span>
+                                    <div>
+                                        <dt>Telepon</dt>
+                                        <dd>
+                                            <Phone size={12} style={{ display: 'inline' }} /> {order.customer.phone}
+                                        </dd>
                                     </div>
                                 )}
-                                <div className="flex justify-between">
-                                    <span className="text-muted">Tipe</span>
-                                    <span className="capitalize">
-                                        {order.order_type === 'dine_in' ? 'Dine In' :
-                                            order.order_type === 'takeaway' ? 'Take Away' : 'Delivery'}
-                                    </span>
+                                <div>
+                                    <dt>Tipe</dt>
+                                    <dd>
+                                        <Utensils size={12} style={{ display: 'inline' }} /> {orderTypeLabel[order.order_type] ?? order.order_type}
+                                    </dd>
                                 </div>
                                 {order.table_number && (
-                                    <div className="flex justify-between">
-                                        <span className="text-muted">Meja</span>
-                                        <span>{order.table_number}</span>
+                                    <div>
+                                        <dt>Meja</dt>
+                                        <dd>{order.table_number}</dd>
                                     </div>
                                 )}
-                            </div>
+                                <div>
+                                    <dt>Kasir</dt>
+                                    <dd>{order.user?.name ?? '-'}</dd>
+                                </div>
+                                {order.notes && (
+                                    <div>
+                                        <dt>Catatan</dt>
+                                        <dd>{order.notes}</dd>
+                                    </div>
+                                )}
+                            </dl>
                         </CardBody>
                     </Card>
 
-                    {/* Order Summary */}
                     <Card>
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2">
-                                <Receipt size={20} />
-                                Ringkasan
+                                <Store size={20} /> Ringkasan
                             </CardTitle>
                         </CardHeader>
                         <CardBody>
-                            <div className="space-y-3">
-                                <div className="flex justify-between">
-                                    <span className="text-muted">Subtotal</span>
-                                    <span>{formatCurrency(order.subtotal)}</span>
+                            <dl className="order-dl">
+                                <div>
+                                    <dt>Subtotal</dt>
+                                    <dd className="tabular-nums">{formatCurrency(order.subtotal)}</dd>
                                 </div>
-                                {order.discount_amount > 0 && (
-                                    <div className="flex justify-between">
-                                        <span className="text-muted">Diskon</span>
-                                        <span style={{ color: '#10b981' }}>-{formatCurrency(order.discount_amount)}</span>
+                                {Number(order.discount_amount) > 0 && (
+                                    <div>
+                                        <dt>
+                                            <Ticket size={12} style={{ display: 'inline' }} /> Diskon{order.discount ? ` (${order.discount.code})` : ''}
+                                        </dt>
+                                        <dd className="tabular-nums" style={{ color: 'var(--color-success-500)' }}>
+                                            −{formatCurrency(order.discount_amount)}
+                                        </dd>
                                     </div>
                                 )}
-                                {order.tax_amount > 0 && (
-                                    <div className="flex justify-between">
-                                        <span className="text-muted">Pajak</span>
-                                        <span>{formatCurrency(order.tax_amount)}</span>
+                                {Number(order.service_charge) > 0 && (
+                                    <div>
+                                        <dt>Service</dt>
+                                        <dd className="tabular-nums">{formatCurrency(order.service_charge)}</dd>
                                     </div>
                                 )}
-                                {order.service_charge > 0 && (
-                                    <div className="flex justify-between">
-                                        <span className="text-muted">Service</span>
-                                        <span>{formatCurrency(order.service_charge)}</span>
+                                {Number(order.tax_amount) > 0 && (
+                                    <div>
+                                        <dt>Pajak</dt>
+                                        <dd className="tabular-nums">{formatCurrency(order.tax_amount)}</dd>
                                     </div>
                                 )}
-                                <div className="pt-3 border-t" style={{ borderColor: 'var(--border-primary)' }}>
-                                    <div className="flex justify-between">
-                                        <span className="font-semibold">Total</span>
-                                        <span className="text-xl font-bold" style={{ color: '#818cf8' }}>
-                                            {formatCurrency(order.total)}
-                                        </span>
-                                    </div>
+                                <div className="is-total">
+                                    <dt>Total</dt>
+                                    <dd className="tabular-nums">{formatCurrency(order.total)}</dd>
                                 </div>
-                                {order.paid_amount > 0 && (
+                                {Number(order.paid_amount) > 0 && (
                                     <>
-                                        <div className="flex justify-between">
-                                            <span className="text-muted">Dibayar</span>
-                                            <span>{formatCurrency(order.paid_amount)}</span>
+                                        <div>
+                                            <dt>Diterima</dt>
+                                            <dd className="tabular-nums">{formatCurrency(order.paid_amount)}</dd>
                                         </div>
-                                        <div className="flex justify-between">
-                                            <span className="text-muted">Kembalian</span>
-                                            <span>{formatCurrency(order.change_amount)}</span>
+                                        <div>
+                                            <dt>Kembalian</dt>
+                                            <dd className="tabular-nums">{formatCurrency(order.change_amount)}</dd>
                                         </div>
                                     </>
                                 )}
-                            </div>
-                        </CardBody>
-                    </Card>
-
-                    {/* Meta Info */}
-                    <Card>
-                        <CardBody>
-                            <div className="space-y-2 text-sm">
-                                <div className="flex justify-between">
-                                    <span className="text-muted">Kasir</span>
-                                    <span>{order.user?.name}</span>
-                                </div>
-                                <div className="flex justify-between">
-                                    <span className="text-muted">Waktu</span>
-                                    <span>{formatDateTime(order.created_at)}</span>
-                                </div>
-                            </div>
+                            </dl>
                         </CardBody>
                     </Card>
                 </div>
             </div>
+
+            <Modal
+                isOpen={dialog !== null}
+                onClose={() => !busy && setDialog(null)}
+                title={dialog === 'refund' ? 'Refund order' : 'Batalkan order'}
+                size="sm"
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setDialog(null)} disabled={busy}>
+                            Kembali
+                        </Button>
+                        <Button variant="danger" onClick={submit} isLoading={busy}>
+                            {dialog === 'refund' ? 'Ya, refund' : 'Ya, batalkan'}
+                        </Button>
+                    </>
+                }
+            >
+                <p className="text-sm text-secondary" style={{ marginBottom: 14 }}>
+                    {dialog === 'refund'
+                        ? 'Stok dikembalikan, poin & statistik pelanggan dibalik, dan order dikeluarkan dari pendapatan.'
+                        : order.payment_status === 'paid'
+                          ? 'Order sudah dibayar: pembayaran akan ditandai dikembalikan dan stok dikembalikan.'
+                          : 'Order belum dibayar akan dibatalkan.'}
+                </p>
+                <Textarea label={dialog === 'refund' ? 'Alasan (wajib)' : 'Alasan (opsional)'} value={reason} onChange={(e) => setReason(e.target.value)} error={error} placeholder="mis. pesanan salah / makanan dingin" style={{ minHeight: 84 }} />
+            </Modal>
         </AuthenticatedLayout>
     );
 }

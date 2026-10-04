@@ -1,264 +1,274 @@
-import React, { useState } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import React, { useMemo, useState } from 'react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardBody, Badge, Button, useToast } from '@/Components/ui';
-import { Users, Clock, ShoppingCart, Eye, Utensils, Coffee, Star } from 'lucide-react';
-import type { Order } from '@/types';
+import {
+    Button,
+    Input,
+    Modal,
+    PageHeader,
+    StatCard,
+    FilterChips,
+    Dropdown,
+    Badge,
+    EmptyState,
+    Stagger,
+    cn,
+    useConfirm,
+} from '@/Components/ui';
+import { LayoutGrid, Users, Plus, MoreVertical, ShoppingCart, Eye, Sparkles, Clock, CalendarClock, BellRing, Trash2, CheckCircle2, Utensils } from 'lucide-react';
+import { useNow } from '@/hooks/useMotion';
+import { formatCurrency, timeAgo } from '@/lib/format';
 
-interface Table {
+interface TableRow {
     id: number;
     name: string;
     capacity: number;
     zone: string;
-    x: number;
-    y: number;
+    status: 'available' | 'occupied' | 'ready' | 'reserved' | 'cleaning';
+    stored_status: string;
+    reservation: { name: string; time: string; party_size: number } | null;
 }
 
-interface TablesIndexProps {
-    tables: Table[];
-    activeOrders: Record<string, Order[]>;
+interface ActiveOrder {
+    id: number;
+    order_number: string;
+    total: number | string;
+    status: string;
+    payment_status: string;
+    created_at: string;
+    items: Array<{ id: number; name: string; quantity: number }>;
 }
 
-const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-    }).format(amount);
+interface TablesProps {
+    tables: TableRow[];
+    activeOrders: Record<string, ActiveOrder[]>;
+    canManage: boolean;
+}
+
+const statusMeta: Record<TableRow['status'], { label: string; tone: string; icon: React.ReactNode }> = {
+    available: { label: 'Tersedia', tone: 'success', icon: <CheckCircle2 size={14} /> },
+    occupied: { label: 'Terisi', tone: 'primary', icon: <Utensils size={14} /> },
+    ready: { label: 'Siap diantar', tone: 'warning', icon: <BellRing size={14} /> },
+    reserved: { label: 'Reservasi', tone: 'info', icon: <CalendarClock size={14} /> },
+    cleaning: { label: 'Dibersihkan', tone: 'neutral', icon: <Sparkles size={14} /> },
 };
 
-const zoneIcons: Record<string, React.ReactNode> = {
-    Indoor: <Utensils size={16} />,
-    Outdoor: <Coffee size={16} />,
-    VIP: <Star size={16} />,
-};
+function TableCard({ table, orders, canManage, index }: { table: TableRow; orders: ActiveOrder[]; canManage: boolean; index: number }) {
+    const confirm = useConfirm();
+    const meta = statusMeta[table.status];
+    const order = orders[0];
+    const total = orders.reduce((s, o) => s + Number(o.total), 0);
+    const itemCount = orders.reduce((s, o) => s + o.items.reduce((n, i) => n + i.quantity, 0), 0);
 
-const zoneColors: Record<string, string> = {
-    Indoor: '#6366f1',
-    Outdoor: '#10b981',
-    VIP: '#f59e0b',
-};
+    const setStatus = (status: string) => router.post(`/tables/${table.id}/status`, { status }, { preserveScroll: true });
 
-export default function TablesIndex({ tables, activeOrders }: TablesIndexProps) {
-    const [selectedZone, setSelectedZone] = useState<string | null>(null);
-
-    const zones = [...new Set(tables.map(t => t.zone))];
-
-    const filteredTables = selectedZone
-        ? tables.filter(t => t.zone === selectedZone)
-        : tables;
-
-    const getTableStatus = (table: Table) => {
-        const orders = activeOrders[table.name] || [];
-        if (orders.length === 0) return 'available';
-        if (orders.some(o => o.status === 'ready')) return 'ready';
-        if (orders.some(o => o.status === 'processing')) return 'occupied';
-        return 'occupied';
+    const remove = async () => {
+        const ok = await confirm({ title: `Hapus ${table.name}?`, message: 'Meja akan dihapus dari denah. Riwayat order tidak terpengaruh.', confirmText: 'Ya, hapus' });
+        if (ok) router.delete(`/tables/${table.id}`, { preserveScroll: true });
     };
 
-    const statusColors: Record<string, { bg: string; border: string; text: string }> = {
-        available: { bg: 'rgba(16, 185, 129, 0.1)', border: '#10b981', text: '#10b981' },
-        occupied: { bg: 'rgba(99, 102, 241, 0.1)', border: '#6366f1', text: '#6366f1' },
-        ready: { bg: 'rgba(245, 158, 11, 0.1)', border: '#f59e0b', text: '#f59e0b' },
-        reserved: { bg: 'rgba(139, 92, 246, 0.1)', border: '#8b5cf6', text: '#8b5cf6' },
-    };
+    const menu = [
+        ...(table.status !== 'available' && orders.length === 0
+            ? [{ label: 'Tandai tersedia', icon: <CheckCircle2 size={16} />, onClick: () => setStatus('available') }]
+            : []),
+        ...(table.status !== 'cleaning' && orders.length === 0 ? [{ label: 'Tandai dibersihkan', icon: <Sparkles size={16} />, onClick: () => setStatus('cleaning') }] : []),
+        ...(table.status !== 'reserved' && orders.length === 0 ? [{ label: 'Tandai reservasi', icon: <CalendarClock size={16} />, onClick: () => setStatus('reserved') }] : []),
+        ...(canManage ? [{ label: 'Hapus meja', icon: <Trash2 size={16} />, onClick: remove, variant: 'danger' as const, divider: true }] : []),
+    ];
 
-    const statusLabels: Record<string, string> = {
-        available: 'Tersedia',
-        occupied: 'Terisi',
-        ready: 'Siap Antar',
-        reserved: 'Reservasi',
-    };
+    return (
+        <div className={cn('table-card', `is-${table.status}`)} style={{ ['--i' as string]: index } as React.CSSProperties}>
+            <div className="table-card-head">
+                <Badge variant={meta.tone as 'success'} dot>
+                    {meta.label}
+                </Badge>
+                {menu.length > 0 && (
+                    <Dropdown
+                        trigger={
+                            <span className="icon-btn" style={{ width: 32, height: 32 }} aria-label={`Menu ${table.name}`}>
+                                <MoreVertical size={16} />
+                            </span>
+                        }
+                        items={menu}
+                    />
+                )}
+            </div>
 
-    // Stats
-    const totalTables = tables.length;
-    const occupiedTables = tables.filter(t => getTableStatus(t) !== 'available').length;
-    const availableTables = totalTables - occupiedTables;
+            <div className="table-card-body">
+                <div className={cn('table-shape', table.capacity <= 2 && 'is-round')}>
+                    <strong>{table.name.replace(/^Meja\s*/i, '') || table.name}</strong>
+                    {table.status === 'ready' && <span className="table-ring" />}
+                </div>
+                <h3>{table.name}</h3>
+                <p className="table-meta">
+                    <Users size={13} /> {table.capacity} orang · {table.zone}
+                </p>
+            </div>
+
+            {order ? (
+                <div className="table-order">
+                    <div className="table-order-row">
+                        <span>#{order.order_number.split('-').slice(-1)[0]}</span>
+                        <strong>{formatCurrency(total)}</strong>
+                    </div>
+                    <p>
+                        {itemCount} item · <Clock size={11} style={{ display: 'inline', verticalAlign: '-1px' }} /> {timeAgo(order.created_at)}
+                        {order.payment_status !== 'paid' && <em> · belum dibayar</em>}
+                    </p>
+                    <Link href={`/orders/${order.id}`} className="table-link">
+                        <Eye size={14} /> Detail order
+                    </Link>
+                </div>
+            ) : table.reservation ? (
+                <div className="table-order is-reservation">
+                    <div className="table-order-row">
+                        <span>{table.reservation.name}</span>
+                        <strong>{table.reservation.time}</strong>
+                    </div>
+                    <p>{table.reservation.party_size} orang</p>
+                </div>
+            ) : (
+                <div className="table-actions">
+                    {(table.status === 'available' || table.status === 'reserved') && (
+                        <Link href={`/pos?table=${encodeURIComponent(table.name)}`} className="table-link is-primary">
+                            <ShoppingCart size={14} /> Order baru
+                        </Link>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+export default function TablesIndex({ tables, activeOrders, canManage }: TablesProps) {
+    const [zone, setZone] = useState('');
+    const [addOpen, setAddOpen] = useState(false);
+    const now = useNow(60_000);
+
+    const zones = useMemo(() => [...new Set(tables.map((t) => t.zone))], [tables]);
+    const visible = zone ? tables.filter((t) => t.zone === zone) : tables;
+
+    const counts = useMemo(
+        () => ({
+            available: tables.filter((t) => t.status === 'available').length,
+            occupied: tables.filter((t) => t.status === 'occupied').length,
+            ready: tables.filter((t) => t.status === 'ready').length,
+            other: tables.filter((t) => t.status === 'reserved' || t.status === 'cleaning').length,
+        }),
+        [tables]
+    );
+
+    const revenueOpen = Object.values(activeOrders).flat().reduce((s, o) => s + Number(o.total), 0);
+
+    const form = useForm({ name: '', capacity: '4', zone: 'Indoor' });
+
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        form.post('/tables', {
+            preserveScroll: true,
+            onSuccess: () => {
+                setAddOpen(false);
+                form.reset();
+            },
+        });
+    };
 
     return (
         <AuthenticatedLayout
             title="Meja"
             header={
-                <div className="flex justify-between items-center">
-                    <div>
-                        <h1 className="page-title">Manajemen Meja</h1>
-                        <p className="page-subtitle">Lihat status dan kelola meja</p>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        {/* Zone Filter */}
-                        <div className="flex gap-2">
-                            <button
-                                onClick={() => setSelectedZone(null)}
-                                className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${selectedZone === null ? 'ring-2 ring-offset-2' : ''
-                                    }`}
-                                style={{
-                                    background: 'var(--bg-tertiary)',
-                                    color: 'var(--text-primary)',
-                                }}
-                            >
-                                Semua
-                            </button>
-                            {zones.map(zone => (
-                                <button
-                                    key={zone}
-                                    onClick={() => setSelectedZone(zone)}
-                                    className={`px-3 py-1.5 rounded-lg text-sm font-medium flex items-center gap-1.5 transition-all ${selectedZone === zone ? 'ring-2 ring-offset-2' : ''
-                                        }`}
-                                    style={{
-                                        background: `${zoneColors[zone]}20`,
-                                        color: zoneColors[zone],
-                                    }}
-                                >
-                                    {zoneIcons[zone]} {zone}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                </div>
+                <PageHeader
+                    icon={<LayoutGrid size={24} />}
+                    title="Denah Meja"
+                    subtitle={`Status meja langsung • diperbarui ${now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`}
+                    actions={
+                        <>
+                            <Button variant="secondary" onClick={() => router.reload({ only: ['tables', 'activeOrders'] })} leftIcon={<Clock size={16} />}>
+                                Segarkan
+                            </Button>
+                            {canManage && (
+                                <Button onClick={() => setAddOpen(true)} leftIcon={<Plus size={18} />}>
+                                    Tambah meja
+                                </Button>
+                            )}
+                        </>
+                    }
+                />
             }
         >
             <Head title="Meja" />
 
-            {/* Stats */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-                <Card>
-                    <CardBody style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(16, 185, 129, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                        }}>
-                            <Users size={24} style={{ color: '#10b981' }} />
-                        </div>
-                        <div>
-                            <p className="text-2xl font-bold">{availableTables}</p>
-                            <p className="text-sm text-muted">Meja Tersedia</p>
-                        </div>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(99, 102, 241, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                        }}>
-                            <ShoppingCart size={24} style={{ color: '#6366f1' }} />
-                        </div>
-                        <div>
-                            <p className="text-2xl font-bold">{occupiedTables}</p>
-                            <p className="text-sm text-muted">Meja Terisi</p>
-                        </div>
-                    </CardBody>
-                </Card>
-                <Card>
-                    <CardBody style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                        <div style={{
-                            width: '48px',
-                            height: '48px',
-                            background: 'rgba(245, 158, 11, 0.15)',
-                            borderRadius: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                        }}>
-                            <Utensils size={24} style={{ color: '#f59e0b' }} />
-                        </div>
-                        <div>
-                            <p className="text-2xl font-bold">{totalTables}</p>
-                            <p className="text-sm text-muted">Total Meja</p>
-                        </div>
-                    </CardBody>
-                </Card>
-            </div>
+            <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                <StatCard label="Tersedia" count={counts.available} icon={<CheckCircle2 size={22} />} iconColor="success" hint={`dari ${tables.length} meja`} />
+                <StatCard label="Terisi" count={counts.occupied} icon={<Utensils size={22} />} iconColor="primary" hint={`${formatCurrency(revenueOpen)} order berjalan`} />
+                <StatCard label="Siap diantar" count={counts.ready} icon={<BellRing size={22} />} iconColor="warning" />
+                <StatCard label="Reservasi / bersih" count={counts.other} icon={<CalendarClock size={22} />} iconColor="danger" />
+            </Stagger>
 
-            {/* Tables Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                {filteredTables.map(table => {
-                    const status = getTableStatus(table);
-                    const orders = activeOrders[table.name] || [];
-                    const colors = statusColors[status];
+            {zones.length > 1 && (
+                <FilterChips
+                    className="mb-6"
+                    value={zone}
+                    onChange={setZone}
+                    options={[{ value: '', label: 'Semua zona', count: tables.length }, ...zones.map((z) => ({ value: z, label: z, count: tables.filter((t) => t.zone === z).length }))]}
+                />
+            )}
 
-                    return (
-                        <Card
-                            key={table.id}
-                            className="cursor-pointer hover:scale-105 transition-transform"
-                            style={{
-                                background: colors.bg,
-                                border: `2px solid ${colors.border}`,
-                            }}
-                        >
-                            <CardBody className="text-center p-4">
-                                <div className="flex justify-between items-start mb-2">
-                                    <span
-                                        className="text-xs px-2 py-0.5 rounded"
-                                        style={{ background: `${zoneColors[table.zone]}30`, color: zoneColors[table.zone] }}
-                                    >
-                                        {table.zone}
-                                    </span>
-                                    <span className="text-xs text-muted flex items-center gap-1">
-                                        <Users size={12} /> {table.capacity}
-                                    </span>
-                                </div>
+            {visible.length === 0 ? (
+                <EmptyState
+                    icon={<LayoutGrid size={30} />}
+                    title="Belum ada meja"
+                    description="Tambahkan meja agar kasir bisa memilih nomor meja pada order dine-in."
+                    action={canManage ? <Button onClick={() => setAddOpen(true)} leftIcon={<Plus size={18} />}>Tambah meja pertama</Button> : undefined}
+                />
+            ) : (
+                <div className="table-floor">
+                    {visible.map((table, i) => (
+                        <TableCard key={table.id} table={table} orders={activeOrders[table.name] ?? []} canManage={canManage} index={i} />
+                    ))}
+                </div>
+            )}
 
-                                <h3 className="text-lg font-bold mb-1" style={{ color: colors.text }}>
-                                    {table.name}
-                                </h3>
-
-                                <Badge
-                                    variant={status === 'available' ? 'success' : status === 'ready' ? 'warning' : 'neutral'}
-                                    className="text-xs"
-                                >
-                                    {statusLabels[status]}
-                                </Badge>
-
-                                {orders.length > 0 && (
-                                    <div className="mt-3 pt-3 border-t" style={{ borderColor: colors.border }}>
-                                        <p className="text-xs text-muted mb-1">Order #{orders[0].order_number}</p>
-                                        <p className="font-semibold text-sm" style={{ color: colors.text }}>
-                                            {formatCurrency(orders[0].total)}
-                                        </p>
-                                        <Link href={`/orders/${orders[0].id}`}>
-                                            <Button variant="ghost" size="sm" className="mt-2">
-                                                <Eye size={14} /> Detail
-                                            </Button>
-                                        </Link>
-                                    </div>
-                                )}
-
-                                {status === 'available' && (
-                                    <Link href="/pos" className="mt-3 block">
-                                        <Button variant="ghost" size="sm" className="w-full">
-                                            + Order Baru
-                                        </Button>
-                                    </Link>
-                                )}
-                            </CardBody>
-                        </Card>
-                    );
-                })}
-            </div>
-
-            {/* Legend */}
-            <div className="mt-6 flex flex-wrap gap-4 justify-center">
-                {Object.entries(statusColors).map(([status, colors]) => (
-                    <div key={status} className="flex items-center gap-2">
-                        <div
-                            className="w-4 h-4 rounded"
-                            style={{ background: colors.bg, border: `2px solid ${colors.border}` }}
-                        />
-                        <span className="text-sm text-muted">{statusLabels[status]}</span>
-                    </div>
+            <div className="table-legend">
+                {Object.entries(statusMeta).map(([key, m]) => (
+                    <span key={key} className={`is-${key}`}>
+                        <i /> {m.label}
+                    </span>
                 ))}
             </div>
+
+            <Modal
+                isOpen={addOpen}
+                onClose={() => setAddOpen(false)}
+                title="Tambah meja"
+                size="sm"
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setAddOpen(false)}>
+                            Batal
+                        </Button>
+                        <Button onClick={submit} isLoading={form.processing}>
+                            Simpan
+                        </Button>
+                    </>
+                }
+            >
+                <form onSubmit={submit}>
+                    <Input label="Nama meja" value={form.data.name} onChange={(e) => form.setData('name', e.target.value)} error={form.errors.name} placeholder="mis. Meja 16 atau VIP 3" autoFocus />
+                    <div className="grid grid-cols-2 gap-4">
+                        <Input label="Kapasitas" type="number" min={1} max={30} value={form.data.capacity} onChange={(e) => form.setData('capacity', e.target.value)} error={form.errors.capacity} />
+                        <div>
+                            <Input label="Zona" list="zone-options" value={form.data.zone} onChange={(e) => form.setData('zone', e.target.value)} error={form.errors.zone} />
+                            <datalist id="zone-options">
+                                {[...new Set(['Indoor', 'Outdoor', 'VIP', ...zones])].map((z) => (
+                                    <option key={z} value={z} />
+                                ))}
+                            </datalist>
+                        </div>
+                    </div>
+                    <button type="submit" hidden />
+                </form>
+            </Modal>
         </AuthenticatedLayout>
     );
 }

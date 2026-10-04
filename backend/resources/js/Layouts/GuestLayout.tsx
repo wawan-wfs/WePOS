@@ -1,175 +1,91 @@
 import React from 'react';
+import { Link } from '@inertiajs/react';
+import { Zap, Smartphone, WifiOff, BarChart3, Moon, Sun, TrendingUp, ShoppingCart } from 'lucide-react';
+import { Tooltip } from '@/Components/ui';
+import { useTheme } from '@/hooks/useTheme';
 
 interface GuestLayoutProps {
     children: React.ReactNode;
 }
 
+const features = [
+    { icon: <Zap size={20} />, title: 'Super cepat', description: 'Transaksi selesai dalam hitungan detik' },
+    { icon: <Smartphone size={20} />, title: 'Semua perangkat', description: 'Tablet, HP, atau PC — satu tampilan' },
+    { icon: <BarChart3 size={20} />, title: 'Laporan real-time', description: 'Pantau penjualan dan stok kapan saja' },
+    { icon: <WifiOff size={20} />, title: 'Keranjang aman', description: 'Keranjang tersimpan walau koneksi putus' },
+];
+
 export default function GuestLayout({ children }: GuestLayoutProps) {
+    const { toggleTheme, isDark } = useTheme();
+
     return (
-        <div style={{ minHeight: '100vh', display: 'flex', background: '#0f172a' }}>
-            {/* Left Panel - Branding */}
-            <div
-                className="hidden lg:flex"
-                style={{
-                    width: '50%',
-                    position: 'relative',
-                    overflow: 'hidden',
-                }}
-            >
-                {/* Background gradient */}
-                <div
-                    style={{
-                        position: 'absolute',
-                        inset: 0,
-                        background: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #a855f7 100%)',
-                    }}
-                />
+        <div className="auth-shell">
+            <aside className="auth-brand" aria-hidden="false">
+                <span className="auth-blob anim-blob" style={{ top: '-8%', left: '-10%', width: 380, height: 380, background: '#a78bfa' }} />
+                <span className="auth-blob anim-blob" style={{ bottom: '-12%', right: '-8%', width: 420, height: 420, background: '#38bdf8', animationDelay: '-5s' }} />
+                <span className="auth-blob anim-blob" style={{ top: '40%', right: '20%', width: 220, height: 220, background: '#f472b6', animationDelay: '-9s', opacity: 0.35 }} />
+                <div className="auth-grid" />
 
-                {/* Pattern overlay */}
-                <div
-                    style={{
-                        position: 'absolute',
-                        inset: 0,
-                        opacity: 0.1,
-                        backgroundImage: `url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='1'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")`,
-                    }}
-                />
+                <div className="auth-brand-inner">
+                    <Link href="/" className="auth-logo anim-pop" aria-label="WePOS">
+                        W
+                    </Link>
+                    <h1 className="auth-headline anim-fade-up">
+                        Kasir modern untuk
+                        <br />
+                        bisnis yang bertumbuh.
+                    </h1>
+                    <p className="auth-sub anim-fade-up" style={{ animationDelay: '120ms' }}>
+                        Satu aplikasi untuk kasir, dapur, stok, dan laporan — dibuat untuk kecepatan di jam sibuk.
+                    </p>
 
-                {/* Content */}
-                <div
-                    style={{
-                        position: 'relative',
-                        zIndex: 10,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        justifyContent: 'center',
-                        alignItems: 'center',
-                        width: '100%',
-                        padding: '3rem',
-                        color: 'white',
-                    }}
-                >
-                    <div style={{ maxWidth: '28rem', textAlign: 'center' }}>
-                        {/* Logo */}
-                        <div
-                            style={{
-                                width: '80px',
-                                height: '80px',
-                                background: 'rgba(255, 255, 255, 0.2)',
-                                borderRadius: '16px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                marginBottom: '2rem',
-                                marginLeft: 'auto',
-                                marginRight: 'auto',
-                                backdropFilter: 'blur(4px)',
-                            }}
-                        >
-                            <span style={{ fontSize: '2.25rem', fontWeight: 'bold' }}>W</span>
-                        </div>
+                    <ul className="auth-features">
+                        {features.map((f, i) => (
+                            <li key={f.title} className="auth-feature" style={{ animationDelay: `${240 + i * 90}ms` }}>
+                                <span className="auth-feature-icon">{f.icon}</span>
+                                <div>
+                                    <strong>{f.title}</strong>
+                                    <span>{f.description}</span>
+                                </div>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
 
-                        <h1 style={{ fontSize: '2.25rem', fontWeight: 'bold', marginBottom: '1rem' }}>
-                            WePOS Solo
-                        </h1>
-                        <p style={{ fontSize: '1.25rem', color: 'rgba(255, 255, 255, 0.8)', marginBottom: '2rem' }}>
-                            Sistem POS Modern untuk Bisnis Anda
-                        </p>
-
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', textAlign: 'left' }}>
-                            <FeatureItem
-                                icon="⚡"
-                                title="Super Cepat"
-                                description="Transaksi dalam hitungan detik"
-                            />
-                            <FeatureItem
-                                icon="📱"
-                                title="Multi-Device"
-                                description="Akses dari tablet, HP, atau PC"
-                            />
-                            <FeatureItem
-                                icon="🔒"
-                                title="Offline-First"
-                                description="Tetap berjalan saat internet mati"
-                            />
-                            <FeatureItem
-                                icon="📊"
-                                title="Real-time Analytics"
-                                description="Pantau bisnis kapan saja"
-                            />
-                        </div>
+                {/* floating mini cards */}
+                <div className="auth-float auth-float-a anim-float">
+                    <span className="icon-tile icon-tile-success" style={{ width: 36, height: 36 }}>
+                        <TrendingUp size={18} />
+                    </span>
+                    <div>
+                        <strong>+24%</strong>
+                        <span>vs kemarin</span>
                     </div>
                 </div>
-
-                {/* Decorative circles */}
-                <div
-                    style={{
-                        position: 'absolute',
-                        bottom: '-8rem',
-                        left: '-8rem',
-                        width: '16rem',
-                        height: '16rem',
-                        background: 'rgba(255, 255, 255, 0.1)',
-                        borderRadius: '50%',
-                        filter: 'blur(64px)',
-                    }}
-                />
-                <div
-                    style={{
-                        position: 'absolute',
-                        top: '-8rem',
-                        right: '-8rem',
-                        width: '16rem',
-                        height: '16rem',
-                        background: 'rgba(255, 255, 255, 0.1)',
-                        borderRadius: '50%',
-                        filter: 'blur(64px)',
-                    }}
-                />
-            </div>
-
-            {/* Right Panel - Form */}
-            <div
-                style={{
-                    flex: 1,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '2rem',
-                }}
-            >
-                <div style={{ width: '100%', maxWidth: '28rem' }}>
-                    {children}
+                <div className="auth-float auth-float-b anim-float" style={{ animationDelay: '-2.5s' }}>
+                    <span className="icon-tile icon-tile-primary" style={{ width: 36, height: 36 }}>
+                        <ShoppingCart size={18} />
+                    </span>
+                    <div>
+                        <strong>128 order</strong>
+                        <span>hari ini</span>
+                    </div>
                 </div>
-            </div>
-        </div>
-    );
-}
+            </aside>
 
-interface FeatureItemProps {
-    icon: string;
-    title: string;
-    description: string;
-}
+            <main className="auth-main">
+                <div className="auth-topbar">
+                    <Tooltip content={isDark ? 'Mode terang' : 'Mode gelap'} side="left">
+                        <button type="button" className="icon-btn theme-toggle" onClick={toggleTheme} aria-label="Ganti tema">
+                            {isDark ? <Sun size={20} /> : <Moon size={20} />}
+                        </button>
+                    </Tooltip>
+                </div>
 
-function FeatureItem({ icon, title, description }: FeatureItemProps) {
-    return (
-        <div
-            style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: '1rem',
-                padding: '1rem',
-                background: 'rgba(255, 255, 255, 0.1)',
-                borderRadius: '12px',
-                backdropFilter: 'blur(4px)',
-            }}
-        >
-            <span style={{ fontSize: '1.5rem' }}>{icon}</span>
-            <div>
-                <h3 style={{ fontWeight: '600' }}>{title}</h3>
-                <p style={{ fontSize: '0.875rem', color: 'rgba(255, 255, 255, 0.7)' }}>{description}</p>
-            </div>
+                <div className="auth-card">{children}</div>
+
+                <p className="auth-footer">© {new Date().getFullYear()} WePOS · Point of Sale</p>
+            </main>
         </div>
     );
 }

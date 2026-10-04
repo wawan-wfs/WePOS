@@ -1299,13 +1299,15 @@ a:hover {
     white-space: nowrap;
 }
 
-/* Visibility */
-.hidden {
-    display: none;
-}
+/* Visibility — inside @layer so `lg:flex`, `md:block`, … (unlayered, later) win over `.hidden` */
+@layer utilities {
+    .hidden {
+        display: none;
+    }
 
-.invisible {
-    visibility: hidden;
+    .invisible {
+        visibility: hidden;
+    }
 }
 
 .opacity-0 {

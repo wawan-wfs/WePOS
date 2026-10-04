@@ -1,272 +1,373 @@
-import React, { useState, useEffect } from 'react';
-import { Head, router } from '@inertiajs/react';
-import { Card, CardBody, Badge, Button } from '@/Components/ui';
-import { Clock, Check, ChefHat, Bell, Utensils, Package, RefreshCw } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Head, Link, router } from '@inertiajs/react';
+import { ChefHat, Check, BellRing, Utensils, ShoppingBag, Bike, ArrowLeft, Maximize2, Minimize2, Volume2, VolumeX, Moon, Sun, RefreshCw, Flame, MessageSquare, CircleDollarSign, Hourglass } from 'lucide-react';
+import { Button, FilterChips, Progress, Tooltip, cn } from '@/Components/ui';
+import { useNow, usePrefersReducedMotion } from '@/hooks/useMotion';
+import { useTheme } from '@/hooks/useTheme';
+import { useLocalStorage } from '@/hooks/useUtility';
+import { orderTypeLabel } from '@/lib/format';
 
-interface OrderItem {
+interface KitchenItem {
     id: number;
-    order_id: number;
     name: string;
     quantity: number;
-    notes?: string;
+    notes?: string | null;
+    kitchen_status: 'pending' | 'preparing' | 'done';
+    modifiers?: Array<{ id: number; name: string }>;
 }
 
 interface KitchenOrder {
     id: number;
     order_number: string;
-    order_type: string;
-    table_number?: string;
-    customer_name?: string;
-    status: string;
-    items: OrderItem[];
+    order_type: 'dine_in' | 'takeaway' | 'delivery';
+    table_number?: string | null;
+    customer_name?: string | null;
+    status: 'pending' | 'processing';
+    payment_status: string;
+    notes?: string | null;
+    items: KitchenItem[];
     created_at: string;
-    minutes_ago: number;
 }
 
 interface ReadyOrder {
     id: number;
     order_number: string;
-    table_number?: string;
-    customer_name?: string;
+    order_type: string;
+    table_number?: string | null;
+    customer_name?: string | null;
+    payment_status: string;
 }
 
-interface KitchenIndexProps {
+interface KitchenProps {
     orders: KitchenOrder[];
     readyOrders: ReadyOrder[];
 }
 
-export default function KitchenIndex({ orders, readyOrders }: KitchenIndexProps) {
-    const [lastRefresh, setLastRefresh] = useState(new Date());
+const REFRESH_SECONDS = 15;
+const typeIcon = { dine_in: <Utensils size={14} />, takeaway: <ShoppingBag size={14} />, delivery: <Bike size={14} /> } as const;
 
-    // Auto refresh every 30 seconds
+function chime() {
+    try {
+        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new Ctx();
+        [880, 1175].forEach((f, i) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.frequency.value = f;
+            osc.type = 'triangle';
+            const t = ctx.currentTime + i * 0.16;
+            gain.gain.setValueAtTime(0.0001, t);
+            gain.gain.exponentialRampToValueAtTime(0.12, t + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+            osc.connect(gain).connect(ctx.destination);
+            osc.start(t);
+            osc.stop(t + 0.4);
+        });
+        setTimeout(() => ctx.close(), 900);
+    } catch {
+        /* no audio */
+    }
+}
+
+function elapsed(createdAt: string, now: Date) {
+    const sec = Math.max(0, Math.floor((now.getTime() - new Date(createdAt).getTime()) / 1000));
+    const m = Math.floor(sec / 60);
+    return { sec, label: `${String(m).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`, minutes: m };
+}
+
+const urgency = (minutes: number) => (minutes >= 15 ? 'late' : minutes >= 8 ? 'warn' : 'ok');
+
+export default function KitchenIndex({ orders, readyOrders }: KitchenProps) {
+    const now = useNow(1000);
+    const reduced = usePrefersReducedMotion();
+    const { toggleTheme, isDark } = useTheme();
+    const [sound, setSound] = useLocalStorage<boolean>('wepos-kds-sound', true);
+    const [filter, setFilter] = useState('all');
+    const [fullscreen, setFullscreen] = useState(false);
+    const [countdown, setCountdown] = useState(REFRESH_SECONDS);
+    const [busy, setBusy] = useState<number | null>(null);
+    const seen = useRef<Set<number> | null>(null);
+    const [fresh, setFresh] = useState<Set<number>>(new Set());
+
+    // Auto-refresh with a visible countdown; also refresh when the tab becomes visible again
     useEffect(() => {
-        const interval = setInterval(() => {
-            router.reload({ only: ['orders', 'readyOrders'] });
-            setLastRefresh(new Date());
-        }, 30000);
-        return () => clearInterval(interval);
+        const id = window.setInterval(() => {
+            setCountdown((c) => {
+                if (c <= 1) {
+                    router.reload({ only: ['orders', 'readyOrders'] });
+                    return REFRESH_SECONDS;
+                }
+                return c - 1;
+            });
+        }, 1000);
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') router.reload({ only: ['orders', 'readyOrders'] });
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            window.clearInterval(id);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
     }, []);
 
-    const handleStatusUpdate = (orderId: number, status: string) => {
-        router.post(`/kitchen/${orderId}/status`, { status }, {
+    // Detect new orders → highlight + chime
+    useEffect(() => {
+        const ids = new Set(orders.map((o) => o.id));
+        if (seen.current) {
+            const added = orders.filter((o) => !seen.current!.has(o.id)).map((o) => o.id);
+            if (added.length) {
+                setFresh(new Set(added));
+                if (sound) chime();
+                window.setTimeout(() => setFresh(new Set()), 4000);
+            }
+        }
+        seen.current = ids;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [orders]);
+
+    useEffect(() => {
+        const onChange = () => setFullscreen(!!document.fullscreenElement);
+        document.addEventListener('fullscreenchange', onChange);
+        return () => document.removeEventListener('fullscreenchange', onChange);
+    }, []);
+
+    const toggleFullscreen = () => {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else document.documentElement.requestFullscreen?.();
+    };
+
+    const post = (url: string, data: Record<string, string> = {}, id?: number) => {
+        setBusy(id ?? null);
+        router.post(url, data, {
             preserveScroll: true,
+            only: ['orders', 'readyOrders', 'flash'],
+            onFinish: () => {
+                setBusy(null);
+                setCountdown(REFRESH_SECONDS);
+            },
         });
     };
 
-    const getTimeColor = (minutes: number) => {
-        if (minutes < 5) return '#10b981';
-        if (minutes < 10) return '#f59e0b';
-        return '#ef4444';
-    };
-
-    const orderTypeLabels: Record<string, string> = {
-        dine_in: 'Dine In',
-        takeaway: 'Take Away',
-        delivery: 'Delivery',
-    };
+    const visible = useMemo(() => (filter === 'all' ? orders : orders.filter((o) => o.order_type === filter)), [orders, filter]);
+    const pending = orders.filter((o) => o.status === 'pending').length;
+    const cooking = orders.filter((o) => o.status === 'processing').length;
+    const avgWait = orders.length ? Math.round(orders.reduce((s, o) => s + elapsed(o.created_at, now).minutes, 0) / orders.length) : 0;
 
     return (
-        <div style={{
-            minHeight: '100vh',
-            background: '#0f172a',
-            color: 'white',
-            padding: '1rem'
-        }}>
-            <Head title="Kitchen Display" />
+        <div className="kds">
+            <Head title="Dapur" />
 
-            {/* Header */}
-            <div className="flex justify-between items-center mb-6">
-                <div className="flex items-center gap-3">
-                    <div style={{
-                        width: '48px',
-                        height: '48px',
-                        background: 'linear-gradient(135deg, #f59e0b, #ef4444)',
-                        borderRadius: '12px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center'
-                    }}>
-                        <ChefHat size={28} />
+            <header className="kds-header">
+                <div className="kds-title">
+                    <Tooltip content="Kembali ke dashboard" side="bottom">
+                        <Link href="/dashboard" className="icon-btn" aria-label="Kembali">
+                            <ArrowLeft size={20} />
+                        </Link>
+                    </Tooltip>
+                    <div className="kds-logo">
+                        <ChefHat size={26} />
                     </div>
                     <div>
-                        <h1 className="text-2xl font-bold">Kitchen Display</h1>
-                        <p className="text-gray-400 text-sm">
-                            {orders.length} order aktif • Refresh: {lastRefresh.toLocaleTimeString('id-ID')}
+                        <h1>Kitchen Display</h1>
+                        <p>
+                            {orders.length} order aktif · {now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                         </p>
                     </div>
                 </div>
-                <Button
-                    variant="secondary"
-                    onClick={() => router.reload()}
-                    leftIcon={<RefreshCw size={18} />}
-                >
-                    Refresh
-                </Button>
-            </div>
 
-            {/* Main Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-                {/* Orders Queue - 3 columns */}
-                <div className="lg:col-span-3">
-                    {orders.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center py-20" style={{ background: '#1e293b', borderRadius: '16px' }}>
-                            <Utensils size={64} style={{ color: '#475569' }} />
-                            <p className="text-xl text-gray-400 mt-4">Tidak ada order aktif</p>
-                            <p className="text-gray-500">Order baru akan muncul otomatis</p>
+                <div className="kds-stats">
+                    <div className="kds-stat is-wait">
+                        <strong>{pending}</strong>
+                        <span>Menunggu</span>
+                    </div>
+                    <div className="kds-stat is-cook">
+                        <strong>{cooking}</strong>
+                        <span>Dimasak</span>
+                    </div>
+                    <div className="kds-stat is-ready">
+                        <strong>{readyOrders.length}</strong>
+                        <span>Siap</span>
+                    </div>
+                    <div className="kds-stat">
+                        <strong>{avgWait}m</strong>
+                        <span>Rata-rata</span>
+                    </div>
+                </div>
+
+                <div className="kds-tools">
+                    <button type="button" className="kds-refresh" onClick={() => { router.reload({ only: ['orders', 'readyOrders'] }); setCountdown(REFRESH_SECONDS); }} aria-label="Segarkan sekarang">
+                        <svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true">
+                            <circle cx="18" cy="18" r="15" fill="none" stroke="var(--border-secondary)" strokeWidth="3" />
+                            <circle cx="18" cy="18" r="15" fill="none" stroke="var(--color-primary-400)" strokeWidth="3" strokeLinecap="round" strokeDasharray={94.2} strokeDashoffset={94.2 * (1 - countdown / REFRESH_SECONDS)} transform="rotate(-90 18 18)" style={{ transition: reduced ? undefined : 'stroke-dashoffset 1s linear' }} />
+                        </svg>
+                        <RefreshCw size={13} />
+                    </button>
+                    <Tooltip content={sound ? 'Suara aktif' : 'Suara mati'} side="bottom">
+                        <button type="button" className="icon-btn" onClick={() => setSound((s) => !s)} aria-label="Ubah suara">
+                            {sound ? <Volume2 size={20} /> : <VolumeX size={20} />}
+                        </button>
+                    </Tooltip>
+                    <Tooltip content={isDark ? 'Mode terang' : 'Mode gelap'} side="bottom">
+                        <button type="button" className="icon-btn theme-toggle" onClick={toggleTheme} aria-label="Ganti tema">
+                            {isDark ? <Sun size={20} /> : <Moon size={20} />}
+                        </button>
+                    </Tooltip>
+                    <Tooltip content="Layar penuh" side="bottom">
+                        <button type="button" className="icon-btn" onClick={toggleFullscreen} aria-label="Layar penuh">
+                            {fullscreen ? <Minimize2 size={20} /> : <Maximize2 size={20} />}
+                        </button>
+                    </Tooltip>
+                </div>
+            </header>
+
+            <div className="kds-body">
+                <section className="kds-queue">
+                    <FilterChips
+                        className="kds-filter"
+                        value={filter}
+                        onChange={setFilter}
+                        options={[
+                            { value: 'all', label: 'Semua', count: orders.length },
+                            { value: 'dine_in', label: 'Dine In', count: orders.filter((o) => o.order_type === 'dine_in').length },
+                            { value: 'takeaway', label: 'Take Away', count: orders.filter((o) => o.order_type === 'takeaway').length },
+                            { value: 'delivery', label: 'Delivery', count: orders.filter((o) => o.order_type === 'delivery').length },
+                        ]}
+                    />
+
+                    {visible.length === 0 ? (
+                        <div className="kds-empty">
+                            <div className="kds-empty-icon anim-float">
+                                <ChefHat size={56} />
+                            </div>
+                            <h2>Dapur santai 🎉</h2>
+                            <p>Order baru akan muncul di sini otomatis.</p>
                         </div>
                     ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                            {orders.map(order => (
-                                <div
-                                    key={order.id}
-                                    className="rounded-xl overflow-hidden"
-                                    style={{
-                                        background: order.status === 'processing' ? '#1e3a5f' : '#1e293b',
-                                        border: order.status === 'processing' ? '2px solid #3b82f6' : 'none'
-                                    }}
-                                >
-                                    {/* Order Header */}
-                                    <div
-                                        className="p-3 flex justify-between items-center"
-                                        style={{
-                                            background: order.status === 'processing'
-                                                ? 'linear-gradient(135deg, #3b82f6, #1d4ed8)'
-                                                : 'linear-gradient(135deg, #475569, #334155)'
-                                        }}
+                        <div className="kds-grid">
+                            {visible.map((order, i) => {
+                                const t = elapsed(order.created_at, now);
+                                const level = urgency(t.minutes);
+                                const done = order.items.filter((it) => it.kitchen_status === 'done').length;
+                                const isNew = fresh.has(order.id);
+                                return (
+                                    <article
+                                        key={order.id}
+                                        className={cn('kds-card', `is-${order.status}`, `is-${level}`, isNew && 'is-new')}
+                                        style={{ ['--i' as string]: i } as React.CSSProperties}
                                     >
-                                        <div>
-                                            <span className="font-bold text-lg">#{order.order_number}</span>
-                                            <div className="flex items-center gap-2 text-sm opacity-80">
-                                                <span>{orderTypeLabels[order.order_type] || order.order_type}</span>
-                                                {order.table_number && <span>• {order.table_number}</span>}
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center gap-1" style={{ color: getTimeColor(order.minutes_ago) }}>
-                                            <Clock size={16} />
-                                            <span className="font-bold">{order.minutes_ago}m</span>
-                                        </div>
-                                    </div>
-
-                                    {/* Customer */}
-                                    {order.customer_name && (
-                                        <div className="px-3 py-2 text-sm" style={{ background: '#334155' }}>
-                                            👤 {order.customer_name}
-                                        </div>
-                                    )}
-
-                                    {/* Items */}
-                                    <div className="p-3 space-y-2">
-                                        {order.items.map(item => (
-                                            <div
-                                                key={item.id}
-                                                className="flex items-start gap-3 p-2 rounded-lg"
-                                                style={{ background: '#0f172a' }}
-                                            >
-                                                <span
-                                                    className="font-bold text-lg px-2 py-1 rounded"
-                                                    style={{ background: '#3b82f6', minWidth: '32px', textAlign: 'center' }}
-                                                >
-                                                    {item.quantity}
-                                                </span>
-                                                <div className="flex-1">
-                                                    <p className="font-medium">{item.name}</p>
-                                                    {item.notes && (
-                                                        <p className="text-xs text-yellow-400 mt-1">
-                                                            📝 {item.notes}
-                                                        </p>
-                                                    )}
+                                        <header className="kds-card-head">
+                                            <div>
+                                                <div className="kds-order-no">
+                                                    #{order.order_number.split('-').slice(-1)[0]}
+                                                    {order.table_number && <span className="kds-table">{order.table_number}</span>}
+                                                </div>
+                                                <div className="kds-type">
+                                                    {typeIcon[order.order_type]} {orderTypeLabel[order.order_type]}
+                                                    {order.customer_name && <> · {order.customer_name}</>}
                                                 </div>
                                             </div>
-                                        ))}
-                                    </div>
+                                            <div className={cn('kds-timer', `is-${level}`)}>
+                                                {level === 'late' && <Flame size={14} />}
+                                                {t.label}
+                                            </div>
+                                        </header>
 
-                                    {/* Actions */}
-                                    <div className="p-3 flex gap-2">
-                                        {order.status === 'pending' && (
-                                            <Button
-                                                className="flex-1"
-                                                onClick={() => handleStatusUpdate(order.id, 'processing')}
-                                                style={{ background: '#3b82f6' }}
-                                            >
-                                                <ChefHat size={18} /> Mulai Proses
-                                            </Button>
+                                        {order.payment_status !== 'paid' && (
+                                            <div className="kds-unpaid">
+                                                <CircleDollarSign size={14} /> Belum dibayar
+                                            </div>
                                         )}
-                                        {order.status === 'processing' && (
-                                            <Button
-                                                className="flex-1"
-                                                onClick={() => handleStatusUpdate(order.id, 'ready')}
-                                                style={{ background: '#10b981' }}
-                                            >
-                                                <Check size={18} /> Siap Antar
-                                            </Button>
+
+                                        <Progress value={done} max={Math.max(order.items.length, 1)} variant={done === order.items.length ? 'success' : 'primary'} className="kds-progress" />
+
+                                        <ul className="kds-items">
+                                            {order.items.map((item) => (
+                                                <li key={item.id}>
+                                                    <button
+                                                        type="button"
+                                                        className={cn('kds-item', item.kitchen_status === 'done' && 'is-done')}
+                                                        onClick={() => post(`/kitchen/${order.id}/items/${item.id}/done`)}
+                                                        aria-pressed={item.kitchen_status === 'done'}
+                                                    >
+                                                        <span className="kds-qty">{item.quantity}</span>
+                                                        <span className="kds-item-main">
+                                                            <strong>{item.name}</strong>
+                                                            {item.modifiers && item.modifiers.length > 0 && (
+                                                                <small>{item.modifiers.map((m) => m.name.split(': ')[1] ?? m.name).join(' • ')}</small>
+                                                            )}
+                                                            {item.notes && (
+                                                                <em>
+                                                                    <MessageSquare size={11} /> {item.notes}
+                                                                </em>
+                                                            )}
+                                                        </span>
+                                                        <span className="kds-check">
+                                                            <Check size={16} strokeWidth={3} />
+                                                        </span>
+                                                    </button>
+                                                </li>
+                                            ))}
+                                        </ul>
+
+                                        {order.notes && (
+                                            <p className="kds-note">
+                                                <MessageSquare size={13} /> {order.notes}
+                                            </p>
                                         )}
-                                    </div>
-                                </div>
-                            ))}
+
+                                        <footer className="kds-card-foot">
+                                            {order.status === 'pending' ? (
+                                                <Button className="w-full" size="lg" isLoading={busy === order.id} onClick={() => post(`/kitchen/${order.id}/status`, { status: 'processing' }, order.id)} leftIcon={<ChefHat size={18} />}>
+                                                    Mulai masak
+                                                </Button>
+                                            ) : (
+                                                <Button variant="success" className="w-full" size="lg" isLoading={busy === order.id} onClick={() => post(`/kitchen/${order.id}/status`, { status: 'ready' }, order.id)} leftIcon={<BellRing size={18} />}>
+                                                    Siap diantar
+                                                </Button>
+                                            )}
+                                        </footer>
+                                    </article>
+                                );
+                            })}
                         </div>
                     )}
-                </div>
+                </section>
 
-                {/* Ready Orders Panel */}
-                <div>
-                    <div
-                        className="rounded-xl p-4"
-                        style={{ background: 'linear-gradient(135deg, #10b981, #059669)' }}
-                    >
-                        <div className="flex items-center gap-2 mb-4">
-                            <Bell size={24} />
-                            <h2 className="text-xl font-bold">Siap Antar</h2>
-                        </div>
-
-                        {readyOrders.length === 0 ? (
-                            <p className="text-center py-8 opacity-70">Tidak ada order siap</p>
-                        ) : (
-                            <div className="space-y-2">
-                                {readyOrders.map(order => (
-                                    <div
-                                        key={order.id}
-                                        className="p-3 rounded-lg flex justify-between items-center"
-                                        style={{ background: 'rgba(255,255,255,0.2)' }}
-                                    >
-                                        <div>
-                                            <span className="font-bold">#{order.order_number}</span>
-                                            {order.table_number && (
-                                                <p className="text-sm opacity-80">{order.table_number}</p>
-                                            )}
-                                            {order.customer_name && (
-                                                <p className="text-xs opacity-70">{order.customer_name}</p>
-                                            )}
-                                        </div>
-                                        <Button
-                                            size="sm"
-                                            variant="ghost"
-                                            onClick={() => handleStatusUpdate(order.id, 'completed')}
-                                            style={{ background: 'rgba(255,255,255,0.3)' }}
-                                        >
-                                            <Check size={16} />
-                                        </Button>
+                <aside className="kds-ready">
+                    <h2>
+                        <BellRing size={20} /> Siap diantar
+                        <span>{readyOrders.length}</span>
+                    </h2>
+                    {readyOrders.length === 0 ? (
+                        <p className="kds-ready-empty">
+                            <Hourglass size={22} />
+                            Belum ada order siap
+                        </p>
+                    ) : (
+                        <ul>
+                            {readyOrders.map((o, i) => (
+                                <li key={o.id} style={{ ['--i' as string]: i } as React.CSSProperties}>
+                                    <div>
+                                        <strong>#{o.order_number.split('-').slice(-1)[0]}</strong>
+                                        <small>
+                                            {o.table_number ?? orderTypeLabel[o.order_type] ?? o.order_type}
+                                            {o.customer_name ? ` · ${o.customer_name}` : ''}
+                                        </small>
+                                        {o.payment_status !== 'paid' && <em>belum dibayar</em>}
                                     </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Stats */}
-                    <div className="mt-4 grid grid-cols-2 gap-2">
-                        <div className="p-3 rounded-lg text-center" style={{ background: '#1e293b' }}>
-                            <p className="text-2xl font-bold text-yellow-400">
-                                {orders.filter(o => o.status === 'pending').length}
-                            </p>
-                            <p className="text-xs text-gray-400">Menunggu</p>
-                        </div>
-                        <div className="p-3 rounded-lg text-center" style={{ background: '#1e293b' }}>
-                            <p className="text-2xl font-bold text-blue-400">
-                                {orders.filter(o => o.status === 'processing').length}
-                            </p>
-                            <p className="text-xs text-gray-400">Diproses</p>
-                        </div>
-                    </div>
-                </div>
+                                    <button
+                                        type="button"
+                                        disabled={o.payment_status !== 'paid' || busy === o.id}
+                                        title={o.payment_status !== 'paid' ? 'Order belum dibayar' : 'Tandai sudah diantar'}
+                                        onClick={() => post(`/kitchen/${o.id}/status`, { status: 'completed' }, o.id)}
+                                    >
+                                        <Check size={18} /> Diantar
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </aside>
             </div>
         </div>
     );

@@ -81,8 +81,10 @@ export default function POSIndex({ categories = [], products = [], customers = [
     const [sound, setSound] = useLocalStorage<boolean>('wepos-pos-sound', true);
 
     // Order meta
+    // /pos?table=Meja%203 (from the Tables page) pre-selects a dine-in table
+    const presetTable = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('table') ?? '' : '';
     const [orderType, setOrderType] = useState<OrderType>('dine_in');
-    const [tableName, setTableName] = useState('');
+    const [tableName, setTableName] = useState(presetTable);
     const [customer, setCustomer] = useState<PosCustomer | null>(null);
     const [voucher, setVoucher] = useState<DiscountOption | null>(null);
     const [orderNotes, setOrderNotes] = useState('');

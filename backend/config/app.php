@@ -13,7 +13,20 @@ return [
     |
     */
 
-    'name' => env('APP_NAME', 'Laravel'),
+    'name' => env('APP_NAME', 'WePOS'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Demo Mode
+    |--------------------------------------------------------------------------
+    |
+    | When true the login page offers one-click demo accounts (owner / manager /
+    | cashier). Defaults to on for local environments only — never enable it on a
+    | production install that holds real data.
+    |
+    */
+
+    'demo' => (bool) env('APP_DEMO', env('APP_ENV', 'production') === 'local'),
 
     /*
     |--------------------------------------------------------------------------
