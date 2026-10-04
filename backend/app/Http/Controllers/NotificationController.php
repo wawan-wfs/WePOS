@@ -10,34 +10,47 @@ use Inertia\Response;
 class NotificationController extends Controller
 {
     /**
-     * Display notifications
+     * Display notifications (filterable by type / unread, paginated)
      */
     public function index(Request $request): Response
     {
-        $user = $request->user();
+        $storeId = $request->user()->store_id;
+        $type = (string) $request->query('type', '');
+        $unreadOnly = $request->boolean('unread');
 
-        $notifications = Notification::where('store_id', $user->store_id)
-            ->orderBy('created_at', 'desc')
-            ->take(50)
-            ->get()
-            ->map(fn($n) => [
+        $notifications = Notification::where('store_id', $storeId)
+            ->when($type, fn ($q) => $q->where('type', $type))
+            ->when($unreadOnly, fn ($q) => $q->where('read', false))
+            ->orderByDesc('created_at')
+            ->paginate(30)
+            ->withQueryString()
+            ->through(fn ($n) => [
                 'id' => $n->id,
                 'type' => $n->type,
                 'title' => $n->title,
                 'message' => $n->message,
-                'read' => $n->read,
+                'read' => (bool) $n->read,
                 'created_at' => $n->created_at->toISOString(),
                 'action_url' => $n->action_url,
             ]);
 
-        $unreadCount = Notification::where('store_id', $user->store_id)
-            ->unread()
-            ->count();
-
         return Inertia::render('Notifications/Index', [
             'notifications' => $notifications,
-            'unreadCount' => $unreadCount,
+            'unreadCount' => Notification::where('store_id', $storeId)->unread()->count(),
+            'typeCounts' => Notification::where('store_id', $storeId)->selectRaw('type, COUNT(*) as c')->groupBy('type')->pluck('c', 'type'),
+            'readCount' => Notification::where('store_id', $storeId)->where('read', true)->count(),
+            'filters' => ['type' => $type, 'unread' => $unreadOnly ? '1' : ''],
         ]);
+    }
+
+    /**
+     * Delete everything that has already been read
+     */
+    public function clearRead(Request $request)
+    {
+        $deleted = Notification::where('store_id', $request->user()->store_id)->where('read', true)->delete();
+
+        return back()->with('success', $deleted ? "{$deleted} notifikasi dibersihkan." : 'Tidak ada notifikasi yang sudah dibaca.');
     }
 
     /**

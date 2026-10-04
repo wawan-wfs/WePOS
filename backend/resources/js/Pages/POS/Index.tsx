@@ -371,7 +371,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
     };
 
     const openReceipt = (orderId: number) => {
-        const w = window.open(`/receipt/${orderId}`, '_blank', 'width=420,height=680');
+        const w = window.open(`/receipt/${orderId}?print=1`, '_blank', 'width=420,height=680');
         if (w) w.onload = () => setTimeout(() => w.print(), 400);
     };
 

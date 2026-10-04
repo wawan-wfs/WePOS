@@ -1,321 +1,235 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Head } from '@inertiajs/react';
+import { Check, Copy, MessageCircle, Printer, X } from 'lucide-react';
+import { formatCurrency, orderTypeLabel, paymentMethodLabel } from '@/lib/format';
 import type { Order, Store } from '@/types';
 
 interface ReceiptPrintProps {
-    order: Order;
-    store: Store;
+    order: Order & { tendered?: number };
+    store: Store & { logo?: string | null };
 }
 
-const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('id-ID', {
-        style: 'currency',
-        currency: 'IDR',
-        minimumFractionDigits: 0,
-    }).format(amount);
-};
+interface Line {
+    name: string;
+    qty: number;
+    unit: number;
+    subtotal: number;
+    mods: Array<{ name: string; price: number }>;
+    notes?: string | null;
+}
+
+const money = (n: unknown) => formatCurrency(Number(n) || 0);
+
+/** Plain-text version of the receipt for "Salin" / WhatsApp. */
+function toText(order: ReceiptPrintProps['order'], store: ReceiptPrintProps['store'], lines: Line[], inclusive: boolean) {
+    const out: string[] = [store.name];
+    if (store.address) out.push(store.address);
+    out.push('------------------------------', `No: ${order.order_number}`, `Tgl: ${new Date(order.created_at).toLocaleString('id-ID')}`, '------------------------------');
+    lines.forEach((l) => {
+        out.push(`${l.qty}x ${l.name}  ${money(l.subtotal)}`);
+        l.mods.forEach((m) => out.push(`   + ${m.name}`));
+    });
+    out.push('------------------------------', `Subtotal: ${money(order.subtotal)}`);
+    if (Number(order.discount_amount) > 0) out.push(`Diskon: -${money(order.discount_amount)}`);
+    if (Number(order.service_charge) > 0) out.push(`Service: ${money(order.service_charge)}`);
+    if (Number(order.tax_amount) > 0) out.push(`${inclusive ? 'Pajak (termasuk)' : 'Pajak'}: ${money(order.tax_amount)}`);
+    out.push(`TOTAL: ${money(order.total)}`, '------------------------------', store.receipt_footer || 'Terima kasih!');
+    return out.join('\n');
+}
 
 export default function ReceiptPrint({ order, store }: ReceiptPrintProps) {
+    const [copied, setCopied] = useState(false);
+
+    // Only auto-open the print dialog when the POS asks for it (?print=1)
     useEffect(() => {
-        // Auto print when page loads
-        const timer = setTimeout(() => {
-            window.print();
-        }, 500);
-        return () => clearTimeout(timer);
+        if (new URLSearchParams(window.location.search).get('print') !== '1') return;
+        const t = setTimeout(() => window.print(), 500);
+        return () => clearTimeout(t);
     }, []);
 
-    const paymentMethodLabels: Record<string, string> = {
-        cash: 'Tunai',
-        card: 'Kartu',
-        transfer: 'Transfer',
-        qris: 'QRIS',
+    const showLogo = (store.settings as { show_logo?: boolean } | undefined)?.show_logo !== false && !!store.logo;
+    const subtotal = Number(order.subtotal) || 0;
+    const discount = Number(order.discount_amount) || 0;
+    const tax = Number(order.tax_amount) || 0;
+    const service = Number(order.service_charge) || 0;
+    const total = Number(order.total) || 0;
+    // Inclusive tax is part of the price, so the lines no longer add up to the total by themselves
+    const inclusive = tax > 0 && Math.abs(subtotal - discount + tax + service - total) > 1;
+
+    const lines: Line[] = useMemo(
+        () =>
+            (order.items ?? []).map((i: any) => ({
+                name: i.name,
+                qty: Number(i.quantity) || 0,
+                unit: Number(i.unit_price) || 0,
+                subtotal: Number(i.subtotal) || 0,
+                mods: (i.modifiers ?? []).map((m: any) => ({ name: m.name, price: Number(m.price) || 0 })),
+                notes: i.notes,
+            })),
+        [order.items]
+    );
+
+    const payments = (order.payments ?? []) as Array<{ id: number; payment_method: string; amount: number | string; tendered_amount?: number | string | null }>;
+    const tendered = payments.reduce((s, p) => s + (Number(p.tendered_amount) || Number(p.amount) || 0), 0);
+    const paid = payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const change = Math.max(0, tendered - paid);
+
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(toText(order, store, lines, inclusive));
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1800);
+        } catch {
+            /* clipboard blocked */
+        }
     };
+
+    const waText = encodeURIComponent(toText(order, store, lines, inclusive));
+    const phone = (order.customer?.phone ?? '').replace(/\D/g, '');
+    const waHref = `https://wa.me/${phone ? (phone.startsWith('0') ? `62${phone.slice(1)}` : phone) : ''}?text=${waText}`;
 
     return (
         <>
             <Head title={`Struk ${order.order_number}`} />
 
-            <style>{`
-                * {
-                    box-sizing: border-box;
-                }
-                html, body {
-                    margin: 0;
-                    padding: 0;
-                    height: auto;
-                }
-                @media print {
-                    @page {
-                        size: 80mm auto;
-                        margin: 0;
-                    }
-                    html, body {
-                        width: 80mm;
-                        margin: 0 !important;
-                        padding: 0 !important;
-                        background: white !important;
-                        height: auto !important;
-                        overflow: visible !important;
-                    }
-                    .no-print {
-                        display: none !important;
-                    }
-                    .receipt-container {
-                        width: 80mm !important;
-                        margin: 0 !important;
-                        padding: 5mm !important;
-                        box-shadow: none !important;
-                        page-break-after: avoid;
-                        page-break-inside: avoid;
-                    }
-                }
-                @media screen {
-                    body {
-                        background: #f5f5f5;
-                    }
-                }
-            `}</style>
-
-            <div className="no-print" style={{
-                position: 'fixed',
-                top: '20px',
-                right: '20px',
-                zIndex: 1000
-            }}>
-                <button
-                    onClick={() => window.print()}
-                    style={{
-                        padding: '12px 24px',
-                        background: '#6366f1',
-                        color: 'white',
-                        border: 'none',
-                        borderRadius: '8px',
-                        cursor: 'pointer',
-                        fontWeight: 'bold',
-                        marginRight: '10px'
-                    }}
-                >
-                    🖨️ Print
-                </button>
-                <button
-                    onClick={() => window.close()}
-                    style={{
-                        padding: '12px 24px',
-                        background: '#6b7280',
-                        color: 'white',
-                        border: 'none',
-                        borderRadius: '8px',
-                        cursor: 'pointer'
-                    }}
-                >
-                    Tutup
-                </button>
-            </div>
-
-            <div
-                className="receipt-container"
-                style={{
-                    width: '80mm',
-                    margin: '20px auto',
-                    padding: '10mm',
-                    background: 'white',
-                    color: '#000000',
-                    fontFamily: 'Courier New, monospace',
-                    fontSize: '12px',
-                    lineHeight: '1.4',
-                    boxShadow: '0 2px 10px rgba(0,0,0,0.1)'
-                }}
-            >
-                {/* Header */}
-                <div style={{ textAlign: 'center', marginBottom: '10px' }}>
-                    {/* Logo */}
-                    {store?.logo ? (
-                        <img
-                            src={store.logo}
-                            alt={store.name}
-                            style={{
-                                width: '60px',
-                                height: '60px',
-                                objectFit: 'contain',
-                                margin: '0 auto 10px auto',
-                                display: 'block',
-                            }}
-                        />
-                    ) : (
-                        <div
-                            style={{
-                                width: '50px',
-                                height: '50px',
-                                borderRadius: '10px',
-                                background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                margin: '0 auto 10px auto',
-                            }}
-                        >
-                            <span style={{ color: 'white', fontWeight: 'bold', fontSize: '20px' }}>
-                                {store?.name?.charAt(0)?.toUpperCase() || 'W'}
-                            </span>
-                        </div>
-                    )}
-
-                    <h2 style={{ margin: '0 0 5px 0', fontSize: '16px', fontWeight: 'bold', color: '#000' }}>
-                        {store?.name || 'Toko'}
-                    </h2>
-                    {store?.address && (
-                        <p style={{ margin: '0', fontSize: '10px', color: '#333' }}>
-                            {store.address}
-                        </p>
-                    )}
-                    {store?.phone && (
-                        <p style={{ margin: '0', fontSize: '10px', color: '#333' }}>
-                            Tel: {store.phone}
-                        </p>
-                    )}
-                    {store?.receipt_header && (
-                        <p style={{ margin: '5px 0 0 0', fontSize: '10px', color: '#000' }}>
-                            {store.receipt_header}
-                        </p>
-                    )}
+            <div className="rcp-page">
+                <div className="rcp-toolbar no-print">
+                    <button type="button" className="is-primary" onClick={() => window.print()}>
+                        <Printer size={17} /> Cetak
+                    </button>
+                    <button type="button" onClick={copy}>
+                        {copied ? <Check size={17} /> : <Copy size={17} />} {copied ? 'Tersalin' : 'Salin teks'}
+                    </button>
+                    <a href={waHref} target="_blank" rel="noreferrer">
+                        <MessageCircle size={17} /> WhatsApp
+                    </a>
+                    <button type="button" onClick={() => window.close()} aria-label="Tutup">
+                        <X size={17} />
+                    </button>
                 </div>
 
-                <div style={{ borderTop: '1px dashed #000', margin: '10px 0' }} />
+                <div className="rcp-paper">
+                    <header>
+                        {showLogo && <img src={store.logo as string} alt={store.name} />}
+                        <h1>{store.name}</h1>
+                        {store.address && <p>{store.address}</p>}
+                        {store.phone && <p>Tel: {store.phone}</p>}
+                        {store.receipt_header && <p className="strong">{store.receipt_header}</p>}
+                    </header>
 
-                {/* Order Info */}
-                <div style={{ fontSize: '11px', marginBottom: '10px', color: '#000' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>No:</span>
-                        <span style={{ fontWeight: 'bold' }}>{order?.order_number || '-'}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>Tanggal:</span>
-                        <span>{order?.created_at ? new Date(order.created_at).toLocaleString('id-ID') : '-'}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>Kasir:</span>
-                        <span>{order?.user?.name || '-'}</span>
-                    </div>
-                    {order?.customer && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span>Pelanggan:</span>
-                            <span>{order.customer.name}</span>
+                    <hr />
+                    <dl className="rcp-meta">
+                        <div>
+                            <dt>No</dt>
+                            <dd className="strong">{order.order_number}</dd>
                         </div>
-                    )}
-                    {order?.table_number && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span>Meja:</span>
-                            <span>{order.table_number}</span>
+                        <div>
+                            <dt>Tanggal</dt>
+                            <dd>{new Date(order.created_at).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</dd>
                         </div>
-                    )}
-                </div>
-
-                <div style={{ borderTop: '1px dashed #000', margin: '10px 0' }} />
-
-                {/* Items */}
-                <div style={{ marginBottom: '10px', color: '#000' }}>
-                    {order?.items?.map((item: any, idx: number) => (
-                        <div key={idx} style={{ marginBottom: '8px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                <span style={{ flex: 1, fontWeight: 'bold', color: '#000' }}>{item.name || '-'}</span>
+                        <div>
+                            <dt>Kasir</dt>
+                            <dd>{order.user?.name ?? '-'}</dd>
+                        </div>
+                        {order.customer && (
+                            <div>
+                                <dt>Pelanggan</dt>
+                                <dd>{order.customer.name}</dd>
                             </div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', paddingLeft: '10px', color: '#000' }}>
-                                <span>{item.quantity || 0} x {formatCurrency(Number(item.unit_price) || 0)}</span>
-                                <span>{formatCurrency(Number(item.subtotal) || 0)}</span>
+                        )}
+                        <div>
+                            <dt>Tipe</dt>
+                            <dd>
+                                {orderTypeLabel[order.order_type] ?? order.order_type}
+                                {order.table_number ? ` • ${order.table_number}` : ''}
+                            </dd>
+                        </div>
+                    </dl>
+                    <hr />
+
+                    <div className="rcp-lines">
+                        {lines.map((l, i) => (
+                            <div key={i} className="rcp-line">
+                                <p className="strong">{l.name}</p>
+                                <div className="row">
+                                    <span>
+                                        {l.qty} × {money(l.unit)}
+                                    </span>
+                                    <span>{money(l.subtotal)}</span>
+                                </div>
+                                {l.mods.map((m, mi) => (
+                                    <div key={mi} className="row sub">
+                                        <span>+ {m.name}</span>
+                                        <span>{m.price > 0 ? `+${money(m.price)}` : ''}</span>
+                                    </div>
+                                ))}
+                                {l.notes && <p className="sub note">Catatan: {l.notes}</p>}
                             </div>
-                            {/* Modifiers */}
-                            {item.modifiers && item.modifiers.length > 0 && (
-                                <div style={{ paddingLeft: '15px', fontSize: '10px', color: '#333' }}>
-                                    {item.modifiers.map((mod: any, modIdx: number) => (
-                                        <div key={modIdx} style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                            <span>+ {mod.name}</span>
-                                            <span>{Number(mod.price) > 0 ? `+${formatCurrency(Number(mod.price))}` : ''}</span>
-                                        </div>
-                                    ))}
+                        ))}
+                    </div>
+                    <hr />
+
+                    <div className="rcp-sum">
+                        <div className="row">
+                            <span>Subtotal</span>
+                            <span>{money(subtotal)}</span>
+                        </div>
+                        {discount > 0 && (
+                            <div className="row">
+                                <span>Diskon</span>
+                                <span>-{money(discount)}</span>
+                            </div>
+                        )}
+                        {service > 0 && (
+                            <div className="row">
+                                <span>Service</span>
+                                <span>{money(service)}</span>
+                            </div>
+                        )}
+                        {tax > 0 && (
+                            <div className="row">
+                                <span>{inclusive ? 'Pajak (sudah termasuk)' : 'Pajak'}</span>
+                                <span>{money(tax)}</span>
+                            </div>
+                        )}
+                        <div className="row total">
+                            <span>TOTAL</span>
+                            <span>{money(total)}</span>
+                        </div>
+                    </div>
+                    <hr />
+
+                    <div className="rcp-sum">
+                        {payments.map((p) => (
+                            <div key={p.id} className="row">
+                                <span>{paymentMethodLabel[p.payment_method] ?? p.payment_method}</span>
+                                <span>{money(p.amount)}</span>
+                            </div>
+                        ))}
+                        {change > 0 && (
+                            <>
+                                <div className="row">
+                                    <span>Diterima</span>
+                                    <span>{money(tendered)}</span>
                                 </div>
-                            )}
-                            {item.notes && (
-                                <div style={{ paddingLeft: '10px', fontSize: '10px', color: '#555', fontStyle: 'italic' }}>
-                                    Note: {item.notes}
+                                <div className="row strong">
+                                    <span>Kembalian</span>
+                                    <span>{money(change)}</span>
                                 </div>
-                            )}
-                        </div>
-                    ))}
-                </div>
-
-                <div style={{ borderTop: '1px dashed #000', margin: '10px 0' }} />
-
-                {/* Totals */}
-                <div style={{ marginBottom: '10px', color: '#000' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>Subtotal</span>
-                        <span>{formatCurrency(Number(order?.subtotal) || 0)}</span>
+                            </>
+                        )}
+                        {order.payment_status !== 'paid' && (
+                            <p className="center strong" style={{ marginTop: 8 }}>
+                                BELUM LUNAS
+                            </p>
+                        )}
                     </div>
-                    {Number(order?.discount_amount) > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#16a34a' }}>
-                            <span>Diskon</span>
-                            <span>-{formatCurrency(Number(order.discount_amount))}</span>
-                        </div>
-                    )}
-                    {Number(order?.tax_amount) > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#000' }}>
-                            <span>{Math.abs(Number(order.subtotal) - Number(order.discount_amount || 0) + Number(order.tax_amount) + Number(order.service_charge || 0) - Number(order.total)) > 1 ? 'Pajak (sudah termasuk)' : 'Pajak'}</span>
-                            <span>{formatCurrency(Number(order.tax_amount))}</span>
-                        </div>
-                    )}
-                    {Number(order?.service_charge) > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#000' }}>
-                            <span>Service</span>
-                            <span>{formatCurrency(Number(order.service_charge))}</span>
-                        </div>
-                    )}
-                    <div style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        fontWeight: 'bold',
-                        fontSize: '14px',
-                        marginTop: '5px',
-                        paddingTop: '5px',
-                        borderTop: '1px solid #000',
-                        color: '#000'
-                    }}>
-                        <span>TOTAL</span>
-                        <span>{formatCurrency(Number(order?.total) || 0)}</span>
-                    </div>
-                </div>
+                    <hr />
 
-                <div style={{ borderTop: '1px dashed #000', margin: '10px 0' }} />
-
-                {/* Payment */}
-                <div style={{ marginBottom: '10px', color: '#000' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>Metode</span>
-                        <span>
-                            {paymentMethodLabels[order?.payments?.[0]?.payment_method] || order?.payments?.[0]?.payment_method || '-'}
-                        </span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>Dibayar</span>
-                        <span>{formatCurrency(Number(order?.paid_amount) || 0)}</span>
-                    </div>
-                    {Number(order?.change_amount) > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', color: '#000' }}>
-                            <span>Kembalian</span>
-                            <span>{formatCurrency(Number(order.change_amount))}</span>
-                        </div>
-                    )}
-                </div>
-
-                <div style={{ borderTop: '1px dashed #000', margin: '10px 0' }} />
-
-                {/* Footer */}
-                <div style={{ textAlign: 'center', fontSize: '10px', color: '#000' }}>
-                    <p style={{ margin: '5px 0', color: '#000' }}>
-                        {store?.receipt_footer || 'Terima kasih atas kunjungan Anda!'}
-                    </p>
-                    <p style={{ margin: '5px 0', color: '#666' }}>
-                        Powered by WePOS
-                    </p>
+                    <footer>
+                        <p>{store.receipt_footer || 'Terima kasih atas kunjungan Anda!'}</p>
+                        <p className="faint">Powered by WePOS</p>
+                    </footer>
                 </div>
             </div>
         </>
