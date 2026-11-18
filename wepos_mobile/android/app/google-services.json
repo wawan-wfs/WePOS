@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "545217302160",
+    "project_id": "wepos-mobile",
+    "storage_bucket": "wepos-mobile.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:545217302160:android:52bed454cdb5b1e4321215",
+        "android_client_info": {
+          "package_name": "com.wepos.wepos_mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCgAnKPnc0MH2kJ-r3BRTuF7cO9168aA5c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
