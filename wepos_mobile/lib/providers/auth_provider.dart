@@ -1,83 +1,129 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user.dart';
 import '../services/api_service.dart';
 
 class AuthProvider with ChangeNotifier {
-  final ApiService _api = ApiService();
+  AuthProvider({ApiService? api}) : _api = api ?? ApiService();
 
+  final ApiService _api;
   User? _user;
   bool _isLoading = false;
   String? _error;
+  bool _disposed = false;
 
   User? get user => _user;
   bool get isLoading => _isLoading;
   String? get error => _error;
   bool get isAuthenticated => _user != null;
   bool get isOwner => _user?.isOwner ?? false;
+  Uri? get serverOrigin => _api.origin;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
 
   Future<bool> init() async {
-    await _api.loadToken();
-    if (_api.isAuthenticated) {
-      return await loadUser();
+    try {
+      await _api.restoreToken();
+      if (_api.isAuthenticated) return loadUser();
+    } catch (_) {
+      _error = 'Sesi perangkat tidak bisa dibuka. Silakan masuk lagi.';
+      _changed();
     }
     return false;
   }
 
+  Future<void> configureServer(String input) async {
+    if (_isLoading || _user != null) throw StateError('Akhiri sesi lebih dahulu.');
+    final prefs = await SharedPreferences.getInstance();
+    await _api.configureServer(input, prefs);
+    _error = null;
+    _changed();
+  }
+
   Future<bool> login(String email, String password) async {
+    if (_isLoading) return false;
+    if (_api.origin == null) {
+      _error = 'Atur alamat server sebelum masuk.';
+      _changed();
+      return false;
+    }
     _isLoading = true;
     _error = null;
-    notifyListeners();
-
+    _changed();
     try {
-      final response = await _api.login(email, password);
-
-      if (response.statusCode == 200) {
-        final data = response.data;
-        await _api.setToken(data['token']);
-        _user = User.fromJson(data['user']);
-
-        // Save user data
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('user_name', _user!.name);
-        await prefs.setString('user_role', _user!.role ?? '');
-
-        _isLoading = false;
-        notifyListeners();
-        return true;
-      }
-    } catch (e) {
-      _error = 'Login gagal. Periksa email dan password.';
+      _user = User.fromJson(await _api.login(email, password));
+      return true;
+    } on DioException catch (exception) {
+      _error = switch (exception.response?.statusCode) {
+        401 => 'Email, kata sandi, atau akun tidak valid.',
+        422 => 'Periksa format email dan kata sandi.',
+        429 => 'Terlalu banyak percobaan. Coba lagi dalam satu menit.',
+        _ => 'Server tidak dapat dihubungi. Periksa koneksi dan alamat server.',
+      };
+      return false;
+    } catch (_) {
+      _error = 'Sesi tidak dapat disimpan di perangkat.';
+      return false;
+    } finally {
+      _isLoading = false;
+      _changed();
     }
-
-    _isLoading = false;
-    notifyListeners();
-    return false;
   }
 
   Future<bool> loadUser() async {
     try {
       final response = await _api.getProfile();
-      if (response.statusCode == 200) {
-        _user = User.fromJson(response.data);
-        notifyListeners();
-        return true;
+      _user = User.fromJson(Map<String, dynamic>.from(response.data as Map));
+      _changed();
+      return true;
+    } on DioException catch (exception) {
+      if (exception.response?.statusCode == 401) {
+        await expireSession();
+      } else {
+        _error = 'Server tidak tersambung. Masuk kembali saat online.';
+        _changed();
       }
-    } catch (e) {
-      // Token invalid
-      await logout();
+    } catch (_) {
+      _error = 'Profil dari server tidak valid.';
+      _changed();
     }
     return false;
   }
 
+  Future<void> expireSession() async {
+    try {
+      await _api.clearToken();
+    } catch (_) {
+      // The in-memory session is already cleared.
+    } finally {
+      _user = null;
+      _error = 'Sesi berakhir. Silakan masuk lagi.';
+      _changed();
+    }
+  }
+
   Future<void> logout() async {
-    await _api.clearToken();
-    _user = null;
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('user_name');
-    await prefs.remove('user_role');
-
-    notifyListeners();
+    if (_isLoading) return;
+    _isLoading = true;
+    _changed();
+    try {
+      await _api.revokeSession();
+      _error = null;
+    } catch (_) {
+      _error = 'Keluar dari aplikasi. Pencabutan sesi di server belum terkonfirmasi.';
+    } finally {
+      _user = null;
+      _isLoading = false;
+      _changed();
+    }
   }
 }

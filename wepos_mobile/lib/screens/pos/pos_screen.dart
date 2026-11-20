@@ -509,7 +509,7 @@ class _PosScreenState extends State<PosScreen> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundcolor: context.theme.card,
+        backgroundColor: context.theme.card,
         title: Text('Logout?'),
         content: Text('Apakah Anda yakin ingin keluar dari aplikasi?'),
         actions: [
@@ -539,7 +539,7 @@ class _PosScreenState extends State<PosScreen> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundcolor: context.theme.card,
+        backgroundColor: context.theme.card,
         title: Text('Pilih Tema'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -617,9 +617,9 @@ class _PosScreenState extends State<PosScreen> {
             padding: EdgeInsets.only(
               bottom: MediaQuery.of(context).viewInsets.bottom,
             ),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: context.theme.card,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
             ),
             child: SingleChildScrollView(
               child: Padding(
@@ -1385,9 +1385,9 @@ class _PosScreenState extends State<PosScreen> {
             constraints: BoxConstraints(
               maxHeight: MediaQuery.of(context).size.height * 0.85,
             ),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: context.theme.card,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1671,9 +1671,9 @@ class _PosScreenState extends State<PosScreen> {
         builder: (context, setModalState) {
           return Container(
             height: MediaQuery.of(context).size.height * 0.7,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: context.theme.card,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
             ),
             child: Column(
               children: [
@@ -1962,9 +1962,9 @@ class _PosScreenState extends State<PosScreen> {
       isScrollControlled: true,
       builder: (context) => Container(
         height: MediaQuery.of(context).size.height * 0.6,
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: context.theme.card,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
         ),
         child: Column(
           children: [
@@ -2341,9 +2341,9 @@ class _PosScreenState extends State<PosScreen> {
             padding: EdgeInsets.only(
               bottom: MediaQuery.of(context).viewInsets.bottom,
             ),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: context.theme.card,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
             ),
             child: SingleChildScrollView(
               child: Padding(
@@ -2744,9 +2744,9 @@ class _PosScreenState extends State<PosScreen> {
       isScrollControlled: true,
       builder: (context) => Container(
         height: MediaQuery.of(context).size.height * 0.75,
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: context.theme.card,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
         ),
         child: Column(
           children: [
@@ -2812,7 +2812,7 @@ class _PosScreenState extends State<PosScreen> {
       context: context,
       barrierDismissible: false,
       builder: (context) => Dialog(
-        backgroundcolor: context.theme.card,
+        backgroundColor: context.theme.card,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         child: Padding(
           padding: EdgeInsets.all(24),
@@ -3096,9 +3096,9 @@ class _PrinterSettingsSheetState extends State<_PrinterSettingsSheet> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: context.theme.card,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
       ),
       child: SafeArea(
         child: Column(
@@ -3359,7 +3359,7 @@ class _PrinterSettingsSheetState extends State<_PrinterSettingsSheet> {
                         color: AppTheme.bgDark,
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Center(
+                      child: Center(
                         child: Column(
                           children: [
                             Icon(

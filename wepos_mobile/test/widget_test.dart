@@ -1,30 +1,31 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wepos_mobile/main.dart';
+import 'package:wepos_mobile/services/api_service.dart';
+
+import 'support/mobile_test_doubles.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('WePOS opens login and allows configuring a server', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final api = ApiService.withDependencies(store: MemorySessionStore());
+    await api.init(await SharedPreferences.getInstance());
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    await tester.pumpWidget(MyApp(api: api));
+    await tester.pumpAndSettle();
+    expect(find.text('WePOS Mobile'), findsOneWidget);
+    expect(find.text('LOGIN'), findsOneWidget);
+    expect(find.text('BUKA KIOSK PRESENSI'), findsNothing);
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    await tester.ensureVisible(find.text('Atur alamat server'));
+    await tester.tap(find.text('Atur alamat server'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('server-origin-field')), 'https://toko.example');
+    await tester.tap(find.text('Simpan'));
+    await tester.pumpAndSettle();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(api.origin, Uri.parse('https://toko.example'));
+    expect(find.text('Pengaturan server'), findsNothing);
   });
 }

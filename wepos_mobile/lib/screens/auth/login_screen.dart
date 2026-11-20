@@ -1,9 +1,8 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../config/theme.dart';
 import '../../config/app_config.dart';
 import '../../providers/auth_provider.dart';
-import '../../services/api_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -44,14 +43,10 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  void _openAttendanceKiosk() {
-    Navigator.pushNamed(context, '/attendance-kiosk');
-  }
-
   void _showSettingsDialog() {
     showDialog(
       context: context,
-      builder: (context) => const SettingsPasswordDialog(),
+      builder: (context) => const SettingsDialog(),
     );
   }
 
@@ -80,7 +75,7 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 48),
               _buildLoginForm(),
               const SizedBox(height: 32),
-              _buildAttendanceButton(),
+              _buildCatalogNote(),
               const SizedBox(height: 24),
               _buildVersionInfo(),
             ],
@@ -155,7 +150,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   children: [
                     _buildLoginForm(),
                     const SizedBox(height: 24),
-                    _buildAttendanceButton(),
+                    _buildCatalogNote(),
                   ],
                 ),
               ),
@@ -288,43 +283,20 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _buildAttendanceButton() {
+  Widget _buildCatalogNote() {
+    final auth = context.watch<AuthProvider>();
     return Column(
       children: [
-        const Row(
-          children: [
-            Expanded(child: Divider(color: AppTheme.textMuted)),
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16),
-              child: Text('atau', style: TextStyle(color: AppTheme.textMuted)),
-            ),
-            Expanded(child: Divider(color: AppTheme.textMuted)),
-          ],
-        ),
-        const SizedBox(height: 20),
-        SizedBox(
-          width: double.infinity,
-          height: 56,
-          child: OutlinedButton.icon(
-            onPressed: _openAttendanceKiosk,
-            icon: const Icon(Icons.fingerprint, size: 28),
-            label: Text('BUKA KIOSK PRESENSI',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-            ),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppTheme.success,
-              side: const BorderSide(color: AppTheme.success, width: 2),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
+        const Text('Pratinjau katalog • transaksi dan presensi belum aktif',
+            textAlign: TextAlign.center),
+        if (auth.serverOrigin == null)
+          TextButton.icon(
+            onPressed: _showSettingsDialog,
+            icon: const Icon(Icons.settings),
+            label: const Text('Atur alamat server'),
           ),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          'Tidak perlu login untuk presensi karyawan',
-          style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
-        ),
+        if (auth.error != null)
+          Text(auth.error!, textAlign: TextAlign.center),
       ],
     );
   }
@@ -340,7 +312,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Widget _buildSettingsGear() {
     return GestureDetector(
-      onTap: _showSettingsDialog,
+      onTap: context.watch<AuthProvider>().isLoading ? null : _showSettingsDialog,
       child: Container(
         width: 40,
         height: 40,
@@ -354,79 +326,6 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-// Settings Password Dialog
-class SettingsPasswordDialog extends StatefulWidget {
-  const SettingsPasswordDialog({super.key});
-
-  @override
-  State<SettingsPasswordDialog> createState() => _SettingsPasswordDialogState();
-}
-
-class _SettingsPasswordDialogState extends State<SettingsPasswordDialog> {
-  final _passwordController = TextEditingController();
-  String? _error;
-
-  @override
-  void dispose() {
-    _passwordController.dispose();
-    super.dispose();
-  }
-
-  void _verifyPassword() {
-    if (_passwordController.text == AppConfig.settingsPassword) {
-      Navigator.pop(context);
-      showDialog(
-        context: context,
-        builder: (context) => const SettingsDialog(),
-      );
-    } else {
-      setState(() => _error = 'Password salah');
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: AppTheme.bgCard,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: const Row(
-        children: [
-          Icon(Icons.lock, color: AppTheme.primaryColor),
-          SizedBox(width: 12),
-          Text('Settings Password'),
-        ],
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('Masukkan password untuk mengakses pengaturan.',
-            style: TextStyle(color: AppTheme.textMuted),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _passwordController,
-            obscureText: true,
-            decoration: InputDecoration(
-              labelText: 'Password',
-              errorText: _error,
-              prefixIcon: const Icon(Icons.key),
-            ),
-            onSubmitted: (_) => _verifyPassword(),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text('Batal'),
-        ),
-        ElevatedButton(onPressed: _verifyPassword, child: Text('Buka')),
-      ],
-    );
-  }
-}
-
-// Settings Dialog
 class SettingsDialog extends StatefulWidget {
   const SettingsDialog({super.key});
 
@@ -435,124 +334,61 @@ class SettingsDialog extends StatefulWidget {
 }
 
 class _SettingsDialogState extends State<SettingsDialog> {
-  late TextEditingController _apiUrlController;
-  late TextEditingController _webUrlController;
-  bool _isSaving = false;
+  late final TextEditingController _origin;
+  bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    _apiUrlController = TextEditingController(text: AppConfig.apiBaseUrl);
-    _webUrlController = TextEditingController(text: AppConfig.webBaseUrl);
+    _origin = TextEditingController(
+      text: context.read<AuthProvider>().serverOrigin?.toString() ?? '',
+    );
   }
 
   @override
   void dispose() {
-    _apiUrlController.dispose();
-    _webUrlController.dispose();
+    _origin.dispose();
     super.dispose();
   }
 
-  Future<void> _saveSettings() async {
-    setState(() => _isSaving = true);
-
-    await AppConfig.setUrls(
-      _apiUrlController.text.trim(),
-      _webUrlController.text.trim(),
-    );
-
-    // Update API service
-    ApiService().setBaseUrl(_apiUrlController.text.trim());
-
-    setState(() => _isSaving = false);
-
-    if (mounted) {
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Pengaturan tersimpan. Restart app untuk menerapkan.'),
-          backgroundColor: AppTheme.success,
-        ),
-      );
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      await context.read<AuthProvider>().configureServer(_origin.text);
+      if (mounted) Navigator.pop(context);
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Alamat server tidak dapat disimpan.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: AppTheme.bgCard,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: const Row(
-        children: [
-          Icon(Icons.settings, color: AppTheme.primaryColor),
-          SizedBox(width: 12),
-          Text('Pengaturan Server'),
-        ],
-      ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Konfigurasi koneksi ke server backend.',
-              style: TextStyle(color: AppTheme.textMuted),
-            ),
-            const SizedBox(height: 20),
-            TextField(
-              controller: _apiUrlController,
-              decoration: const InputDecoration(
-                labelText: 'API Base URL',
-                hintText: 'http://192.168.1.5:8000/api',
-                prefixIcon: Icon(Icons.api),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _webUrlController,
-              decoration: const InputDecoration(
-                labelText: 'Web Base URL',
-                hintText: 'http://192.168.1.5:8000',
-                prefixIcon: Icon(Icons.web),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppTheme.warning.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppTheme.warning.withOpacity(0.3)),
-              ),
-              child: const Row(
-                children: [
-                  Icon(Icons.info_outline, color: AppTheme.warning, size: 20),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Pastikan device dan server dalam jaringan yang sama.',
-                      style: TextStyle(color: AppTheme.warning, fontSize: 12),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+      title: const Text('Pengaturan server'),
+      content: TextField(
+        key: const Key('server-origin-field'),
+        controller: _origin,
+        enabled: !_saving,
+        keyboardType: TextInputType.url,
+        decoration: InputDecoration(
+          labelText: 'Alamat server',
+          hintText: 'https://kasir.example.com',
+          errorText: _error,
         ),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text('Batal'),
+          onPressed: _saving ? null : () => Navigator.pop(context),
+          child: const Text('Batal'),
         ),
-        ElevatedButton(
-          onPressed: _isSaving ? null : _saveSettings,
-          child: _isSaving
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : Text('Simpan'),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: const Text('Simpan'),
         ),
       ],
     );
