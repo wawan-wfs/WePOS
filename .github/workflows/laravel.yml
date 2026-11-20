@@ -1,10 +1,15 @@
 name: Laravel CI/CD
 
 on:
-  push:
-    branches: [ main, master, develop ]
-  pull_request:
-    branches: [ main, master, develop ]
+  workflow_dispatch:
+    inputs:
+      build_package:
+        description: Build and upload the backend package
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 defaults:
   run:
@@ -22,7 +27,7 @@ jobs:
       with:
         php-version: '8.4'
         extensions: mbstring, dom, fileinfo, mysql, pdo_mysql, sqlite, pdo_sqlite, zip, gd, exif
-        coverage: xdebug
+        coverage: none
 
     - name: Setup Node.js
       uses: actions/setup-node@v4
@@ -56,13 +61,8 @@ jobs:
         cp .env.example .env
         php artisan key:generate
 
-    - name: Configure Application
-      run: |
-        sed -i 's/DB_CONNECTION=.*/DB_CONNECTION=sqlite/' .env
-        touch database/database.sqlite
-
-    - name: Directory Permissions
-      run: chmod -R 777 storage bootstrap/cache
+    - name: Prepare file-backed SQLite for migration and seed smoke tests
+      run: touch database/database.sqlite
 
     - name: Create Storage Link
       run: php artisan storage:link
@@ -72,35 +72,19 @@ jobs:
 
     - name: Run Database Seeder
       run: php artisan db:seed --force
-      continue-on-error: true
 
-    - name: Run Tests
+    - name: Run PHPUnit suite against isolated SQLite
       run: php artisan test
-      env:
-        DB_CONNECTION: sqlite
-        DB_DATABASE: database/database.sqlite
+
+    - name: Laravel Pint (advisory until baseline is clean)
+      run: vendor/bin/pint --test
       continue-on-error: true
 
-    - name: Run PHPStan (Static Analysis)
-      run: |
-        if [ -f "vendor/bin/phpstan" ]; then
-          vendor/bin/phpstan analyse --memory-limit=2G || true
-        fi
-      continue-on-error: true
-
-    - name: Run Laravel Pint (Code Style)
-      run: |
-        if [ -f "vendor/bin/pint" ]; then
-          vendor/bin/pint --test || true
-        fi
-      continue-on-error: true
-
-  deploy-staging:
+  package-production:
     needs: laravel-tests
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/develop'
-    environment: staging
-    
+    if: inputs.build_package
+
     steps:
     - uses: actions/checkout@v4
 
@@ -108,110 +92,31 @@ jobs:
       uses: shivammathur/setup-php@v2
       with:
         php-version: '8.4'
-        extensions: mbstring, dom, fileinfo, mysql, pdo_mysql, sqlite, zip, gd
+        extensions: mbstring, dom, fileinfo, mysql, pdo_mysql, sqlite, pdo_sqlite, zip, gd, exif
+        coverage: none
 
-    - name: Install Composer Dependencies
+    - name: Install production Composer dependencies
       run: composer install --prefer-dist --no-interaction --no-dev --optimize-autoloader
-      working-directory: backend
 
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
         node-version: '20'
+        cache: npm
+        cache-dependency-path: backend/package-lock.json
 
-    - name: Install NPM Dependencies & Build
+    - name: Build production assets
       run: |
         npm ci --legacy-peer-deps
         npm run build
-      working-directory: backend
 
-    - name: Configure Production Environment
-      run: |
-        cp .env.example .env
-        php artisan key:generate
-        php artisan config:cache
-        php artisan route:cache
-        php artisan view:cache
-      working-directory: backend
+    - name: Package backend without runtime state
+      run: bash scripts/package-backend.sh ../deploy.tar.gz
 
-    - name: Deploy to Staging Server
-      run: |
-        echo "Deploy to staging server here"
-        # Add your staging deployment commands here
-      working-directory: backend
-
-  deploy-production:
-    needs: laravel-tests
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
-    environment: production
-    
-    steps:
-    - uses: actions/checkout@v4
-
-    - name: Setup PHP
-      uses: shivammathur/setup-php@v2
-      with:
-        php-version: '8.4'
-        extensions: mbstring, dom, fileinfo, mysql, pdo_mysql, sqlite, zip, gd
-
-    - name: Install Composer Dependencies
-      run: composer install --prefer-dist --no-interaction --no-dev --optimize-autoloader
-      working-directory: backend
-
-    - name: Setup Node.js
-      uses: actions/setup-node@v4
-      with:
-        node-version: '20'
-
-    - name: Install NPM Dependencies & Build
-      run: |
-        npm ci --legacy-peer-deps
-        npm run build
-      working-directory: backend
-
-    - name: Configure Production Environment
-      run: |
-        cp .env.example .env
-        php artisan key:generate
-        php artisan config:cache
-        php artisan route:cache
-        php artisan view:cache
-      working-directory: backend
-
-    - name: Create Deployment Artifact
-      run: |
-        tar -czf ../deploy.tar.gz \
-          --exclude=node_modules \
-          --exclude=.git \
-          --exclude=tests \
-          --exclude=storage/logs/* \
-          --exclude=storage/framework/cache/* \
-          --exclude=storage/framework/sessions/* \
-          --exclude=storage/framework/views/* \
-          .
-      working-directory: backend
-
-    - name: Upload Deployment Artifact
+    - name: Upload deployment artifact
       uses: actions/upload-artifact@v4
       with:
         name: deployment-artifact
         path: deploy.tar.gz
+        if-no-files-found: error
         retention-days: 7
-
-    - name: Deploy to Production Server
-      env:
-        SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-        SSH_HOST: ${{ secrets.SSH_HOST }}
-        SSH_USER: ${{ secrets.SSH_USER }}
-        DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
-      run: |
-        echo "Deploy to production server here"
-        # Uncomment and configure the following for SSH deployment:
-        # mkdir -p ~/.ssh
-        # echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_rsa
-        # chmod 600 ~/.ssh/id_rsa
-        # ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts
-        # scp ../deploy.tar.gz $SSH_USER@$SSH_HOST:$DEPLOY_PATH/
-        # ssh $SSH_USER@$SSH_HOST "cd $DEPLOY_PATH && tar -xzf deploy.tar.gz && php artisan migrate --force"
-      working-directory: backend
