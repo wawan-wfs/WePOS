@@ -81,4 +81,15 @@ class SharedPosSafetyTest extends TestCase
             ->assertForbidden();
         $this->assertDatabaseCount('orders', 0);
     }
+
+    public function test_legacy_web_key_cannot_expose_another_cashiers_order(): void
+    {
+        $this->openShift($this->cashier);
+        $this->openShift($this->manager);
+        $key = ['idempotency_key' => 'shared-pos-test-key'];
+        $id = $this->createOrder($this->cashier, [$this->line($this->item)], $key)->assertOk()->json('order.id');
+        $this->createOrder($this->manager, [$this->line($this->item)], $key)->assertConflict();
+        $this->createOrder($this->cashier, [$this->line($this->item)], $key)->assertOk()->assertJsonPath('order.id', $id);
+        $this->assertDatabaseCount('orders', 1);
+    }
 }

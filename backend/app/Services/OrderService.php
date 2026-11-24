@@ -217,8 +217,13 @@ class OrderService
         $store = $user->store;
 
         if (!empty($data['idempotency_key'])) {
-            $existing = Order::where('store_id', $store->id)->where('idempotency_key', $data['idempotency_key'])->first();
+            $existing = Order::withTrashed()->where('idempotency_key', $data['idempotency_key'])->first();
             if ($existing) {
+                // Legacy web keys are globally unique. Never return another actor's order.
+                if ($existing->trashed() || (int) $existing->store_id !== (int) $store->id ||
+                    (int) $existing->user_id !== (int) $user->id) {
+                    throw new OrderException('Kunci order tidak tersedia. Gunakan kunci baru setelah rekonsiliasi.', 409);
+                }
                 return $existing->load('items.modifiers');
             }
         }
