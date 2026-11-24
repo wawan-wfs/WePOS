@@ -77,6 +77,7 @@ jobs:
       run: |
         php scripts/check-mobile-checkout-contract.php
         php scripts/check-checkout-resolution.php
+        python3 scripts/check-checkout-sqlite-model.py
 
     - name: Run PHPUnit suite against isolated SQLite
       run: php artisan test

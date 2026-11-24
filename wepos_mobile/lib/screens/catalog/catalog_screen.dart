@@ -88,6 +88,53 @@ class _CatalogScreenState extends State<CatalogScreen> {
     }
   }
 
+  Future<void> _detail(Product product) async {
+    final origin = widget.api.origin;
+    if (origin == null || _busy) return;
+    final epoch = widget.api.sessionEpoch;
+    setState(() => _busy = true);
+    try {
+      final response = await widget.api.checkoutRequest('GET', '/products/'+product.id.toString(),
+        origin: origin, epoch: epoch);
+      if (!mounted || widget.api.sessionEpoch != epoch) return;
+      final data = response.data as Map;
+      final money = NumberFormat.simpleCurrency(name: _settings?.currency ?? 'IDR', locale: 'id_ID');
+      String price(Object? value) => money.format(num.tryParse(value.toString()) ?? 0);
+      await showModalBottomSheet<void>(context: context, isScrollControlled: true,
+        builder: (context) => SafeArea(child: FractionallySizedBox(heightFactor: 0.8,
+          child: ListView(padding: const EdgeInsets.all(20), children: [
+            Text(data['name'].toString(), style: Theme.of(context).textTheme.headlineSmall),
+            Text(price(data['price'])),
+            if (data['track_stock'] == true) Text('Stok: '+data['stock'].toString()),
+            const SizedBox(height: 16),
+            const Text('Pratinjau opsi produk — transaksi varian/modifier belum aktif.'),
+            const Divider(),
+            Text('Varian', style: Theme.of(context).textTheme.titleMedium),
+            if ((data['variants'] as List).isEmpty) const Text('Tidak ada varian aktif.'),
+            for (final variant in data['variants'] as List)
+              ListTile(title: Text(variant['name'].toString()), trailing: Text(price(variant['price']))),
+            const Divider(),
+            Text('Modifier', style: Theme.of(context).textTheme.titleMedium),
+            if ((data['modifiers'] as List).isEmpty) const Text('Tidak ada modifier aktif.'),
+            for (final modifier in data['modifiers'] as List) ...[
+              ListTile(title: Text(modifier['name'].toString()),
+                subtitle: Text('Min '+modifier['min_selections'].toString()+' • maks '+modifier['max_selections'].toString()+
+                  (modifier['is_required'] == true ? ' • wajib' : ''))),
+              for (final option in modifier['options'] as List)
+                ListTile(contentPadding: const EdgeInsets.only(left: 28),
+                  title: Text(option['name'].toString()), trailing: Text(price(option['price']))),
+            ],
+            FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup')),
+          ]),
+        )));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Detail produk tidak tersedia. Periksa sesi dan koneksi.')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
@@ -180,6 +227,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     itemBuilder: (context, index) {
                       final product = _products[index];
                       return ListTile(
+                        onTap: _busy ? null : () => _detail(product),
                         title: Text(product.name),
                         subtitle: Text(product.categoryName ?? 'Tanpa kategori'),
                         trailing: Text(

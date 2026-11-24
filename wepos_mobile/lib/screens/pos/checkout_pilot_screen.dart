@@ -62,6 +62,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
   Future<void> _refresh() async {
     _quote = null;
     _enabled = false;
+    _serverEpoch = null;
     final capability = await _request('GET', '/checkout/capabilities');
     final shift = await _request('GET', '/shift/current');
     final raw = shift.data['shift'];
@@ -161,7 +162,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
     if (mounted) _cash.clear();
     try { await _refresh(); } catch (_) {
       _enabled = false;
-      _message = 'Pembayaran terkonfirmasi; katalog belum diperbarui.';
+      _message = 'Hasil transaksi terkonfirmasi; katalog belum diperbarui.';
     }
   }
 
