@@ -216,6 +216,7 @@ class MobileCheckout
         usort($items, fn ($a, $b) => $a['product_id'] <=> $b['product_id']);
 
         return [
+            'epoch' => $data['epoch'] ?? null,
             'request_key' => strtolower($data['request_key']),
             'shift_id' => (int) $data['shift_id'],
             'items' => $items,
