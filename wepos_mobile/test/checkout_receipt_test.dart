@@ -20,4 +20,12 @@ void main() {
       expect(scope.accepts({...receipt, field: null}, payload), isFalse);
     }
   });
+  test('only a scoped no-sale marker resolves without payment', () {
+    final marker = {'request_key': 'test-key', 'store_id': 1, 'user_id': 2,
+      'outcome': 'abandoned'};
+    expect(scope.acceptsAbandoned(marker, payload), isTrue);
+    expect(scope.acceptsAbandoned({...marker, 'user_id': 9}, payload), isFalse);
+    expect(scope.acceptsAbandoned({...marker, 'order_id': 4}, payload), isFalse);
+    expect(scope.acceptsAbandoned(receipt, payload), isFalse);
+  });
 }

@@ -42,7 +42,7 @@ jobs:
           touch database/database.sqlite
           php artisan migrate --seed --force
           APP_ENV=testing WEPOS_CI_FIXTURE=1 php tests/Fixtures/seed_mobile_checkout.php
-          APP_ENV=testing WEPOS_MOBILE_CHECKOUT_ENABLED=true php artisan serve --host=127.0.0.1 --port=8765 > "$RUNNER_TEMP/wepos-laravel.log" 2>&1 &
+          APP_ENV=testing WEPOS_MOBILE_CHECKOUT_ENABLED=true WEPOS_MOBILE_CHECKOUT_EPOCH=f0cc6a44-1273-4ae3-8caa-d92ac815b20a php artisan serve --host=127.0.0.1 --port=8765 > "$RUNNER_TEMP/wepos-laravel.log" 2>&1 &
           for attempt in {1..20}; do
             if curl --fail --silent http://127.0.0.1:8765/up > /dev/null; then exit 0; fi
             sleep 1
@@ -71,7 +71,7 @@ jobs:
       - name: Concurrent HTTP checkout acceptance
         working-directory: backend
         run: |
-          APP_ENV=testing WEPOS_MOBILE_CHECKOUT_ENABLED=true PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8766 -t public public/index.php > "$RUNNER_TEMP/wepos-race.log" 2>&1 &
+          APP_ENV=testing WEPOS_MOBILE_CHECKOUT_ENABLED=true WEPOS_MOBILE_CHECKOUT_EPOCH=f0cc6a44-1273-4ae3-8caa-d92ac815b20a PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8766 -t public public/index.php > "$RUNNER_TEMP/wepos-race.log" 2>&1 &
           SERVER_PID=$!
           trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
           for attempt in {1..20}; do
