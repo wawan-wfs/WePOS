@@ -83,11 +83,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             ),
           ),
           const SizedBox(width: 12),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                const Text(
                   'WePOS Presensi',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                 ),

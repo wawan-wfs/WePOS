@@ -36,6 +36,11 @@ return [
     */
 
     'guards' => [
+        'mobile' => [
+            'driver' => 'mobile-bearer',
+            'provider' => 'users',
+        ],
+
         'web' => [
             'driver' => 'session',
             'provider' => 'users',

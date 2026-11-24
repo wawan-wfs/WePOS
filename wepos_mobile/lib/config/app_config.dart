@@ -1,44 +1,57 @@
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AppConfig {
-  // Default API Configuration
-  static String _apiBaseUrl = 'http://192.168.1.5:8000/api';
-  static String _webBaseUrl = 'http://192.168.1.5:8000';
+  static const originKey = 'wepos_server_origin';
+  static const legacyApiKey = 'api_base_url';
+  static const legacyWebKey = 'web_base_url';
+  static const defaultOrigin = String.fromEnvironment('WEPOS_SERVER_ORIGIN');
 
-  // Getters
-  static String get apiBaseUrl => _apiBaseUrl;
-  static String get webBaseUrl => _webBaseUrl;
+  static const appVersion = '1.0.0';
+  static const syncIntervalSeconds = 30;
+  static const maxOfflineOrders = 100;
+  static const faceMatchThreshold = 0.5;
+  static const pinLength = 6;
 
-  // Setters (for dynamic configuration)
-  static Future<void> setUrls(String apiUrl, String webUrl) async {
-    _apiBaseUrl = apiUrl;
-    _webBaseUrl = webUrl;
+  static Uri serverOrigin(String input, {bool allowHttp = kDebugMode}) {
+    final value = input.trim();
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        value.contains(RegExp(r'[\s\\]')) ||
+        uri.host.isEmpty ||
+        uri.authority.contains('@') ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.path.isNotEmpty && uri.path != '/') ||
+        !(uri.scheme == 'https' || (allowHttp && uri.scheme == 'http')) ||
+        uri.port < 1 ||
+        uri.port > 65535) {
+      throw const FormatException('Masukkan alamat server HTTPS tanpa path.');
+    }
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('api_base_url', apiUrl);
-    await prefs.setString('web_base_url', webUrl);
+    return Uri(
+      scheme: uri.scheme,
+      host: uri.host.toLowerCase(),
+      port: uri.hasPort ? uri.port : null,
+    );
   }
 
-  static Future<void> loadSavedUrls() async {
-    final prefs = await SharedPreferences.getInstance();
-    _apiBaseUrl = prefs.getString('api_base_url') ?? _apiBaseUrl;
-    _webBaseUrl = prefs.getString('web_base_url') ?? _webBaseUrl;
+  static Future<Uri?> loadOrigin(SharedPreferences prefs) async {
+    for (final key in ['auth_token', 'user_name', 'user_role']) {
+      if (prefs.containsKey(key)) await prefs.remove(key);
+    }
+    final saved = prefs.getString(originKey);
+    final legacyApi = prefs.getString(legacyApiKey);
+    final legacyWeb = prefs.getString(legacyWebKey);
+    final legacyOrigin = legacyApi?.replaceFirst(RegExp(r'/api(?:/v1)?/?$'), '');
+    for (final address in [saved, legacyOrigin, legacyWeb, defaultOrigin]) {
+      if (address == null || address.isEmpty) continue;
+      try {
+        return serverOrigin(address);
+      } on FormatException {
+        continue;
+      }
+    }
+    return null;
   }
-
-  // App Info
-  static const String appName = 'WePOS Mobile';
-  static const String appVersion = '1.0.0';
-
-  // Settings Password
-  static const String settingsPassword = 'WePOSbyWFS';
-
-  // Offline Sync
-  static const int syncIntervalSeconds = 30;
-  static const int maxOfflineOrders = 100;
-
-  // Face Recognition
-  static const double faceMatchThreshold = 0.5;
-
-  // PIN
-  static const int pinLength = 6;
 }
