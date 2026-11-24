@@ -7,6 +7,7 @@ import threading
 import urllib.error
 import urllib.request
 import uuid
+from checkout_response_loss import discard_response
 
 if len(sys.argv) != 2 or sys.argv[1] != "http://127.0.0.1:8766":
     raise SystemExit("Only the dedicated local CI server is permitted")
@@ -70,7 +71,22 @@ try:
     before_shift = shift()
     product_id, shift_id = before["id"], before_shift["id"]
     initial = before["stock"]
-    assert initial >= 3, initial
+    assert initial >= 4, initial
+
+    lost = payload(1)
+    code, hidden = discard_response(lambda: call('POST', '/checkout', lost))
+    assert code == 200 and hidden['replayed'] is False, code
+    code, replay = call('POST', '/checkout', lost)
+    assert code == 200 and replay['replayed'] is True
+    assert replay['receipt'] == hidden['receipt']
+    assert get('/checkout/' + lost['request_key'])['receipt'] == hidden['receipt']
+    assert product()['stock'] == initial - 1
+    assert shift()['transactions'] == before_shift['transactions'] + 1
+    print('PASS downstream HTTP disconnect after committed upstream and replay')
+    # Reset baselines for remaining scenarios (not data).
+    before = product()
+    before_shift = shift()
+    initial = before['stock']
 
     request = payload(1)
     responses = race([request, request])

@@ -79,6 +79,7 @@ jobs:
         php scripts/check-checkout-resolution.php
         python3 scripts/check-checkout-sqlite-model.py
         python3 scripts/test-audit-checkout-ledger.py
+        python3 scripts/test-checkout-response-loss.py
 
     - name: Run PHPUnit suite against isolated SQLite
       run: php artisan test
