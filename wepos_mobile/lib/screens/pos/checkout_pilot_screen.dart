@@ -25,7 +25,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
   Map<String, dynamic>? _pending, _quote, _receipt, _shift;
   bool _busy = true, _enabled = false, _ready = false;
   int _page = 1, _last = 1;
-  String? _message;
+  String? _message, _serverEpoch;
   late final int _epoch;
 
   @override
@@ -67,7 +67,8 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
     final raw = shift.data['shift'];
     _shift = raw == null ? null : Map<String, dynamic>.from(raw as Map);
     await _loadProducts(1);
-    _enabled = capability.data['checkout_enabled'] == true;
+    _serverEpoch = capability.data['epoch'] as String?;
+    _enabled = capability.data['checkout_enabled'] == true && _serverEpoch != null;
   }
 
   Future<void> _loadProducts(int page) async {
@@ -96,6 +97,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
   }
 
   Map<String, dynamic> _cartData() => {
+    'epoch': _serverEpoch,
     'shift_id': _shift!['id'],
     'items': _cart.entries.map((e) => {'product_id': e.key, 'quantity': e.value}).toList(),
     'discount_amount': int.tryParse(_discount.text) ?? -1,
@@ -112,13 +114,16 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
     final cash = int.tryParse(_cash.text) ?? -1;
     if (cash < total || total <= 0) throw ArgumentError('Uang tunai kurang.');
     _pending = await _outbox.enqueue(widget.scope,
-      shiftId: _shift!['id'] as int, quantities: Map.of(_cart),
+      epoch: _serverEpoch!, shiftId: _shift!['id'] as int, quantities: Map.of(_cart),
       total: total, cash: cash, discount: int.parse(_discount.text));
     await _send();
   });
 
   Future<void> _send() async {
     final payload = _pending!;
+    if (payload['epoch'] == null || payload['epoch'] != _serverEpoch) {
+      throw StateError('Generasi transaksi berbeda. Hubungi supervisor.');
+    }
     final result = await _request('POST', '/checkout', data: payload);
     await _accept(payload, result.data);
   }
@@ -141,7 +146,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
     await _run(() async {
       final payload = _pending!;
       final result = await _request('POST', '/checkout/'+payload['request_key'].toString()+'/abandon',
-        data: {'confirm_no_sale': true});
+        data: {'confirm_no_sale': true, 'epoch': payload['epoch']});
       await _accept(payload, result.data);
     });
   }
@@ -175,6 +180,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final sameEpoch = _pending != null && _serverEpoch != null && _pending!['epoch'] == _serverEpoch;
     final editable = _ready && !_busy && _enabled && _shift != null && _pending == null;
     return PopScope(canPop: !_busy, child: Scaffold(
       appBar: AppBar(title: const Text('Kasir • Pilot tunai'),
@@ -201,13 +207,14 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
         if (_pending != null) Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
           crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Transaksi tertunda — jangan catat ulang'),
+            if (!sameEpoch) const Text('Generasi server tidak cocok atau belum diketahui. Hubungi supervisor; hanya pencarian bukti tersedia.'),
             SelectableText('${_pending!['request_key']}'),
             Text('Total ${_money.format(_pending!['expected_total'])}'),
             Wrap(spacing: 8, children: [
               OutlinedButton(onPressed: _busy ? null : _lookup, child: const Text('Periksa bukti')),
-              FilledButton(onPressed: _busy || !_enabled ? null : () => _run(_send),
+              FilledButton(onPressed: _busy || !_enabled || !sameEpoch ? null : () => _run(_send),
                 child: const Text('Ulangi kunci sama')),
-              TextButton(onPressed: _busy ? null : _abandon, child: const Text('Selesaikan tanpa penjualan')),
+              TextButton(onPressed: _busy || !sameEpoch ? null : _abandon, child: const Text('Selesaikan tanpa penjualan')),
             ]),
           ],
         ))),
