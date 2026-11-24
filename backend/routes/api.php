@@ -3,6 +3,7 @@
 use App\Http\Controllers\Mobile\CatalogController;
 use App\Http\Controllers\Mobile\CheckoutController;
 use App\Http\Controllers\Mobile\SessionController;
+use App\Http\Controllers\Mobile\InsightsController;
 use App\Http\Middleware\EnsureMobileCatalogAccess;
 use Illuminate\Support\Facades\Route;
 
@@ -14,6 +15,9 @@ Route::prefix('v1')->name('mobile.')->group(function () {
         Route::get('auth/user', [SessionController::class, 'show'])->name('user');
         Route::post('auth/logout', [SessionController::class, 'destroy'])->name('logout');
 
+        Route::get('insights/dashboard', [InsightsController::class, 'dashboard'])->middleware('throttle:60,1')->name('insights.dashboard');
+        Route::get('insights/inventory', [InsightsController::class, 'inventory'])->middleware('throttle:60,1')->name('insights.inventory');
+
         Route::middleware(EnsureMobileCatalogAccess::class)->group(function () {
             Route::get('checkout/capabilities', [CheckoutController::class, 'capabilities'])->name('checkout.capabilities');
             Route::get('shift/current', [CheckoutController::class, 'currentShift'])->name('shift.current');
@@ -22,6 +26,8 @@ Route::prefix('v1')->name('mobile.')->group(function () {
             Route::post('checkout/{key}/abandon', [CheckoutController::class, 'abandon'])->whereUuid('key')->middleware('throttle:20,1')->name('checkout.abandon');
             Route::get('checkout/{key}', [CheckoutController::class, 'show'])->whereUuid('key')->name('checkout.show');
             Route::get('products', [CatalogController::class, 'products'])->name('products');
+            Route::get('products/{id}', [CatalogController::class, 'detail'])->whereNumber('id')->name('products.detail');
+            Route::get('vouchers', [CatalogController::class, 'vouchers'])->name('vouchers');
             Route::get('categories', [CatalogController::class, 'categories'])->name('categories');
             Route::get('store/settings', [CatalogController::class, 'settings'])->name('settings');
         });

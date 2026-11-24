@@ -115,6 +115,12 @@ class BackupService
     /** Replace the live database (and photos) with the archive's. A safety snapshot is taken first. */
     public function restore(array $backup): void
     {
+        // A restore can erase committed receipts. Require explicit offline
+        // maintenance and removal of the old external generation first.
+        if (config('mobile_checkout.enabled') || config('mobile_checkout.epoch') !== null) {
+            throw new RuntimeException('Nonaktifkan checkout dan hapus generasi server sebelum restore offline; buat generasi baru sesudah rekonsiliasi.');
+        }
+
         $dbPath = $this->databasePath();
         if (!$this->supported() || !$dbPath) {
             throw new RuntimeException('Restore hanya tersedia untuk database SQLite berbasis file.');
