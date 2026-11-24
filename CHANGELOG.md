@@ -1,5 +1,14 @@
 # WePOS changelog
 
+## Phase 5 — 2026-11-24 (stacked development candidate, not released)
+- Add read-only SQLite receipt/order/payment/refund/stock ledger auditor; fail CI on inconsistent checkout fixture data. Ten actual local Python SQLite fault-injection tests pass, including file hash preservation.
+- Add loopback HTTP disconnect harness and two actual local transport unit tests. Wire real post-commit upstream response-loss and replay into manual HTTP acceptance; actual Laravel integration not run.
+- Display historical checkout receipt separately from current refund/deletion status; add scoped current-order metadata.
+- Harden shared POS pricing against inactive variants, inactive/cross-tenant modifiers, duplicate options and unauthorized line/order/voucher discounts.
+- Reject payment if original shift is closed, and reject legacy global web idempotency keys owned by another operator/store or soft-deleted order. This is a behavior change requiring full web regression; legacy key payload binding and concurrent numbering still incomplete.
+- Seven new Laravel feature cases authored (not run). Default mobile write flag remains false; no new settlement or refund write route.
+- Repeat 16 prior pure PHP checks and 100 simplified SQLite race scenarios successfully. No new full CI, APK, backend package, merge or deployment. Manual-only workflow triggers retained.
+
 ## Phase 4 — 2026-11-24 (stacked development candidate; not released)
 - Add atomic no-sale terminal receipt and paid-versus-abandon race acceptance. No existing paid receipt is overwritten.
 - Require a configured external UUID v4 generation for checkout/quote/recovery, bind pending payload to generation, and block app restore while the old generation remains configured. Operator must rotate generation after offline restore.
