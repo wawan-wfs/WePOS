@@ -16,7 +16,7 @@ class CheckoutController
 
     public function capabilities(Request $request): JsonResponse
     {
-        return $this->json(['checkout_enabled' => (bool) config('mobile_checkout.enabled'),
+        return $this->json(['checkout_enabled' => (bool) config('mobile_checkout.enabled') && $request->user()->checkPermissionTo('create_order', 'web'),
             'cash_only' => true, 'offline_finalization' => false]);
     }
 
@@ -34,14 +34,14 @@ class CheckoutController
 
     public function quote(Request $request): JsonResponse
     {
-        abort_unless(config('mobile_checkout.enabled'), 403);
+        abort_unless(config('mobile_checkout.enabled') && $request->user()->checkPermissionTo('create_order', 'web'), 403);
         $data = $request->validate($this->rules());
         return $this->respond(fn () => ['quote' => $this->checkout->quote($request->user(), $data)]);
     }
 
     public function store(Request $request): JsonResponse
     {
-        abort_unless(config('mobile_checkout.enabled'), 403);
+        abort_unless(config('mobile_checkout.enabled') && $request->user()->checkPermissionTo('create_order', 'web'), 403);
         $data = $request->validate($this->rules() + [
             'request_key' => ['required', 'uuid'],
             'expected_total' => ['required', 'integer', 'min:1', 'max:100000000000'],
