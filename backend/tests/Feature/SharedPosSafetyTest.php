@@ -1,0 +1,84 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Modifier;
+use App\Models\ModifierOption;
+use App\Models\Product;
+use App\Models\ProductVariant;
+use App\Models\Store;
+use App\Services\OrderException;
+use App\Services\OrderService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\PosFixtures;
+use Tests\TestCase;
+
+class SharedPosSafetyTest extends TestCase
+{
+    use PosFixtures, RefreshDatabase;
+
+    private Product $item;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->bootPos();
+        $this->item = Product::create([
+            'store_id' => $this->store->id, 'name' => 'Shared safety fixture',
+            'price' => 10000, 'stock_quantity' => 10, 'track_stock' => true,
+            'is_active' => true,
+        ]);
+    }
+
+    public function test_closed_original_shift_refuses_payment_without_mutation(): void
+    {
+        $shift = $this->openShift($this->cashier);
+        $id = $this->createOrder($this->cashier, [$this->line($this->item)])->assertOk()->json('order.id');
+        $shift->close(100000);
+        $this->payOrder($this->cashier, $id, [['payment_method' => 'cash', 'amount' => 10000]])->assertConflict();
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseHas('orders', ['id' => $id, 'payment_status' => 'unpaid']);
+        $this->assertEquals(10, $this->item->fresh()->stock_quantity);
+    }
+
+    public function test_inactive_variant_is_refused_by_shared_price(): void
+    {
+        $variant = ProductVariant::create([
+            'product_id' => $this->item->id, 'name' => 'Inactive option',
+            'price' => 1, 'is_active' => false,
+        ]);
+        $this->expectException(OrderException::class);
+        app(OrderService::class)->price($this->store, [$this->line($this->item, 1, ['variant_id' => $variant->id])]);
+    }
+
+    public function test_foreign_modifier_attached_to_product_is_refused(): void
+    {
+        $other = Store::create(['name' => 'Foreign', 'slug' => 'shared-safety-other']);
+        $modifier = Modifier::create(['store_id' => $other->id, 'name' => 'Foreign', 'is_active' => true]);
+        $option = ModifierOption::create(['modifier_id' => $modifier->id, 'name' => 'Foreign', 'price' => 1, 'is_active' => true]);
+        $this->item->modifiers()->attach($modifier->id);
+        $this->expectException(OrderException::class);
+        app(OrderService::class)->price($this->store, [$this->line($this->item, 1,
+            ['modifiers' => [['modifier_option_id' => $option->id]]])]);
+    }
+
+    public function test_duplicate_modifier_is_refused(): void
+    {
+        $modifier = Modifier::create(['store_id' => $this->store->id, 'name' => 'Extra', 'max_selections' => 4, 'is_active' => true]);
+        $option = ModifierOption::create(['modifier_id' => $modifier->id, 'name' => 'Extra', 'price' => 1000, 'is_active' => true]);
+        $this->item->modifiers()->attach($modifier->id);
+        $this->expectException(OrderException::class);
+        app(OrderService::class)->price($this->store, [$this->line($this->item, 1,
+            ['modifiers' => array_fill(0, 2, ['modifier_option_id' => $option->id])])]);
+    }
+
+    public function test_line_discount_requires_permission(): void
+    {
+        $this->cashier->syncRoles([]);
+        $this->cashier->givePermissionTo(['access_pos', 'create_order']);
+        $this->openShift($this->cashier);
+        $this->createOrder($this->cashier, [$this->line($this->item, 1, ['discount_amount' => 1000])])
+            ->assertForbidden();
+        $this->assertDatabaseCount('orders', 0);
+    }
+}

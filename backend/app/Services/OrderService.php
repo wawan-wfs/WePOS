@@ -66,7 +66,7 @@ class OrderService
             $unitPrice = (float) $product->price;
 
             if (!empty($item['variant_id'])) {
-                $variant = ProductVariant::where('product_id', $product->id)->find($item['variant_id']);
+                $variant = ProductVariant::where('product_id', $product->id)->where('is_active', true)->find($item['variant_id']);
                 if (!$variant) {
                     throw new OrderException("Varian untuk {$product->name} tidak valid.");
                 }
@@ -74,15 +74,20 @@ class OrderService
             }
 
             // Modifiers: validated against what is actually attached to the product
-            $allowedModifiers = $product->modifiers->keyBy('id');
+            $allowedModifiers = $product->modifiers->filter(fn ($m) => $m->is_active && (int) $m->store_id === (int) $store->id)->keyBy('id');
             $selected = [];
             $perModifierCount = [];
+            $selectedIds = [];
 
             foreach ($item['modifiers'] ?? [] as $mod) {
                 $option = $options->get($mod['modifier_option_id']);
                 if (!$option || !$option->is_active || !$allowedModifiers->has($option->modifier_id)) {
                     throw new OrderException("Opsi tambahan untuk {$product->name} tidak valid.");
                 }
+                if (isset($selectedIds[$option->id])) {
+                    throw new OrderException('Opsi tambahan tidak boleh dipilih dua kali.');
+                }
+                $selectedIds[$option->id] = true;
                 $modifier = $allowedModifiers->get($option->modifier_id);
                 $perModifierCount[$modifier->id] = ($perModifierCount[$modifier->id] ?? 0) + 1;
                 $selected[] = [
@@ -218,8 +223,14 @@ class OrderService
             }
         }
 
+        if ((!empty($data['discount_id']) || !empty($data['discount_amount']) ||
+            collect($data['items'])->contains(fn ($item) => (float) ($item['discount_amount'] ?? 0) > 0))
+            && !$user->checkPermissionTo('apply_discount', 'web')) {
+            throw new OrderException('Tidak memiliki izin diskon.', 403);
+        }
+
         $manual = 0.0;
-        if (empty($data['discount_id']) && !empty($data['discount_amount']) && $user->can('apply_discount')) {
+        if (empty($data['discount_id']) && !empty($data['discount_amount']) && $user->checkPermissionTo('apply_discount', 'web')) {
             $manual = (float) $data['discount_amount'];
         }
 
@@ -293,7 +304,13 @@ class OrderService
     public function pay(Order $order, User $user, array $payments): Order
     {
         return DB::transaction(function () use ($order, $user, $payments) {
-            $order = Order::lockForUpdate()->findOrFail($order->id);
+            // Lock the shift first, matching mobile checkout and shift close.
+            $shift = Shift::where('store_id', $user->store_id)->whereKey($order->shift_id)
+                ->lockForUpdate()->first();
+            $order = Order::where('store_id', $user->store_id)->lockForUpdate()->findOrFail($order->id);
+            if (!$shift || !$shift->isOpen() || (int) $order->shift_id !== (int) $shift->id) {
+                throw new OrderException('Shift asal order tidak aktif. Hubungi supervisor.', 409);
+            }
 
             if ($order->payment_status === 'paid') {
                 throw new OrderException('Order sudah dibayar.');
