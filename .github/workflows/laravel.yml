@@ -74,7 +74,9 @@ jobs:
       run: php artisan db:seed --force
 
     - name: Validate mobile checkout pure contract
-      run: php scripts/check-mobile-checkout-contract.php
+      run: |
+        php scripts/check-mobile-checkout-contract.php
+        php scripts/check-checkout-resolution.php
 
     - name: Run PHPUnit suite against isolated SQLite
       run: php artisan test
