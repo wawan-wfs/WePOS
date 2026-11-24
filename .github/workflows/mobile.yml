@@ -7,10 +7,6 @@ on:
         description: Build a debug APK and smoke-test it on Android API 35
         type: boolean
         default: false
-      verify_concurrency:
-        description: Run two concurrent cash checkout scenarios on isolated SQLite
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -72,8 +68,7 @@ jobs:
       - name: Test mobile and connect to the real Laravel API
         run: flutter test --dart-define=WEPOS_TEST_ORIGIN=http://127.0.0.1:8765 --dart-define=WEPOS_CHECKOUT_TEST=true
 
-      - name: Concurrent HTTP checkout acceptance (optional)
-        if: inputs.verify_concurrency
+      - name: Concurrent HTTP checkout acceptance
         working-directory: backend
         run: |
           APP_ENV=testing WEPOS_MOBILE_CHECKOUT_ENABLED=true PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8766 -t public public/index.php > "$RUNNER_TEMP/wepos-race.log" 2>&1 &
@@ -97,7 +92,7 @@ jobs:
 
       - name: Build Android debug APK
         if: inputs.verify_android
-        run: flutter build apk --debug
+        run: flutter build apk --debug --dart-define=WEPOS_CHECKOUT_PILOT=true
 
       - name: Upload Android debug APK
         if: inputs.verify_android
