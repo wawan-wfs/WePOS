@@ -56,6 +56,14 @@ class CheckoutController
         return $this->respond(fn () => $this->checkout->receipt($request->user(), $key));
     }
 
+    public function abandon(Request $request, string $key): JsonResponse
+    {
+        abort_unless($request->user()->checkPermissionTo('create_order', 'web'), 403);
+        // Recovery works even with writes disabled, but only on the current database.
+        $request->validate(['confirm_no_sale' => ['required', 'accepted']]);
+        return $this->respond(fn () => $this->checkout->abandon($request->user(), $key));
+    }
+
     private function rules(): array
     {
         return [

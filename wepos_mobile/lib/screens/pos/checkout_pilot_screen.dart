@@ -129,6 +129,23 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
     await _accept(payload, result.data);
   });
 
+  Future<void> _abandon() async {
+    final consent = await showDialog<bool>(context: context, builder: (context) =>
+      AlertDialog(title: const Text('Tutup transaksi yang belum pasti?'),
+        content: const Text('Server akan memeriksa kunci. Jika penjualan sudah tercatat, bukti tetap dikembalikan. Jika belum, kunci ditutup permanen. Jangan lakukan ini setelah pemulihan backup sebelum rekonsiliasi kas.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Kembali')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Periksa dan tutup kunci')),
+        ]));
+    if (!mounted || consent != true || _pending == null) return;
+    await _run(() async {
+      final payload = _pending!;
+      final result = await _request('POST', '/checkout/'+payload['request_key'].toString()+'/abandon',
+        data: {'confirm_no_sale': true});
+      await _accept(payload, result.data);
+    });
+  }
+
   Future<void> _accept(Map<String, dynamic> payload, dynamic result) async {
     final receipt = Map<String, dynamic>.from((result as Map)['receipt'] as Map);
     await _outbox.confirm(widget.scope, payload, receipt);
@@ -174,8 +191,13 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
         if (!_enabled) const Text('Penjualan pilot belum diaktifkan pada server atau koneksi belum siap.'),
         if (_message != null) Padding(padding: const EdgeInsets.all(8), child: Text(_message!)),
         if (_receipt != null) Card(child: ListTile(
-          leading: const Icon(Icons.check_circle_outline), title: Text('Pembayaran terkonfirmasi • ${_receipt!['order_number']}'),
-          subtitle: Text('Kembalian ${_money.format(_receipt!['change'])}'))),
+          leading: const Icon(Icons.check_circle_outline),
+          title: _receipt!['outcome'] == 'abandoned'
+            ? const Text('Kunci ditutup tanpa penjualan')
+            : Text('Pembayaran terkonfirmasi • '+_receipt!['order_number'].toString()),
+          subtitle: _receipt!['outcome'] == 'abandoned'
+            ? const Text('Periksa uang fisik sebelum melanjutkan.')
+            : Text('Kembalian '+_money.format(_receipt!['change'])))),
         if (_pending != null) Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
           crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Transaksi tertunda — jangan catat ulang'),
@@ -185,6 +207,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
               OutlinedButton(onPressed: _busy ? null : _lookup, child: const Text('Periksa bukti')),
               FilledButton(onPressed: _busy || !_enabled ? null : () => _run(_send),
                 child: const Text('Ulangi kunci sama')),
+              TextButton(onPressed: _busy ? null : _abandon, child: const Text('Selesaikan tanpa penjualan')),
             ]),
           ],
         ))),

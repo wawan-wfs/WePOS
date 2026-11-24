@@ -165,4 +165,33 @@ class MobileCheckoutTest extends TestCase
         $this->api('POST', '/checkout', $payload)->assertStatus(500);
         $this->assertNoSale();
     }
+
+    public function test_abandon_seals_key_and_never_creates_a_sale(): void
+    {
+        $payload = $this->payload();
+        $path = '/checkout/'.$payload['request_key'].'/abandon';
+        $this->api('POST', $path, [])->assertUnprocessable();
+        $this->api('POST', $path, ['confirm_no_sale' => true])->assertOk()
+            ->assertJsonPath('receipt.outcome', 'abandoned')->assertJsonPath('replayed', false);
+        $this->api('POST', '/checkout', $payload)->assertConflict();
+        $this->api('POST', $path, ['confirm_no_sale' => true])->assertOk()->assertJsonPath('replayed', true);
+        $this->api('GET', '/checkout/'.$payload['request_key'])->assertOk()
+            ->assertJsonPath('receipt.outcome', 'abandoned');
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseCount('mobile_checkout_receipts', 1);
+        $this->assertEquals(10, $this->item->fresh()->stock_quantity);
+    }
+
+    public function test_abandon_after_payment_preserves_paid_receipt(): void
+    {
+        $payload = $this->payload();
+        $receipt = $this->api('POST', '/checkout', $payload)->assertOk()->json('receipt');
+        config(['mobile_checkout.enabled' => false]);
+        $this->api('POST', '/checkout/'.$payload['request_key'].'/abandon', ['confirm_no_sale' => true])
+            ->assertOk()->assertJsonPath('receipt', $receipt);
+        $this->assertDatabaseCount('orders', 1);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertEquals(8, $this->item->fresh()->stock_quantity);
+    }
 }
