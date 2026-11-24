@@ -174,7 +174,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
         if (!_enabled) const Text('Penjualan pilot belum diaktifkan pada server atau koneksi belum siap.'),
         if (_message != null) Padding(padding: const EdgeInsets.all(8), child: Text(_message!)),
         if (_receipt != null) Card(child: ListTile(
-          leading: const Icon(Icons.check_circle_outline), title: Text('Lunas • ${_receipt!['order_number']}'),
+          leading: const Icon(Icons.check_circle_outline), title: Text('Pembayaran terkonfirmasi • ${_receipt!['order_number']}'),
           subtitle: Text('Kembalian ${_money.format(_receipt!['change'])}'))),
         if (_pending != null) Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
           crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -54,6 +54,12 @@ class MobileCheckout
                 return ['receipt' => json_decode($entry->receipt, true, 512, JSON_THROW_ON_ERROR), 'replayed' => true];
             }
 
+            $currentUser = User::whereKey($user->id)->lockForUpdate()->first();
+            if (!$currentUser?->is_active || (int) $currentUser->store_id !== (int) $user->store_id ||
+                !$currentUser->checkPermissionTo('access_pos', 'web') || !$currentUser->checkPermissionTo('create_order', 'web')) {
+                throw new OrderException('Akun atau izin sudah berubah.', 403);
+            }
+            $user = $currentUser;
             $shift = $this->shift($user, $data['shift_id'], true);
             $store = Store::whereKey($user->store_id)->lockForUpdate()->firstOrFail();
             $user->setRelation('store', $store);
@@ -74,7 +80,7 @@ class MobileCheckout
                 'order_type' => 'takeaway',
                 'customer_id' => $data['customer_id'],
                 'discount_amount' => $data['discount_amount'],
-            ]);
+            ], lockPricing: true);
             if ((int) $order->total !== $data['expected_total']) {
                 throw new OrderException('Total berubah. Periksa kembali keranjang.', 409);
             }
@@ -157,7 +163,7 @@ class MobileCheckout
             }
         }
 
-        $priced = $this->orders->price($store, $data['items'], null, $manual);
+        $priced = $this->orders->price($store, $data['items'], null, $manual, $lock);
         $this->orders->assertStock($priced['lines'], $lock);
         return $priced;
     }

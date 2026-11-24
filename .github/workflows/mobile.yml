@@ -7,6 +7,10 @@ on:
         description: Build a debug APK and smoke-test it on Android API 35
         type: boolean
         default: false
+      verify_concurrency:
+        description: Run two concurrent cash checkout scenarios on isolated SQLite
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -67,6 +71,22 @@ jobs:
 
       - name: Test mobile and connect to the real Laravel API
         run: flutter test --dart-define=WEPOS_TEST_ORIGIN=http://127.0.0.1:8765 --dart-define=WEPOS_CHECKOUT_TEST=true
+
+      - name: Concurrent HTTP checkout acceptance (optional)
+        if: inputs.verify_concurrency
+        working-directory: backend
+        run: |
+          APP_ENV=testing WEPOS_MOBILE_CHECKOUT_ENABLED=true PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8766 -t public public/index.php > "$RUNNER_TEMP/wepos-race.log" 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for attempt in {1..20}; do
+            if curl --fail --silent http://127.0.0.1:8766/up > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8766/up > /dev/null
+          # PHP CLI forks workers on Linux. Fail if the server is not multi-worker.
+          test "$(pgrep -P "$SERVER_PID" | wc -l)" -ge 2
+          python3 scripts/test-mobile-checkout-race.py http://127.0.0.1:8766
 
       - name: Set up JDK for Android
         if: inputs.verify_android
