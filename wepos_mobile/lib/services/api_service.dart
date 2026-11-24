@@ -142,8 +142,8 @@ class ApiService {
     }
   }
 
-  Future<Response> getProducts({int page = 1, int? categoryId}) => get('/products',
-    queryParams: {'page': page, if (categoryId != null) 'category_id': categoryId});
+  Future<Response> getProducts({int page = 1, int? categoryId, String? search}) => get('/products',
+    queryParams: {'page': page, if (categoryId != null) 'category_id': categoryId, if (search != null && search.isNotEmpty) 'q': search});
 
   Future<Response> getCategories() => get('/categories');
 

@@ -65,6 +65,8 @@ class SessionController
             'is_owner' => $user->hasRole('owner'),
             'store_id' => $user->store_id,
             'store_name' => $user->store->name,
+            'can_view_reports' => $user->checkPermissionTo('view_reports', 'web'),
+            'can_view_inventory' => $user->checkPermissionTo('view_inventory', 'web'),
         ];
     }
 }

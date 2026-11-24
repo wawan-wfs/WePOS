@@ -8,6 +8,7 @@ import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
 import '../../services/checkout_outbox.dart';
 import '../pos/checkout_pilot_screen.dart';
+import '../dashboard/insights_screen.dart';
 
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen({super.key, required this.api});
@@ -22,6 +23,11 @@ class _CatalogScreenState extends State<CatalogScreen> {
   List<Product> _products = [];
   StoreSettings? _settings;
   int? _categoryId;
+  final _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() { _search.dispose(); super.dispose(); }
   int _page = 1;
   int _lastPage = 1;
   bool _busy = false;
@@ -38,7 +44,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     setState(() { _busy = true; _error = null; });
     try {
       final responses = await Future.wait([
-        widget.api.getProducts(page: page, categoryId: _categoryId),
+        widget.api.getProducts(page: page, categoryId: _categoryId, search: _query),
         widget.api.getCategories(),
         widget.api.getStoreSettings(),
       ]);
@@ -92,6 +98,13 @@ class _CatalogScreenState extends State<CatalogScreen> {
       appBar: AppBar(
         title: Text(_settings?.name ?? auth.user?.storeName ?? 'WePOS'),
         actions: [
+          if ((auth.user?.canViewReports ?? false) || (auth.user?.canViewInventory ?? false))
+            IconButton(tooltip: 'Insights', icon: const Icon(Icons.insights),
+              onPressed: auth.isLoading ? null : () {
+                final user = auth.user!;
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+                  InsightsScreen(api: widget.api, reports: user.canViewReports, inventory: user.canViewInventory)));
+              }),
           if (const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT') &&
               auth.user != null && widget.api.origin != null)
             IconButton(tooltip: 'Kasir pilot', icon: const Icon(Icons.point_of_sale),
@@ -121,6 +134,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
               leading: Icon(Icons.inventory_2_outlined),
               title: Text('Katalog toko'),
               subtitle: Text('Mode baca-saja. Penjualan mobile belum aktif.'),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: TextField(controller: _search, enabled: !_busy,
+                textInputAction: TextInputAction.search,
+                maxLength: 80,
+                onSubmitted: (value) { _query = value.trim(); _load(1); },
+                decoration: InputDecoration(labelText: 'Cari nama, SKU atau barcode',
+                  counterText: '', border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(icon: const Icon(Icons.search),
+                    onPressed: _busy ? null : () { _query = _search.text.trim(); _load(1); }))),
             ),
             if (_categories.isNotEmpty)
               Padding(
