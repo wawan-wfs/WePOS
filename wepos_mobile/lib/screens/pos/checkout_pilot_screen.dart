@@ -26,6 +26,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
   bool _busy = true, _enabled = false, _ready = false;
   int _page = 1, _last = 1;
   String? _message, _serverEpoch;
+  Map<String, dynamic>? _currentOrder;
   late final int _epoch;
 
   @override
@@ -153,9 +154,12 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
   }
 
   Future<void> _accept(Map<String, dynamic> payload, dynamic result) async {
-    final receipt = Map<String, dynamic>.from((result as Map)['receipt'] as Map);
+    final body = result as Map;
+    final receipt = Map<String, dynamic>.from(body['receipt'] as Map);
+    final current = body['current_order'];
     await _outbox.confirm(widget.scope, payload, receipt);
     _receipt = receipt;
+    _currentOrder = current is Map ? Map<String, dynamic>.from(current) : null;
     _pending = null;
     _quote = null;
     _cart.clear();
@@ -174,6 +178,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
     setState(() {
       _quote = null;
       _receipt = null;
+      _currentOrder = null;
       _names[id] = product['name'] as String;
       if (next == 0) { _cart.remove(id); } else { _cart[id] = next; }
     });
@@ -201,10 +206,13 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
           leading: const Icon(Icons.check_circle_outline),
           title: _receipt!['outcome'] == 'abandoned'
             ? const Text('Kunci ditutup tanpa penjualan')
-            : Text('Pembayaran terkonfirmasi • '+_receipt!['order_number'].toString()),
+            : Text('Bukti pembayaran historis • '+_receipt!['order_number'].toString()),
           subtitle: _receipt!['outcome'] == 'abandoned'
             ? const Text('Periksa uang fisik sebelum melanjutkan.')
-            : Text('Kembalian '+_money.format(_receipt!['change'])))),
+            : Text('Kembalian saat transaksi '+_money.format(_receipt!['change'])+
+                (_currentOrder == null ? '\nStatus terkini belum diperiksa.' :
+                  '\nStatus terkini: '+(_currentOrder!['state'] == 'found'
+                    ? _currentOrder!['payment_status'].toString() : _currentOrder!['state'].toString()))))),
         if (_pending != null) Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
           crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Transaksi tertunda — jangan catat ulang'),

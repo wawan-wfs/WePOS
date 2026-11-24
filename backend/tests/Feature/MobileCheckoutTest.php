@@ -208,4 +208,20 @@ class MobileCheckoutTest extends TestCase
         $this->api('GET', '/checkout/capabilities')->assertJsonPath('checkout_enabled', false);
         $this->api('POST', '/checkout', $payload)->assertForbidden();
     }
+
+    public function test_lookup_distinguishes_historical_payment_from_current_refund_or_deleted_order(): void
+    {
+        $payload = $this->payload();
+        $receipt = $this->api('POST', '/checkout', $payload)->assertOk()->json('receipt');
+        $path = '/checkout/'.$payload['request_key'];
+        $this->api('GET', $path)->assertOk()->assertJsonPath('receipt', $receipt)
+            ->assertJsonPath('current_order.state', 'found')
+            ->assertJsonPath('current_order.payment_status', 'paid');
+        DB::table('orders')->where('id', $receipt['order_id'])
+            ->update(['payment_status' => 'refunded', 'status' => 'cancelled']);
+        $this->api('GET', $path)->assertOk()->assertJsonPath('receipt', $receipt)
+            ->assertJsonPath('current_order.payment_status', 'refunded');
+        DB::table('orders')->where('id', $receipt['order_id'])->update(['deleted_at' => now()]);
+        $this->api('GET', $path)->assertOk()->assertJsonPath('current_order.state', 'deleted');
+    }
 }

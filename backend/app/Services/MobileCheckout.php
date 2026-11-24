@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Customer;
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\Shift;
 use App\Models\Store;
@@ -123,7 +124,18 @@ class MobileCheckout
             throw new OrderException('Konfirmasi transaksi belum ditemukan.', 404);
         }
 
-        return ['receipt' => json_decode($entry->receipt, true, 512, JSON_THROW_ON_ERROR), 'replayed' => true];
+        $receipt = json_decode($entry->receipt, true, 512, JSON_THROW_ON_ERROR);
+        $current = null;
+        if (!CheckoutResolution::isAbandoned($receipt)) {
+            $order = Order::withTrashed()->where('store_id', $user->store_id)
+                ->where('user_id', $user->id)->find($entry->order_id);
+            $current = $order && (int) $order->id === ($receipt['order_id'] ?? null)
+                ? ['state' => $order->trashed() ? 'deleted' : 'found',
+                    'payment_status' => $order->payment_status, 'status' => $order->status]
+                : ['state' => 'missing'];
+        }
+
+        return ['receipt' => $receipt, 'replayed' => true, 'current_order' => $current];
     }
 
     /**

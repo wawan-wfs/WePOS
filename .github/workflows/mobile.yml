@@ -82,6 +82,9 @@ jobs:
           # PHP CLI forks workers on Linux. Fail if the server is not multi-worker.
           test "$(pgrep -P "$SERVER_PID" | wc -l)" -ge 2
           python3 scripts/test-mobile-checkout-race.py http://127.0.0.1:8766
+          # SQLite backup API takes a consistent copy; only the copy is audited.
+          python3 -c 'import sqlite3, os; src=sqlite3.connect("database/database.sqlite"); dst=sqlite3.connect(os.environ["RUNNER_TEMP"]+"/ledger-copy.sqlite"); src.backup(dst); dst.close(); src.close()'
+          python3 scripts/audit-checkout-ledger.py "$RUNNER_TEMP/ledger-copy.sqlite" --require-receipts --strict-stock
 
       - name: Set up JDK for Android
         if: inputs.verify_android
