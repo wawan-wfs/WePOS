@@ -21,8 +21,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check Phase 2 integration suite is present on this ref
-        run: test -f test/live_mobile_api_test.dart
+      - name: Check Phase 2 and 3 integration suites are present on this ref
+        run: |
+          test -f test/live_mobile_api_test.dart
+          test -f test/live_checkout_test.dart
 
       - name: Set up PHP for the integration server
         uses: shivammathur/setup-php@v2
@@ -39,7 +41,8 @@ jobs:
           php artisan key:generate
           touch database/database.sqlite
           php artisan migrate --seed --force
-          php artisan serve --host=127.0.0.1 --port=8765 > "$RUNNER_TEMP/wepos-laravel.log" 2>&1 &
+          APP_ENV=testing WEPOS_CI_FIXTURE=1 php tests/Fixtures/seed_mobile_checkout.php
+          APP_ENV=testing WEPOS_MOBILE_CHECKOUT_ENABLED=true php artisan serve --host=127.0.0.1 --port=8765 > "$RUNNER_TEMP/wepos-laravel.log" 2>&1 &
           for attempt in {1..20}; do
             if curl --fail --silent http://127.0.0.1:8765/up > /dev/null; then exit 0; fi
             sleep 1
@@ -63,7 +66,7 @@ jobs:
         run: flutter analyze --no-fatal-warnings --no-fatal-infos
 
       - name: Test mobile and connect to the real Laravel API
-        run: flutter test --dart-define=WEPOS_TEST_ORIGIN=http://127.0.0.1:8765
+        run: flutter test --dart-define=WEPOS_TEST_ORIGIN=http://127.0.0.1:8765 --dart-define=WEPOS_CHECKOUT_TEST=true
 
       - name: Set up JDK for Android
         if: inputs.verify_android

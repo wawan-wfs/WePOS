@@ -45,6 +45,7 @@ class CheckoutOutbox {
         )
       ''');
       await db.execute('CREATE INDEX checkout_scope ON checkout_outbox(origin,store_id,user_id,state)');
+      await db.execute("CREATE UNIQUE INDEX checkout_one_pending ON checkout_outbox(origin,store_id,user_id) WHERE state = 'pending'");
     },
   );
 
