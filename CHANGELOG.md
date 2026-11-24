@@ -1,5 +1,14 @@
 # WePOS changelog
 
+## Phase 4 — 2026-11-24 (stacked development candidate; not released)
+- Add atomic no-sale terminal receipt and paid-versus-abandon race acceptance. No existing paid receipt is overwritten.
+- Require a configured external UUID v4 generation for checkout/quote/recovery, bind pending payload to generation, and block app restore while the old generation remains configured. Operator must rotate generation after offline restore.
+- Add role-scoped sales summaries, period filters, net payment amounts, inventory status/pagination/search, catalog search, read-only active product variants/modifier detail and voucher preview API.
+- Add Flutter Insights workspace, catalog search and product detail sheet, and explicit uncertain-payment resolution dialog. Keep cash-only pilot gated; no payment gateway or variant checkout rollout.
+- Correct web dashboard and inventory aggregates to exclude soft-deleted orders; scope ledger reads to store.
+- Add eight Laravel checkout/insights cases plus one backup guard case, one Flutter marker case and one HTTP race scenario. New full CI not run. Two exact PHP blobs linted, 16 pure checks passed, isolated SQLite model passed 100 races plus rollback and scope checks.
+- PR #2 is unchanged, Phase 4 is stacked on Phase 3. Manual workflows only. No APK/package created in this batch.
+
 ## Phase 3 — 2026-11-24 (development candidate, not released)
 - Add opt-in IDR cash checkout, authoritative quote, mandatory operator shift, and scoped replay ledger.
 - Atomic order, payment, inventory ledger and receipt persistence through the existing OrderService; lock shift during close and lock product pricing for mobile checkout.

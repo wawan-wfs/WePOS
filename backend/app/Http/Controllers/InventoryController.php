@@ -22,6 +22,7 @@ class InventoryController extends Controller
         $sold7 = DB::table('order_items')
             ->join('orders', 'order_items.order_id', '=', 'orders.id')
             ->where('orders.store_id', $storeId)
+            ->whereNull('orders.deleted_at')
             ->where('orders.payment_status', 'paid')
             ->where('orders.status', '!=', 'cancelled')
             ->where('orders.created_at', '>=', today()->subDays(6))
@@ -69,12 +70,12 @@ class InventoryController extends Controller
         ];
 
         // Stock moved in/out over the last 7 days
-        $week = StockLedger::whereHas('product', fn ($q) => $q->where('store_id', $storeId))
+        $week = StockLedger::where('store_id', $storeId)->whereHas('product', fn ($q) => $q->where('store_id', $storeId))
             ->where('created_at', '>=', today()->subDays(6))
             ->selectRaw('SUM(CASE WHEN quantity > 0 THEN quantity ELSE 0 END) as incoming, SUM(CASE WHEN quantity < 0 THEN -quantity ELSE 0 END) as outgoing')
             ->first();
 
-        $recentMovements = StockLedger::whereHas('product', fn ($q) => $q->where('store_id', $storeId))
+        $recentMovements = StockLedger::where('store_id', $storeId)->whereHas('product', fn ($q) => $q->where('store_id', $storeId))
             ->with(['product:id,name,unit', 'user:id,name'])
             ->latest()
             ->limit(12)

@@ -51,4 +51,13 @@ class BackupRestoreTest extends TestCase
             File::deleteDirectory($directory);
         }
     }
+
+    public function test_restore_refuses_an_existing_checkout_generation_even_with_sales_disabled(): void
+    {
+        config(['mobile_checkout.enabled' => false,
+            'mobile_checkout.epoch' => 'f0cc6a44-1273-4ae3-8caa-d92ac815b20a']);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('hapus generasi server');
+        app(BackupService::class)->restore([]);
+    }
 }
