@@ -1,5 +1,13 @@
 # WePOS changelog
 
+## Phase 11 — integrated checkpoint 4
+- Upgrade the two local financial journals to one SQLite database with a transactional cross-operation pending guard; import old operation journal without deleting evidence.
+- Add seven scoped master data resources with field allowlists, role checks, revision conflicts, reversible archival, hierarchy validation and modifier attachment API; connect dedicated mobile resource editors.
+- Add explicit variant stock mode, revision counters, aggregate/variant ledger fields and shared sale/refund path. Activation restricted to new empty products without sales/PO/ledger history; disabled by default; legacy stock paths reject variant-mode changes.
+- Add idempotent variant activation/count API and searchable mobile operation selectors for products, variants, suppliers, PO, refunds and shifts; add responsive web variant integrity report.
+- Preserve historical customer association after archive and extend restore protection to variant stock evidence.
+- Local 26/26 PHP contracts and 100/100 cross-journal SQLite model races passed, 3 PHP lint checks passed. New framework tests authored but not run. No new PR, automatic CI, merge or deployment.
+
 ## Phase 11 — integrated checkpoint 3
 - Recover the complete Batch 2 branch non-force; add base product mobile catalog create/edit/archive with scoped SKU/category checks and optimistic field fingerprint, searchable customers/tables, strict tenant identity.
 - Fix web initial stock double counting, foreign modifier association, stock-adjustment permission/transaction and stale stock opname checks.

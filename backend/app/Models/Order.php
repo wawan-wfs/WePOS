@@ -80,7 +80,8 @@ class Order extends Model
      */
     public function customer(): BelongsTo
     {
-        return $this->belongsTo(Customer::class);
+        // Historical sales retain their customer even after soft archival.
+        return $this->belongsTo(Customer::class)->withTrashed();
     }
 
     /**

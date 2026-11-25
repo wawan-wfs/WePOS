@@ -24,6 +24,7 @@ final class RestoreSnapshotGuard
 
         self::verifyWebKeys($current, $candidate);
         self::verifyOperationKeys($current,$candidate);
+        self::verifyVariantStock($current,$candidate);
 
         $table = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mobile_checkout_receipts'";
         if (!$current->query($table)->fetchColumn()) {
@@ -89,6 +90,34 @@ final class RestoreSnapshotGuard
             $saved=$lookup->fetch(PDO::FETCH_ASSOC);$lookup->closeCursor();
             if (!$saved || $saved['operation']!==$row['operation'] || $saved['payload_hash']!==$row['payload_hash'] ||
                 $saved['receipt']!==$row['receipt']) throw new RuntimeException('Ledger operasi mobile berbeda atau hilang.');
+        }
+        $rows->closeCursor();
+    }
+
+    private static function verifyVariantStock(PDO $current,PDO $candidate): void
+    {
+        $columns=fn(PDO $db,string $table)=>array_column($db->query("PRAGMA table_info($table)")->fetchAll(PDO::FETCH_ASSOC),'name');
+        if(!in_array('stock_mode',$columns($current,'products'),true))return;
+        $products=$current->query("SELECT id,store_id FROM products WHERE stock_mode='variant'")->fetchAll(PDO::FETCH_ASSOC);
+        if(!$products)return;
+        if(!in_array('stock_mode',$columns($candidate,'products'),true)||
+            !in_array('variant_stock_revision',$columns($candidate,'stock_ledgers'),true)||
+            !in_array('stock_revision',$columns($candidate,'product_variants'),true))
+            throw new RuntimeException('Snapshot tidak mendukung stok varian.');
+        $find=$candidate->prepare("SELECT stock_quantity FROM products WHERE id=? AND store_id=? AND stock_mode='variant'");
+        $sum=$candidate->prepare('SELECT COALESCE(SUM(stock_quantity),0),COALESCE(MIN(stock_quantity),0) FROM product_variants WHERE product_id=?');
+        foreach($products as $p){
+            $find->execute([$p['id'],$p['store_id']]);$balance=$find->fetchColumn();$find->closeCursor();
+            $sum->execute([$p['id']]);$allocated=$sum->fetch(PDO::FETCH_NUM);$sum->closeCursor();
+            if($balance===false||!$allocated||(int)$balance!==(int)$allocated[0]||(int)$allocated[1]<0)
+                throw new RuntimeException('Saldo stok varian snapshot tidak konsisten.');
+        }
+        $fields='store_id,product_id,variant_id,type,quantity,quantity_before,quantity_after,variant_quantity_before,variant_quantity_after,variant_stock_revision,reference_type,reference_id';
+        $rows=$current->query("SELECT id,$fields FROM stock_ledgers WHERE variant_stock_revision IS NOT NULL");
+        $lookup=$candidate->prepare("SELECT id,$fields FROM stock_ledgers WHERE id=?");
+        while($row=$rows->fetch(PDO::FETCH_ASSOC)){
+            $lookup->execute([$row['id']]);$saved=$lookup->fetch(PDO::FETCH_ASSOC);$lookup->closeCursor();
+            if(!$saved||$row!==$saved)throw new RuntimeException('Bukti mutasi stok varian berbeda atau hilang.');
         }
         $rows->closeCursor();
     }

@@ -66,6 +66,8 @@ final class MasterDataController
         $data=$request->validate(['revision'=>['required','regex:/\A[a-f0-9]{64}\z/'],'active'=>['required','boolean']]);
         return $this->mutate($request,$kind,function(User $u)use($kind,$id,$data){
             $m=$this->locked($kind,$u,$id,$data['revision']);$active=(bool)$data['active'];
+            if($kind==='categories'&&$active&&$m->parent_id!==null&&!Category::where('store_id',$u->store_id)->active()->whereKey($m->parent_id)->exists())
+                throw new OrderException('Aktifkan kategori induk terlebih dahulu.',409);
             if($kind==='customers'){
                 // Keep purchase/loyalty history. Existing active orders must be resolved.
                 if(!$active && \App\Models\Order::where('store_id',$u->store_id)->where('customer_id',$id)->active()->exists())
