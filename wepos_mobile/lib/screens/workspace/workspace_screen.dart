@@ -6,6 +6,7 @@ import '../../services/checkout_outbox.dart';
 import 'sale_planner_screen.dart';
 import 'operations_actions_screen.dart';
 import 'receipt_copy_screen.dart';
+import 'recovery_center_screen.dart';
 import '../catalog/master_data_screen.dart';
 
 const workspaceTitles = <String,String>{
@@ -123,6 +124,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           Text(widget.user.storeName??'WePOS',style:Theme.of(context).textTheme.headlineSmall?.copyWith(color:colors.onPrimaryContainer)),
           Text('Pusat operasional • '+widget.user.name,style:TextStyle(color:colors.onPrimaryContainer)),
           const SizedBox(height:12),
+          OutlinedButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>RecoveryCenterScreen(api:widget.api,scope:CheckoutScope(_origin,widget.user.storeId,widget.user.id)))),icon:const Icon(Icons.receipt_long_outlined),label:const Text('Pusat recovery')),
           if(const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT'))
             OutlinedButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(
               builder:(_)=>OperationsActionsScreen(api:widget.api,scope:CheckoutScope(_origin,widget.user.storeId,widget.user.id)))),

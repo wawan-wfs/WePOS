@@ -11,7 +11,14 @@ class FinancialJournalDb {
     final root=await getDatabasesPath();
     final legacyPath='$root/wepos_operation_journal_v1.db';
     List<Map<String,Object?>> legacy=[];
-    if(await databaseExists(legacyPath)){
+    final currentPath='$root/wepos_checkout_v1.db';
+    var needsUpgrade=true;
+    if(await databaseExists(currentPath)){
+      final current=await openReadOnlyDatabase(currentPath);
+      try{needsUpgrade=await current.getVersion()<2;}
+      finally{await current.close();}
+    }
+    if(needsUpgrade&&await databaseExists(legacyPath)){
       final old=await openReadOnlyDatabase(legacyPath);
       try{legacy=await old.query('operations');}
       finally{await old.close();}
@@ -29,7 +36,7 @@ class FinancialJournalDb {
         await db.insert('operations',row);
       }
     }
-    return openDatabase('$root/wepos_checkout_v1.db',version:2,
+    return openDatabase(currentPath,version:2,
       onCreate:(db,_)async{
         await db.execute('''
           CREATE TABLE checkout_outbox (
