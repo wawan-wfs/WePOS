@@ -128,7 +128,7 @@ class MobileCheckoutTest extends TestCase
         $this->api('POST', '/checkout', $this->payload(['items' => [['product_id' => $foreignProduct->id, 'quantity' => 2]]]))->assertUnprocessable();
         $this->api('POST', '/checkout', $this->payload(['customer_id' => $foreignCustomer->id]))->assertNotFound();
         $restricted = User::factory()->create(['store_id' => $this->store->id]);
-        $restricted->givePermissionTo('access_pos');
+        $restricted->givePermissionTo(\Spatie\Permission\Models\Permission::findByName('access_pos','web'));
         $this->api('POST', '/checkout', $this->payload(), app(MobileTokens::class)->issue($restricted))->assertForbidden();
         $this->assertNoSale();
     }
@@ -223,5 +223,58 @@ class MobileCheckoutTest extends TestCase
             ->assertJsonPath('current_order.payment_status', 'refunded');
         DB::table('orders')->where('id', $receipt['order_id'])->update(['deleted_at' => now()]);
         $this->api('GET', $path)->assertOk()->assertJsonPath('current_order.state', 'deleted');
+    }
+
+    public function test_expanded_checkout_defaults_disabled_and_preserves_v1(): void
+    {
+        $payload=$this->payload(['contract_version'=>2,'order_type'=>'takeaway']);
+        $this->api('POST','/checkout',$payload)->assertForbidden();
+        $this->assertNoSale();
+        $this->api('POST','/checkout',$this->payload())->assertOk();
+    }
+
+    public function test_expanded_voucher_checkout_replays_and_binds_contract(): void
+    {
+        config(['mobile_checkout.expanded_enabled'=>true]);
+        $voucher=$this->voucher(['value'=>10,'usage_limit'=>1]);
+        $payload=$this->payload(['contract_version'=>2,'order_type'=>'takeaway',
+            'discount_id'=>$voucher->id,'expected_total'=>18000]);
+        $this->api('POST','/checkout/quote',$payload)->assertOk()->assertJsonPath('quote.total',18000);
+        $this->assertNoSale();
+        $receipt=$this->api('POST','/checkout',$payload)->assertOk()->assertJsonPath('receipt.contract_version',2)->json('receipt');
+        $this->api('POST','/checkout',$payload)->assertOk()->assertJsonPath('receipt',$receipt);
+        $this->api('POST','/checkout',array_replace($payload,['order_type'=>'delivery']))->assertConflict();
+        $legacy=$payload;unset($legacy['contract_version'],$legacy['order_type'],$legacy['discount_id']);
+        $this->api('POST','/checkout',$legacy)->assertConflict();
+        $this->assertDatabaseCount('orders',1);
+        $this->assertDatabaseCount('payments',1);
+        $this->assertEquals(1,$voucher->fresh()->usage_count);
+        $this->assertEquals(8,$this->item->fresh()->stock_quantity);
+    }
+
+    public function test_expanded_variant_price_and_required_variant(): void
+    {
+        config(['mobile_checkout.expanded_enabled'=>true]);
+        $this->item->update(['has_variants'=>true]);
+        $variant=$this->item->variants()->create(['name'=>'Large','price'=>15000,'is_active'=>true]);
+        $payload=$this->payload(['contract_version'=>2,'order_type'=>'takeaway',
+            'items'=>[['product_id'=>$this->item->id,'quantity'=>1]],'expected_total'=>15000]);
+        $this->api('POST','/checkout/quote',$payload)->assertUnprocessable();
+        $payload['items'][0]['variant_id']=$variant->id;
+        $this->api('POST','/checkout/quote',$payload)->assertOk()->assertJsonPath('quote.total',15000);
+        $this->api('POST','/checkout',$payload)->assertOk();
+        $this->assertDatabaseHas('order_items',['product_id'=>$this->item->id,'variant_id'=>$variant->id]);
+        $this->assertEquals(9,$this->item->fresh()->stock_quantity);
+    }
+
+    public function test_expanded_voucher_reservation_rolls_back_if_payment_fails(): void
+    {
+        config(['mobile_checkout.expanded_enabled'=>true]);
+        $voucher=$this->voucher(['value'=>10,'usage_limit'=>1]);
+        \App\Models\Payment::creating(fn()=>throw new \RuntimeException('injected payment failure'));
+        $this->api('POST','/checkout',$this->payload(['contract_version'=>2,'order_type'=>'takeaway',
+            'discount_id'=>$voucher->id,'expected_total'=>18000]))->assertStatus(500);
+        $this->assertNoSale();
+        $this->assertEquals(0,$voucher->fresh()->usage_count);
     }
 }

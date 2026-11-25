@@ -16,4 +16,12 @@ void main(){
       expect(()=>SaleDraft.fromJson({'items':[line]}),throwsFormatException);
     }
   });
+
+  test('draft record preserves key but API cart omits it',(){
+    final d=SaleDraft(items:[{'product_id':1,'quantity':1}]);
+    final loaded=SaleDraft.fromJson(d.toRecord());
+    expect(loaded.requestKey,d.requestKey);
+    expect(loaded.toJson().containsKey('draft_key'),isFalse);
+    expect(SaleDraft(items:d.items).requestKey,isNot(d.requestKey));
+  });
 }

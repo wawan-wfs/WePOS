@@ -1,5 +1,13 @@
 # WePOS changelog
 
+## Phase 11 — integrated checkpoint 2
+- Add separately gated mobile checkout v2 with variants, modifiers, vouchers, customer, order type, table validation and stable canonical intent. Retain v1 receipt compatibility, shared ledger and product-level stock policy.
+- Add stable draft request keys, shared outbox enqueue/terminal lookup, opt-in expanded cash terminal, pending recovery and draft locking. No automatic retry or external payment settlement.
+- Add separately gated shift open/close, full cash refund, optimistic multi-line stock count and PO receipt APIs and Flutter actions screen. Require epoch, RBAC, IDR, store and audit; no activation by default.
+- Add reconciliation read model, daily breakdown, mismatch list, separate approved refunds and web/mobile reporting screens. Not bank settlement.
+- Carry Phase 3 user guard and SQLite settings into combined candidate; prior shared order guard already uses web permissions. Full branch ancestry and CI still pending.
+- Add nine Laravel framework tests and one Flutter test, not executed. Local PHP contract 24/24 and lint 2/2; pending exact blob verification. No new PR, merge, APK or deployment.
+
 ## Phase 11 — integrated development checkpoint (2026-11-25)
 - Add a role- and store-scoped operational workspace with 10 modules (orders, refunded orders, shifts, inventory, movements, suppliers, purchases, tables, vouchers, customers), bounded paging and search, and minimal order/payment/refund detail. Preserve all existing pages.
 - Add web Operations center, dashboard and navigation entry, scoped CSV export of the current filtered page with formula neutralization, shared focus/touch/reduced-motion styles.
