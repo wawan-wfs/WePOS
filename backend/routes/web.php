@@ -173,6 +173,7 @@ Route::middleware('auth')->group(function () {
     // ===================
     Route::middleware('permission:view_inventory')->group(function () {
         Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
+        Route::get('/inventory/variants',[\App\Http\Controllers\VariantInventoryController::class,'index'])->name('inventory.variants');
     });
 
     Route::middleware('permission:stock_opname')->group(function () {

@@ -26,7 +26,7 @@ final class VariantStock
     public function assertAvailable(Product $p,array $variants,bool $lock): void
     {
         if(!self::enabled()||!$p->track_stock)throw new OrderException('Mode stok varian belum diizinkan.',409);
-        $this->assertAggregate($p);
+        $this->assertAggregate($p,$lock);
         foreach($variants as $id=>$qty){
             if(!$id)throw new OrderException('Varian wajib dipilih.');
             $v=$p->variants()->whereKey($id)->where('is_active',true)->when($lock,fn($q)=>$q->lockForUpdate())->first();
@@ -41,7 +41,7 @@ final class VariantStock
         if(!self::isVariant($p)||!$p->track_stock||(!self::enabled()&&$type!=='refund'))
             throw new OrderException('Mode stok varian tidak tersedia.',409);
         if(!in_array($type,['sale','refund','opname','in'],true))throw new OrderException('Jenis mutasi varian tidak valid.');
-        $this->assertAggregate($p);
+        $this->assertAggregate($p,true);
         $v=$p->variants()->whereKey($variantId)->lockForUpdate()->first();
         if(!$v||(!$v->is_active&&$type!=='refund'))throw new OrderException('Varian tidak aktif atau tidak valid.',409);
         if($expectedRevision!==null&&(int)$v->stock_revision!==$expectedRevision)
@@ -57,10 +57,10 @@ final class VariantStock
             'notes'=>$notes,'reference_type'=>$referenceType,'reference_id'=>$referenceId]);
     }
 
-    private function assertAggregate(Product $p): void
+    private function assertAggregate(Product $p,bool $lock): void
     {
-        if((int)$p->variants()->sum('stock_quantity')!==(int)$p->stock_quantity||
-            $p->variants()->where('stock_quantity','<',0)->exists())
+        $rows=$p->variants()->orderBy('id')->when($lock,fn($q)=>$q->lockForUpdate())->get(['id','stock_quantity']);
+        if((int)$rows->sum('stock_quantity')!==(int)$p->stock_quantity||$rows->contains(fn($v)=>$v->stock_quantity<0))
             throw new OrderException('Ledger varian tidak konsisten; rekonsiliasi diperlukan.',409);
     }
     private function assertTransaction(Product $p,User $u): void

@@ -13,6 +13,7 @@ interface InventoryProduct {
     sku: string | null;
     category: string | null;
     stock_quantity: number;
+    stock_mode: 'product' | 'variant';
     low_stock_threshold: number;
     unit: string;
     cost_price: number;
@@ -78,6 +79,7 @@ export default function InventoryIndex({ products, stats, week, recentMovements 
     }, [products, filter, search]);
 
     const openAdjust = (p: InventoryProduct, type: 'in' | 'out' | 'adjustment' = 'in') => {
+        if(p.stock_mode==='variant'){window.location.assign('/inventory/variants?product_id='+p.id);return;}
         form.reset();
         form.clearErrors();
         form.setData('type', type);
@@ -109,7 +111,7 @@ export default function InventoryIndex({ products, stats, week, recentMovements 
                 </div>
             ),
         },
-        { key: 'stock', header: 'Stok', render: (p: InventoryProduct) => <StockBar p={p} /> },
+        { key: 'stock', header: 'Stok', render: (p: InventoryProduct) => <div><StockBar p={p}/>{p.stock_mode==='variant'&&<Link className="text-xs underline" href={'/inventory/variants?product_id='+p.id}>Alokasi varian</Link>}</div> },
         {
             key: 'status',
             header: 'Status',

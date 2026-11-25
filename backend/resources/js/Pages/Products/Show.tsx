@@ -8,7 +8,7 @@ import { formatCurrency, formatDateTime, formatNumber, timeAgo } from '@/lib/for
 import type { Product, StockLedger } from '@/types';
 
 interface ShowProductProps {
-    product: Product;
+    product: Product & {stock_mode?: 'product'|'variant'};
     stockMovements: StockLedger[];
     sales: { quantity: number; revenue: number; last_14_days: number[]; last_sold_at: string | null };
 }
@@ -92,7 +92,8 @@ export default function ShowProduct({ product, stockMovements, sales }: ShowProd
                                     Kembali
                                 </Button>
                             </Link>
-                            {product.track_stock && (
+                            {product.stock_mode==='variant'&&<Link href={'/inventory/variants?product_id='+product.id}><Button variant="secondary">Alokasi varian</Button></Link>}
+                            {product.track_stock && product.stock_mode!=='variant' && (
                                 <Button variant="secondary" leftIcon={<SlidersHorizontal size={18} />} onClick={() => setStockOpen(true)}>
                                     Sesuaikan stok
                                 </Button>

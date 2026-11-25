@@ -49,6 +49,7 @@ class InventoryController extends Controller
                 'category' => $p->category?->name,
                 'image' => $p->image,
                 'stock_quantity' => $stock,
+                'stock_mode' => $p->stock_mode,
                 'low_stock_threshold' => $threshold,
                 'unit' => $p->unit,
                 'cost_price' => (float) ($p->cost_price ?? 0),
