@@ -8,6 +8,7 @@ import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
 import '../../services/checkout_outbox.dart';
 import '../pos/checkout_pilot_screen.dart';
+import '../dashboard/insights_screen.dart';
 
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen({super.key, required this.api});
@@ -22,6 +23,11 @@ class _CatalogScreenState extends State<CatalogScreen> {
   List<Product> _products = [];
   StoreSettings? _settings;
   int? _categoryId;
+  final _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() { _search.dispose(); super.dispose(); }
   int _page = 1;
   int _lastPage = 1;
   bool _busy = false;
@@ -38,7 +44,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     setState(() { _busy = true; _error = null; });
     try {
       final responses = await Future.wait([
-        widget.api.getProducts(page: page, categoryId: _categoryId),
+        widget.api.getProducts(page: page, categoryId: _categoryId, search: _query),
         widget.api.getCategories(),
         widget.api.getStoreSettings(),
       ]);
@@ -82,6 +88,53 @@ class _CatalogScreenState extends State<CatalogScreen> {
     }
   }
 
+  Future<void> _detail(Product product) async {
+    final origin = widget.api.origin;
+    if (origin == null || _busy) return;
+    final epoch = widget.api.sessionEpoch;
+    setState(() => _busy = true);
+    try {
+      final response = await widget.api.checkoutRequest('GET', '/products/'+product.id.toString(),
+        origin: origin, epoch: epoch);
+      if (!mounted || widget.api.sessionEpoch != epoch) return;
+      final data = response.data as Map;
+      final money = NumberFormat.simpleCurrency(name: _settings?.currency ?? 'IDR', locale: 'id_ID');
+      String price(Object? value) => money.format(num.tryParse(value.toString()) ?? 0);
+      await showModalBottomSheet<void>(context: context, isScrollControlled: true,
+        builder: (context) => SafeArea(child: FractionallySizedBox(heightFactor: 0.8,
+          child: ListView(padding: const EdgeInsets.all(20), children: [
+            Text(data['name'].toString(), style: Theme.of(context).textTheme.headlineSmall),
+            Text(price(data['price'])),
+            if (data['track_stock'] == true) Text('Stok: '+data['stock'].toString()),
+            const SizedBox(height: 16),
+            const Text('Pratinjau opsi produk — transaksi varian/modifier belum aktif.'),
+            const Divider(),
+            Text('Varian', style: Theme.of(context).textTheme.titleMedium),
+            if ((data['variants'] as List).isEmpty) const Text('Tidak ada varian aktif.'),
+            for (final variant in data['variants'] as List)
+              ListTile(title: Text(variant['name'].toString()), trailing: Text(price(variant['price']))),
+            const Divider(),
+            Text('Modifier', style: Theme.of(context).textTheme.titleMedium),
+            if ((data['modifiers'] as List).isEmpty) const Text('Tidak ada modifier aktif.'),
+            for (final modifier in data['modifiers'] as List) ...[
+              ListTile(title: Text(modifier['name'].toString()),
+                subtitle: Text('Min '+modifier['min_selections'].toString()+' • maks '+modifier['max_selections'].toString()+
+                  (modifier['is_required'] == true ? ' • wajib' : ''))),
+              for (final option in modifier['options'] as List)
+                ListTile(contentPadding: const EdgeInsets.only(left: 28),
+                  title: Text(option['name'].toString()), trailing: Text(price(option['price']))),
+            ],
+            FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup')),
+          ]),
+        )));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Detail produk tidak tersedia. Periksa sesi dan koneksi.')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
@@ -92,6 +145,13 @@ class _CatalogScreenState extends State<CatalogScreen> {
       appBar: AppBar(
         title: Text(_settings?.name ?? auth.user?.storeName ?? 'WePOS'),
         actions: [
+          if ((auth.user?.canViewReports ?? false) || (auth.user?.canViewInventory ?? false))
+            IconButton(tooltip: 'Insights', icon: const Icon(Icons.insights),
+              onPressed: auth.isLoading ? null : () {
+                final user = auth.user!;
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+                  InsightsScreen(api: widget.api, reports: user.canViewReports, inventory: user.canViewInventory)));
+              }),
           if (const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT') &&
               auth.user != null && widget.api.origin != null)
             IconButton(tooltip: 'Kasir pilot', icon: const Icon(Icons.point_of_sale),
@@ -121,6 +181,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
               leading: Icon(Icons.inventory_2_outlined),
               title: Text('Katalog toko'),
               subtitle: Text('Mode baca-saja. Penjualan mobile belum aktif.'),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: TextField(controller: _search, enabled: !_busy,
+                textInputAction: TextInputAction.search,
+                maxLength: 80,
+                onSubmitted: (value) { _query = value.trim(); _load(1); },
+                decoration: InputDecoration(labelText: 'Cari nama, SKU atau barcode',
+                  counterText: '', border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(icon: const Icon(Icons.search),
+                    onPressed: _busy ? null : () { _query = _search.text.trim(); _load(1); }))),
             ),
             if (_categories.isNotEmpty)
               Padding(
@@ -156,6 +227,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     itemBuilder: (context, index) {
                       final product = _products[index];
                       return ListTile(
+                        onTap: _busy ? null : () => _detail(product),
                         title: Text(product.name),
                         subtitle: Text(product.categoryName ?? 'Tanpa kategori'),
                         trailing: Text(

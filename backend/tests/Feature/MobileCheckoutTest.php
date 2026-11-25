@@ -17,6 +17,7 @@ class MobileCheckoutTest extends TestCase
 {
     use PosFixtures, RefreshDatabase;
 
+    private const EPOCH = 'f0cc6a44-1273-4ae3-8caa-d92ac815b20a';
     private Product $item;
     private string $token;
     private int $shiftId;
@@ -25,7 +26,7 @@ class MobileCheckoutTest extends TestCase
     {
         parent::setUp();
         $this->bootPos();
-        config(['mobile_checkout.enabled' => true]);
+        config(['mobile_checkout.enabled' => true, 'mobile_checkout.epoch' => self::EPOCH]);
         $this->item = Product::create([
             'store_id' => $this->store->id, 'name' => 'Phase 3 simple product',
             'price' => 10000, 'stock_quantity' => 10, 'track_stock' => true,
@@ -38,7 +39,7 @@ class MobileCheckoutTest extends TestCase
     private function payload(array $overrides = []): array
     {
         return array_replace([
-            'request_key' => (string) Str::uuid(), 'shift_id' => $this->shiftId,
+            'request_key' => (string) Str::uuid(), 'epoch' => self::EPOCH, 'shift_id' => $this->shiftId,
             'items' => [['product_id' => $this->item->id, 'quantity' => 2]],
             'expected_total' => 20000, 'cash_tendered' => 25000,
         ], $overrides);
@@ -150,7 +151,7 @@ class MobileCheckoutTest extends TestCase
         config(['mobile_checkout.enabled' => false]);
         $this->api('GET', '/checkout/capabilities')->assertOk()->assertJsonPath('checkout_enabled', false);
         $this->api('POST', '/checkout', $this->payload())->assertForbidden();
-        config(['mobile_checkout.enabled' => true]);
+        config(['mobile_checkout.enabled' => true, 'mobile_checkout.epoch' => self::EPOCH]);
         DB::table('shifts')->where('id', $this->shiftId)->update(['status' => 'closed']);
         $this->api('GET', '/shift/current')->assertOk()->assertJsonPath('shift', null);
         $this->api('POST', '/checkout', $this->payload())->assertConflict();
@@ -164,5 +165,47 @@ class MobileCheckoutTest extends TestCase
         $payload = $this->payload();
         $this->api('POST', '/checkout', $payload)->assertStatus(500);
         $this->assertNoSale();
+    }
+
+    public function test_abandon_seals_key_and_never_creates_a_sale(): void
+    {
+        $payload = $this->payload();
+        $path = '/checkout/'.$payload['request_key'].'/abandon';
+        $this->api('POST', $path, ['epoch' => self::EPOCH])->assertUnprocessable();
+        $this->api('POST', $path, ['confirm_no_sale' => true, 'epoch' => self::EPOCH])->assertOk()
+            ->assertJsonPath('receipt.outcome', 'abandoned')->assertJsonPath('replayed', false);
+        $this->api('POST', '/checkout', $payload)->assertConflict();
+        $this->api('POST', $path, ['confirm_no_sale' => true, 'epoch' => self::EPOCH])->assertOk()->assertJsonPath('replayed', true);
+        $this->api('GET', '/checkout/'.$payload['request_key'])->assertOk()
+            ->assertJsonPath('receipt.outcome', 'abandoned');
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseCount('mobile_checkout_receipts', 1);
+        $this->assertEquals(10, $this->item->fresh()->stock_quantity);
+    }
+
+    public function test_abandon_after_payment_preserves_paid_receipt(): void
+    {
+        $payload = $this->payload();
+        $receipt = $this->api('POST', '/checkout', $payload)->assertOk()->json('receipt');
+        config(['mobile_checkout.enabled' => false]);
+        $this->api('POST', '/checkout/'.$payload['request_key'].'/abandon', ['confirm_no_sale' => true, 'epoch' => self::EPOCH])
+            ->assertOk()->assertJsonPath('receipt', $receipt);
+        $this->assertDatabaseCount('orders', 1);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertEquals(8, $this->item->fresh()->stock_quantity);
+    }
+
+    public function test_generation_change_blocks_old_pending_checkout_and_abandon(): void
+    {
+        $payload = $this->payload();
+        config(['mobile_checkout.epoch' => '1a2b3c4d-1234-4567-89ab-123456789abc']);
+        $this->api('POST', '/checkout', $payload)->assertConflict();
+        $this->api('POST', '/checkout/'.$payload['request_key'].'/abandon',
+            ['confirm_no_sale' => true, 'epoch' => self::EPOCH])->assertConflict();
+        $this->assertNoSale();
+        config(['mobile_checkout.epoch' => null]);
+        $this->api('GET', '/checkout/capabilities')->assertJsonPath('checkout_enabled', false);
+        $this->api('POST', '/checkout', $payload)->assertForbidden();
     }
 }

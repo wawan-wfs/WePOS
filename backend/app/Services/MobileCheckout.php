@@ -44,6 +44,10 @@ class MobileCheckout
             ]);
             $entry = DB::table('mobile_checkout_receipts')->where($scope)->lockForUpdate()->first();
 
+            if ($entry && $entry->receipt !== null &&
+                CheckoutResolution::isAbandoned(json_decode($entry->receipt, true, 512, JSON_THROW_ON_ERROR))) {
+                throw new OrderException('Kunci transaksi sudah ditutup tanpa penjualan.', 409);
+            }
             if (!$entry || !hash_equals($entry->payload_hash, $hash)) {
                 throw new OrderException('Kunci transaksi sudah digunakan untuk data berbeda.', 409);
             }
@@ -122,6 +126,30 @@ class MobileCheckout
         return ['receipt' => json_decode($entry->receipt, true, 512, JSON_THROW_ON_ERROR), 'replayed' => true];
     }
 
+    /**
+     * Atomically seal an uncertain request against future checkout.
+     * If a sale won the race, return its original receipt instead.
+     * No delete, no automatic refund, no release on an ambiguous HTTP error.
+     */
+    public function abandon(User $user, string $key): array
+    {
+        $key = strtolower($key);
+        $scope = ['store_id' => $user->store_id, 'user_id' => $user->id, 'request_key' => $key];
+        return DB::transaction(function () use ($user, $scope, $key) {
+            $marker = CheckoutResolution::marker((int) $user->store_id, (int) $user->id, $key);
+            $claimed = DB::table('mobile_checkout_receipts')->insertOrIgnore($scope + [
+                'payload_hash' => CheckoutResolution::hash(),
+                'receipt' => json_encode($marker, JSON_THROW_ON_ERROR),
+                'created_at' => now(),
+            ]);
+            $entry = DB::table('mobile_checkout_receipts')->where($scope)->lockForUpdate()->first();
+            if (!$entry || $entry->receipt === null) {
+                throw new OrderException('Hasil belum dapat dipastikan. Jangan buat transaksi baru.', 409);
+            }
+            return ['receipt' => json_decode($entry->receipt, true, 512, JSON_THROW_ON_ERROR), 'replayed' => !$claimed];
+        }, 3);
+    }
+
     private function shift(User $user, int $id, bool $lock): Shift
     {
         $query = Shift::where('store_id', $user->store_id)->where('user_id', $user->id)
@@ -188,6 +216,7 @@ class MobileCheckout
         usort($items, fn ($a, $b) => $a['product_id'] <=> $b['product_id']);
 
         return [
+            'epoch' => $data['epoch'] ?? null,
             'request_key' => strtolower($data['request_key']),
             'shift_id' => (int) $data['shift_id'],
             'items' => $items,

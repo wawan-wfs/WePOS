@@ -34,6 +34,7 @@ void main() {
       final product = await fixture();
       final payload = <String, dynamic>{
         'request_key': const Uuid().v4(),
+        'epoch': cap.data['epoch'],
         'shift_id': shift['id'],
         'items': [{'product_id': product['id'], 'quantity': 2}],
         'discount_amount': 0,

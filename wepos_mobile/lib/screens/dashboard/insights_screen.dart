@@ -1,0 +1,152 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import '../../services/api_service.dart';
+
+/// Read-only, permission-scoped management workspace. No fabricated demo totals.
+class InsightsScreen extends StatefulWidget {
+  const InsightsScreen({super.key, required this.api,
+    required this.reports, required this.inventory});
+  final ApiService api;
+  final bool reports, inventory;
+  @override
+  State<InsightsScreen> createState() => _InsightsScreenState();
+}
+
+class _InsightsScreenState extends State<InsightsScreen> {
+  late final Uri _origin;
+  late final int _epoch;
+  late bool _sales;
+  bool _busy = false;
+  String _period = 'today', _status = 'all';
+  int _page = 1;
+  Map<String, dynamic>? _data;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _origin = widget.api.origin!;
+    _epoch = widget.api.sessionEpoch;
+    _sales = widget.reports;
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (_busy) return;
+    setState(() { _busy = true; _error = null; _data = null; });
+    try {
+      final response = await widget.api.checkoutRequest('GET',
+        _sales ? '/insights/dashboard' : '/insights/inventory',
+        origin: _origin, epoch: _epoch, queryParams: _sales
+          ? {'period': _period} : {'status': _status, 'page': _page});
+      if (mounted) setState(() => _data = Map<String, dynamic>.from(response.data as Map));
+    } on DioException catch (e) {
+      if (mounted) setState(() => _error = e.response?.statusCode == 403
+        ? 'Akses laporan tidak diizinkan.' : 'Data terbaru belum tersedia. Coba lagi.');
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Sesi atau respons server tidak valid.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _money(Object? amount) {
+    final currency = _data?['currency'] as String? ?? 'IDR';
+    return NumberFormat.simpleCurrency(name: currency, locale: 'id_ID')
+      .format(num.tryParse(amount.toString()) ?? 0);
+  }
+
+  Widget _metric(String label, String value, IconData icon) =>
+      Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(icon, color: Theme.of(context).colorScheme.primary),
+          const SizedBox(height: 12),
+          Text(label, style: Theme.of(context).textTheme.labelLarge),
+          const SizedBox(height: 4),
+          Text(value, style: Theme.of(context).textTheme.titleLarge),
+        ],
+      )));
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _data;
+    return Scaffold(
+      appBar: AppBar(title: const Text('WePOS Insights'), actions: [
+        IconButton(onPressed: _busy ? null : _load,
+          tooltip: 'Muat ulang data aktual', icon: const Icon(Icons.refresh)),
+      ]),
+      body: SafeArea(child: ListView(padding: const EdgeInsets.all(16), children: [
+        Text('Ringkasan operasional', style: Theme.of(context).textTheme.headlineSmall),
+        const Text('Data server • baca saja'),
+        const SizedBox(height: 16),
+        if (widget.reports && widget.inventory)
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('Penjualan'), icon: Icon(Icons.insights)),
+              ButtonSegment(value: false, label: Text('Stok'), icon: Icon(Icons.inventory_2_outlined)),
+            ],
+            selected: {_sales},
+            onSelectionChanged: _busy ? null : (values) {
+              setState(() { _sales = values.first; _page = 1; }); _load();
+            },
+          ),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          key: ValueKey(_sales), initialValue: _sales ? _period : _status,
+          decoration: InputDecoration(labelText: _sales ? 'Periode' : 'Kondisi stok',
+            border: const OutlineInputBorder()),
+          items: (_sales ? const {'today':'Hari ini','yesterday':'Kemarin','7days':'7 hari','30days':'30 hari'}
+            : const {'all':'Semua','low':'Menipis','out':'Habis'}).entries
+            .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
+          onChanged: _busy ? null : (value) {
+            if (value == null) return;
+            setState(() { if (_sales) { _period = value; } else { _status = value; _page = 1; } });
+            _load();
+          }),
+        if (_busy) const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: LinearProgressIndicator()),
+        if (_error != null) ListTile(title: Text(_error!), leading: const Icon(Icons.info_outline),
+          trailing: TextButton(onPressed: _load, child: const Text('Ulangi'))),
+        if (data != null) ...[
+          const SizedBox(height: 12),
+          Text('Diperbarui: '+(DateTime.tryParse(data['as_of'].toString())?.toLocal().toString() ?? '—'),
+            style: Theme.of(context).textTheme.bodySmall),
+          if (_sales) ...[
+            _metric('Penjualan bersih', _money(data['revenue']), Icons.payments_outlined),
+            Row(children: [
+              Expanded(child: _metric('Transaksi', data['transactions'].toString(), Icons.receipt_long)),
+              Expanded(child: _metric('Shift aktif', data['open_shifts'].toString(), Icons.schedule)),
+            ]),
+            _metric('Rata-rata transaksi', _money(data['average_order']), Icons.show_chart),
+            const SizedBox(height: 12),
+            Text('Metode pembayaran', style: Theme.of(context).textTheme.titleMedium),
+            if ((data['payments'] as List).isEmpty) const ListTile(title: Text('Tidak ada pembayaran pada periode ini.')),
+            for (final payment in data['payments'] as List)
+              ListTile(title: Text(payment['method'].toString()), trailing: Text(_money(payment['total']))),
+            Text('Zona waktu laporan: '+data['timezone'].toString()),
+          ] else ...[
+            Row(children: [
+              Expanded(child: _metric('Stok menipis', data['summary']['low'].toString(), Icons.warning_amber)),
+              Expanded(child: _metric('Stok habis', data['summary']['out'].toString(), Icons.remove_shopping_cart)),
+            ]),
+            Text('Produk terlacak: '+data['summary']['tracked'].toString()),
+            if ((data['data'] as List).isEmpty) const ListTile(title: Text('Tidak ada produk yang sesuai.')),
+            for (final product in data['data'] as List)
+              Card(child: ListTile(
+                title: Text(product['name'].toString()),
+                subtitle: Text('Batas minimum: '+product['threshold'].toString()),
+                trailing: Text(product['stock'].toString()+' '+(product['unit'] ?? '').toString()),
+              )),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              IconButton(onPressed: _busy || _page <= 1 ? null : () { _page--; _load(); },
+                icon: const Icon(Icons.chevron_left), tooltip: 'Sebelumnya'),
+              Text('$_page / '+data['meta']['last_page'].toString()),
+              IconButton(onPressed: _busy || _page >= (data['meta']['last_page'] as int) ? null : () { _page++; _load(); },
+                icon: const Icon(Icons.chevron_right), tooltip: 'Berikutnya'),
+            ]),
+          ],
+        ],
+      ])),
+    );
+  }
+}

@@ -46,7 +46,7 @@ def shift():
 
 def payload(quantity, key=None):
     total = quantity * 10000
-    return {"request_key": key or str(uuid.uuid4()), "shift_id": shift_id,
+    return {"request_key": key or str(uuid.uuid4()), "shift_id": shift_id, "epoch": epoch,
             "items": [{"product_id": product_id, "quantity": quantity}],
             "discount_amount": 0, "expected_total": total, "cash_tendered": total}
 
@@ -63,7 +63,9 @@ status, session = call("POST", "/auth/login", {
 assert status == 200, status
 token = session["token"]
 try:
-    assert get("/checkout/capabilities")["checkout_enabled"] is True
+    capability = get("/checkout/capabilities")
+    assert capability["checkout_enabled"] is True
+    epoch = capability["epoch"]
     before = product()
     before_shift = shift()
     product_id, shift_id = before["id"], before_shift["id"]
@@ -81,11 +83,36 @@ try:
     assert shift()["sales"] == before_shift["sales"] + 10000
     print("PASS duplicate concurrent checkout: one paid receipt, one stock deduction")
 
-    remaining = initial - 1
+    uncertain = payload(1)
+    barrier = threading.Barrier(2)
+    def checkout():
+        barrier.wait(timeout=10)
+        return call("POST", "/checkout", uncertain)
+    def abandon():
+        barrier.wait(timeout=10)
+        return call("POST", "/checkout/" + uncertain["request_key"] + "/abandon",
+                    {"confirm_no_sale": True, "epoch": epoch})
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = pool.submit(checkout), pool.submit(abandon)
+        purchase, seal = a.result(), b.result()
+    assert seal[0] == 200, seal[0]
+    winner = seal[1]["receipt"]
+    sealed = winner.get("outcome") == "abandoned"
+    if sealed:
+        assert purchase[0] == 409, purchase[0]
+    else:
+        assert purchase[0] == 200 and purchase[1]["receipt"] == winner
+    assert get("/checkout/" + uncertain["request_key"])["receipt"] == winner
+    sold = 1 if sealed else 2
+    assert product()["stock"] == initial - sold
+    assert shift()["transactions"] == before_shift["transactions"] + sold
+    print("PASS concurrent checkout versus abandon: only one terminal outcome")
+
+    remaining = initial - sold
     responses = race([payload(remaining), payload(remaining)])
     assert sorted(code for code, _ in responses) == [200, 422], [code for code, _ in responses]
     assert product()["stock"] == 0
-    assert shift()["transactions"] == before_shift["transactions"] + 2
+    assert shift()["transactions"] == before_shift["transactions"] + sold + 1
     assert shift()["sales"] == before_shift["sales"] + initial * 10000
     print("PASS concurrent competing orders: exactly one wins last stock")
 finally:

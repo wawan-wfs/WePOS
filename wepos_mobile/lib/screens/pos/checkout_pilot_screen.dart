@@ -25,7 +25,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
   Map<String, dynamic>? _pending, _quote, _receipt, _shift;
   bool _busy = true, _enabled = false, _ready = false;
   int _page = 1, _last = 1;
-  String? _message;
+  String? _message, _serverEpoch;
   late final int _epoch;
 
   @override
@@ -62,12 +62,14 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
   Future<void> _refresh() async {
     _quote = null;
     _enabled = false;
+    _serverEpoch = null;
     final capability = await _request('GET', '/checkout/capabilities');
     final shift = await _request('GET', '/shift/current');
     final raw = shift.data['shift'];
     _shift = raw == null ? null : Map<String, dynamic>.from(raw as Map);
     await _loadProducts(1);
-    _enabled = capability.data['checkout_enabled'] == true;
+    _serverEpoch = capability.data['epoch'] as String?;
+    _enabled = capability.data['checkout_enabled'] == true && _serverEpoch != null;
   }
 
   Future<void> _loadProducts(int page) async {
@@ -96,6 +98,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
   }
 
   Map<String, dynamic> _cartData() => {
+    'epoch': _serverEpoch,
     'shift_id': _shift!['id'],
     'items': _cart.entries.map((e) => {'product_id': e.key, 'quantity': e.value}).toList(),
     'discount_amount': int.tryParse(_discount.text) ?? -1,
@@ -112,13 +115,16 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
     final cash = int.tryParse(_cash.text) ?? -1;
     if (cash < total || total <= 0) throw ArgumentError('Uang tunai kurang.');
     _pending = await _outbox.enqueue(widget.scope,
-      shiftId: _shift!['id'] as int, quantities: Map.of(_cart),
+      epoch: _serverEpoch!, shiftId: _shift!['id'] as int, quantities: Map.of(_cart),
       total: total, cash: cash, discount: int.parse(_discount.text));
     await _send();
   });
 
   Future<void> _send() async {
     final payload = _pending!;
+    if (payload['epoch'] == null || payload['epoch'] != _serverEpoch) {
+      throw StateError('Generasi transaksi berbeda. Hubungi supervisor.');
+    }
     final result = await _request('POST', '/checkout', data: payload);
     await _accept(payload, result.data);
   }
@@ -128,6 +134,23 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
     final result = await _request('GET', '/checkout/${payload['request_key']}');
     await _accept(payload, result.data);
   });
+
+  Future<void> _abandon() async {
+    final consent = await showDialog<bool>(context: context, builder: (context) =>
+      AlertDialog(title: const Text('Tutup transaksi yang belum pasti?'),
+        content: const Text('Server akan memeriksa kunci. Jika penjualan sudah tercatat, bukti tetap dikembalikan. Jika belum, kunci ditutup permanen. Jangan lakukan ini setelah pemulihan backup sebelum rekonsiliasi kas.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Kembali')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Periksa dan tutup kunci')),
+        ]));
+    if (!mounted || consent != true || _pending == null) return;
+    await _run(() async {
+      final payload = _pending!;
+      final result = await _request('POST', '/checkout/'+payload['request_key'].toString()+'/abandon',
+        data: {'confirm_no_sale': true, 'epoch': payload['epoch']});
+      await _accept(payload, result.data);
+    });
+  }
 
   Future<void> _accept(Map<String, dynamic> payload, dynamic result) async {
     final receipt = Map<String, dynamic>.from((result as Map)['receipt'] as Map);
@@ -139,7 +162,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
     if (mounted) _cash.clear();
     try { await _refresh(); } catch (_) {
       _enabled = false;
-      _message = 'Pembayaran terkonfirmasi; katalog belum diperbarui.';
+      _message = 'Hasil transaksi terkonfirmasi; katalog belum diperbarui.';
     }
   }
 
@@ -158,6 +181,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final sameEpoch = _pending != null && _serverEpoch != null && _pending!['epoch'] == _serverEpoch;
     final editable = _ready && !_busy && _enabled && _shift != null && _pending == null;
     return PopScope(canPop: !_busy, child: Scaffold(
       appBar: AppBar(title: const Text('Kasir • Pilot tunai'),
@@ -174,17 +198,24 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
         if (!_enabled) const Text('Penjualan pilot belum diaktifkan pada server atau koneksi belum siap.'),
         if (_message != null) Padding(padding: const EdgeInsets.all(8), child: Text(_message!)),
         if (_receipt != null) Card(child: ListTile(
-          leading: const Icon(Icons.check_circle_outline), title: Text('Pembayaran terkonfirmasi • ${_receipt!['order_number']}'),
-          subtitle: Text('Kembalian ${_money.format(_receipt!['change'])}'))),
+          leading: const Icon(Icons.check_circle_outline),
+          title: _receipt!['outcome'] == 'abandoned'
+            ? const Text('Kunci ditutup tanpa penjualan')
+            : Text('Pembayaran terkonfirmasi • '+_receipt!['order_number'].toString()),
+          subtitle: _receipt!['outcome'] == 'abandoned'
+            ? const Text('Periksa uang fisik sebelum melanjutkan.')
+            : Text('Kembalian '+_money.format(_receipt!['change'])))),
         if (_pending != null) Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
           crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Transaksi tertunda — jangan catat ulang'),
+            if (!sameEpoch) const Text('Generasi server tidak cocok atau belum diketahui. Hubungi supervisor; hanya pencarian bukti tersedia.'),
             SelectableText('${_pending!['request_key']}'),
             Text('Total ${_money.format(_pending!['expected_total'])}'),
             Wrap(spacing: 8, children: [
               OutlinedButton(onPressed: _busy ? null : _lookup, child: const Text('Periksa bukti')),
-              FilledButton(onPressed: _busy || !_enabled ? null : () => _run(_send),
+              FilledButton(onPressed: _busy || !_enabled || !sameEpoch ? null : () => _run(_send),
                 child: const Text('Ulangi kunci sama')),
+              TextButton(onPressed: _busy || !sameEpoch ? null : _abandon, child: const Text('Selesaikan tanpa penjualan')),
             ]),
           ],
         ))),

@@ -9,7 +9,19 @@ class CheckoutScope {
   final int storeId;
   final int userId;
 
+  static bool validEpoch(String value) =>
+      value.length == 36 &&
+      RegExp(r'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$').hasMatch(value);
+
   List<Object> get args => [origin.toString(), storeId, userId];
+
+  bool acceptsAbandoned(Map receipt, Map payload) =>
+      receipt['request_key'] == payload['request_key'] &&
+      receipt['store_id'] == storeId &&
+      receipt['user_id'] == userId &&
+      receipt['outcome'] == 'abandoned' &&
+      !receipt.containsKey('order_id') &&
+      !receipt.containsKey('payment_status');
 
   bool accepts(Map receipt, Map payload) =>
       receipt['request_key'] == payload['request_key'] &&
@@ -59,9 +71,9 @@ class CheckoutOutbox {
 
   /// Commit to disk BEFORE the network request. Never overwrite a pending sale.
   Future<Map<String, dynamic>> enqueue(CheckoutScope scope,
-      {required int shiftId, required Map<int, int> quantities,
+      {required String epoch, required int shiftId, required Map<int, int> quantities,
        required int total, required int cash, int discount = 0}) async {
-    if (scope.storeId <= 0 || scope.userId <= 0 || shiftId <= 0 ||
+    if (!CheckoutScope.validEpoch(epoch) || scope.storeId <= 0 || scope.userId <= 0 || shiftId <= 0 ||
         total <= 0 || cash < total || discount < 0 || quantities.isEmpty ||
         quantities.length > 100 || quantities.entries.any((e) =>
             e.key <= 0 || e.value <= 0 || e.value > 999)) {
@@ -69,6 +81,7 @@ class CheckoutOutbox {
     }
     final payload = <String, dynamic>{
       'request_key': const Uuid().v4(),
+      'epoch': epoch,
       'shift_id': shiftId,
       'items': quantities.entries.map((e) =>
           {'product_id': e.key, 'quantity': e.value}).toList(),
@@ -96,16 +109,24 @@ class CheckoutOutbox {
 
   Future<void> confirm(CheckoutScope scope, Map<String, dynamic> payload,
       Map<String, dynamic> receipt) async {
-    if (!scope.accepts(receipt, payload)) throw const FormatException('Konfirmasi tidak cocok.');
+    if (!scope.accepts(receipt, payload) && !scope.acceptsAbandoned(receipt, payload)) throw const FormatException('Konfirmasi tidak cocok.');
     final db = await _database;
     await db.transaction((tx) async {
       final args = [...scope.args, payload['request_key']];
       final rows = await tx.query('checkout_outbox',
           where: '$_scope AND request_key = ?', whereArgs: args, limit: 1);
-      if (rows.isEmpty || !scope.accepts(receipt, _decode(rows.first['payload']))) {
+      if (rows.isEmpty || (!scope.accepts(receipt, _decode(rows.first['payload'])) &&
+          !scope.acceptsAbandoned(receipt, _decode(rows.first['payload'])))) {
         throw StateError('Transaksi lokal tidak cocok.');
       }
-      if (rows.first['state'] == 'confirmed') return;
+      if (rows.first['state'] == 'confirmed') {
+        final stored = _decode(rows.first['receipt']);
+        if (stored['outcome'] != receipt['outcome'] ||
+            stored['order_id'] != receipt['order_id']) {
+          throw StateError('Konfirmasi terminal bertentangan.');
+        }
+        return;
+      }
       final count = await tx.update('checkout_outbox',
           {'state': 'confirmed', 'receipt': jsonEncode(receipt)},
           where: "$_scope AND request_key = ? AND state = 'pending'", whereArgs: args);
