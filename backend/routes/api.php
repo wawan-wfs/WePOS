@@ -18,6 +18,7 @@ Route::prefix('v1')->name('mobile.')->group(function () {
         Route::post('auth/logout', [SessionController::class, 'destroy'])->name('logout');
 
         Route::get('insights/dashboard', [InsightsController::class, 'dashboard'])->middleware('throttle:60,1')->name('insights.dashboard');
+        Route::get('insights/reconciliation',[InsightsController::class,'reconciliation'])->middleware('throttle:30,1')->name('insights.reconciliation');
         Route::get('insights/inventory', [InsightsController::class, 'inventory'])->middleware('throttle:60,1')->name('insights.inventory');
 
         Route::prefix('operations')->middleware('throttle:20,1')->group(function () {

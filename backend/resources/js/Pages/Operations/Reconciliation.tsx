@@ -1,0 +1,64 @@
+import React from 'react';
+import { Head, Link, router } from '@inertiajs/react';
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+
+type Daily = {day:string;transactions:number;billed:number;posted:number};
+type Mismatch = {id:number;order_number:string;billed:number|string;posted:number|string};
+type Report = {period:string;from:string;to:string;timezone:string;currency:string;as_of:string;
+    summary:{transactions:number;billed:number;posted:number;difference:number;mismatches:number;refund_count:number;refund_amount:number};
+    daily:Daily[];mismatches:Mismatch[]};
+export default function Reconciliation({report}:{report:Report}) {
+    const s=report.summary;
+    const money=(value:number|string)=>new Intl.NumberFormat('id-ID',{style:'currency',currency:report.currency}).format(Number(value));
+    const peak=Math.max(1,...report.daily.map(d=>Math.max(d.billed,d.posted)));
+    return <AuthenticatedLayout title="Rekonsiliasi">
+        <Head title="Rekonsiliasi pembayaran"/>
+        <div className="space-y-6">
+            <section className="rounded-2xl p-6 border" style={{background:'var(--bg-secondary)',borderColor:'var(--border-primary)'}}>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div><p className="text-xs uppercase tracking-widest text-muted">WePOS · Kontrol keuangan</p>
+                        <h2 className="text-2xl font-bold">Rekonsiliasi pembayaran</h2>
+                        <p className="text-sm text-muted mt-2">{report.from} — {report.to} · {report.timezone}</p></div>
+                    <select aria-label="Periode" value={report.period} className="rounded-xl border p-3 bg-transparent"
+                        onChange={e=>router.get('/operations/reconciliation',{period:e.target.value},{preserveScroll:true})}>
+                        {Object.entries({today:'Hari ini',yesterday:'Kemarin','7days':'7 hari','30days':'30 hari'}).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+                    </select>
+                </div>
+                <p className="text-sm mt-4">Order yang saat ini lunas menurut tanggal dibuat. Refund menurut tanggal persetujuan. Bukan settlement bank atau laporan arus kas.</p>
+            </section>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                {[['Tagihan lunas',money(s.billed)],['Payment ledger',money(s.posted)],['Selisih tagihan',money(s.difference)],['Order berselisih',String(s.mismatches)],['Transaksi',String(s.transactions)],['Refund disetujui',money(s.refund_amount)],['Jumlah refund',String(s.refund_count)]].map(([label,value])=>
+                    <section key={label} className="border rounded-2xl p-5" style={{borderColor:'var(--border-primary)'}}>
+                        <p className="text-sm text-muted">{label}</p><p className="text-xl font-bold tabular-nums mt-2">{value}</p>
+                    </section>)}
+            </div>
+            <section className="border rounded-2xl p-5" style={{borderColor:'var(--border-primary)'}}>
+                <h3 className="text-lg font-semibold mb-4">Tren harian</h3>
+                <div className="space-y-4">
+                    {report.daily.map(d=><div key={d.day} className="grid gap-2 sm:grid-cols-[100px_1fr_160px] items-center">
+                        <span className="text-sm">{d.day}</span>
+                        <div aria-label={'Tagihan '+money(d.billed)+', ledger '+money(d.posted)} className="space-y-1">
+                            <div className="h-2 rounded-full bg-indigo-600" style={{width:Math.max(0,Math.min(100,d.billed/peak*100))+'%'}}/>
+                            <div className="h-2 rounded-full bg-teal-600" style={{width:Math.max(0,Math.min(100,d.posted/peak*100))+'%'}}/>
+                        </div>
+                        <span className="text-sm tabular-nums text-right">{money(d.billed)}</span>
+                    </div>)}
+                </div>
+                <p className="text-xs text-muted mt-4">Indigo = tagihan · Hijau kebiruan = ledger. Hari tanpa transaksi tetap ditampilkan.</p>
+            </section>
+            <section className="border rounded-2xl p-5" style={{borderColor:'var(--border-primary)'}}>
+                <h3 className="text-lg font-semibold">Order yang perlu diperiksa</h3>
+                <p className="text-sm text-muted mb-3">Maksimum 30 catatan terbaru, tanpa koreksi otomatis.</p>
+                {report.mismatches.length===0?<p>Tidak ada selisih pada kriteria laporan ini.</p>:
+                    <div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead><tr>
+                        {['Order','Tagihan','Ledger','Selisih'].map(x=><th scope="col" key={x} className="p-3">{x}</th>)}
+                    </tr></thead><tbody>{report.mismatches.map(m=><tr className="border-t" key={m.id}>
+                        <td className="p-3"><Link className="underline" href={'/orders/'+m.id}>{m.order_number}</Link></td>
+                        <td className="p-3">{money(m.billed)}</td><td className="p-3">{money(m.posted)}</td>
+                        <td className="p-3">{money(Number(m.billed)-Number(m.posted))}</td>
+                    </tr>)}</tbody></table></div>}
+                <p className="text-xs text-muted mt-4">Diperbarui {new Date(report.as_of).toLocaleString('id-ID')}</p>
+            </section>
+        </div>
+    </AuthenticatedLayout>;
+}

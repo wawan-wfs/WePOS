@@ -18,6 +18,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
   late final int _epoch;
   late bool _sales;
   bool _busy = false;
+  bool _reconcile = false;
   String _period = 'today', _status = 'all';
   int _page = 1;
   Map<String, dynamic>? _data;
@@ -37,10 +38,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
     setState(() { _busy = true; _error = null; _data = null; });
     try {
       final response = await widget.api.checkoutRequest('GET',
-        _sales ? '/insights/dashboard' : '/insights/inventory',
+        _sales ? (_reconcile ? '/insights/reconciliation' : '/insights/dashboard') : '/insights/inventory',
         origin: _origin, epoch: _epoch, queryParams: _sales
           ? {'period': _period} : {'status': _status, 'page': _page});
-      if (mounted) setState(() => _data = Map<String, dynamic>.from(response.data as Map));
+      if (mounted && widget.api.sessionEpoch == _epoch && widget.api.origin == _origin) setState(() => _data = Map<String, dynamic>.from(response.data as Map));
     } on DioException catch (e) {
       if (mounted) setState(() => _error = e.response?.statusCode == 403
         ? 'Akses laporan tidak diizinkan.' : 'Data terbaru belum tersedia. Coba lagi.');
@@ -91,6 +92,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
               setState(() { _sales = values.first; _page = 1; }); _load();
             },
           ),
+        if(_sales) SwitchListTile(value:_reconcile,title:const Text('Rekonsiliasi payment ledger'),
+          onChanged:_busy?null:(v){setState(()=>_reconcile=v);_load();}),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           key: ValueKey(_sales), initialValue: _sales ? _period : _status,
@@ -111,7 +114,19 @@ class _InsightsScreenState extends State<InsightsScreen> {
           const SizedBox(height: 12),
           Text('Diperbarui: '+(DateTime.tryParse(data['as_of'].toString())?.toLocal().toString() ?? '—'),
             style: Theme.of(context).textTheme.bodySmall),
-          if (_sales) ...[
+          if (_sales && _reconcile) ...[
+            _metric('Tagihan lunas', _money(data['summary']['billed']), Icons.receipt_long),
+            _metric('Payment ledger', _money(data['summary']['posted']), Icons.payments_outlined),
+            _metric('Selisih', _money(data['summary']['difference']), Icons.balance),
+            _metric('Order berselisih', data['summary']['mismatches'].toString(), Icons.warning_amber),
+            _metric('Refund disetujui', _money(data['summary']['refund_amount']), Icons.undo),
+            const Text('Menurut tanggal order dibuat dan tanggal refund disetujui; bukan settlement bank.'),
+            for(final day in data['daily'] as List) ListTile(title:Text(day['day'].toString()),
+              subtitle:Text('Ledger '+_money(day['posted'])),trailing:Text(_money(day['billed']))),
+            Text('Order perlu diperiksa',style:Theme.of(context).textTheme.titleMedium),
+            for(final m in data['mismatches'] as List) Card(child:ListTile(title:Text(m['order_number'].toString()),
+              subtitle:Text('Tagihan '+_money(m['billed'])+' • Ledger '+_money(m['posted'])))),
+          ] else if (_sales) ...[
             _metric('Penjualan bersih', _money(data['revenue']), Icons.payments_outlined),
             Row(children: [
               Expanded(child: _metric('Transaksi', data['transactions'].toString(), Icons.receipt_long)),

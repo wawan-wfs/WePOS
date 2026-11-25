@@ -86,6 +86,7 @@ export const navigation: NavSection[] = [
             { name: 'Shift', href: '/shifts', icon: <Clock size={s} />, permission: 'manage_shifts', keywords: 'kas laci buka tutup' },
             { name: 'Pengeluaran', href: '/expenses', icon: <Wallet size={s} />, permission: 'manage_expenses', keywords: 'expenses biaya' },
             { name: 'Laporan', href: '/reports', icon: <FileBarChart size={s} />, permission: 'view_reports', keywords: 'reports penjualan export csv' },
+            { name: 'Rekonsiliasi', href: '/operations/reconciliation', icon: <ClipboardCheck size={s} />, permission: 'view_reports', keywords: 'ledger selisih refund pembayaran audit' },
             { name: 'Analitik', href: '/analytics', icon: <LineChart size={s} />, permission: 'view_reports', keywords: 'analytics grafik tren' },
         ],
     },

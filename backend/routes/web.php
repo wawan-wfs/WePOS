@@ -18,6 +18,7 @@ use App\Http\Controllers\ModifierController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\OperationsWorkspaceController;
+use App\Http\Controllers\ReconciliationController;
 use App\Http\Controllers\POSController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PurchaseOrderController;
@@ -65,6 +66,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
     Route::get('/operations', [OperationsWorkspaceController::class, 'index'])->name('operations.index');
+    Route::get('/operations/reconciliation',[ReconciliationController::class,'index'])->middleware('permission:view_reports')->name('operations.reconciliation');
     Route::get('/operations/export', [OperationsWorkspaceController::class, 'export'])->middleware('throttle:20,1')->name('operations.export');
 
     // Notifications - accessible by all

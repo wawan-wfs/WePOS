@@ -83,6 +83,7 @@ jobs:
         python3 -W error::ResourceWarning scripts/check-transaction-guards.py
         php scripts/check-web-order-fingerprint.php
         php scripts/check-workspace-csv.php
+        php scripts/check-expanded-checkout.php
 
     - name: Run PHPUnit suite against isolated SQLite
       run: php artisan test
