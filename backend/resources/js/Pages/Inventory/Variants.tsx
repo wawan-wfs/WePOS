@@ -3,10 +3,10 @@ import {Head,Link,router} from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import {Boxes,AlertTriangle,Layers,Search,RefreshCw,ArrowLeft} from 'lucide-react';
 type Row={id:number;name:string;sku:string|null;stock:number;allocated:number;variants_count:number;active:boolean};
-type Variant={id:number;name:string;sku:string|null;stock_quantity:number;stock_revision:number;is_active:boolean};
-type Props={rows:Row[];meta:{current_page:number;last_page:number;total:number};selected:{id:number;name:string}|null;
+type Variant={id:number;name:string;sku:string|null;stock_quantity:number;stock_revision:number;is_active:boolean;cost_price:string|null};
+type Props={valuation:{known_value:string;unknown_units:number};rows:Row[];meta:{current_page:number;last_page:number;total:number};selected:{id:number;name:string}|null;
  variants:{data:Variant[];current_page:number;last_page:number}|null;filters:{q:string;product_id:number|null};as_of:string;enabled:boolean};
-export default function Variants({rows,meta,selected,variants,filters,as_of,enabled}:Props){
+export default function Variants({rows,meta,selected,variants,filters,as_of,enabled,valuation}:Props){
  const [q,setQ]=useState(filters.q);
  const visit=(patch:Record<string,string|number|null>)=>router.get('/inventory/variants',{...filters,page:meta.current_page,...patch},{preserveScroll:true});
  const bad=rows.filter(r=>r.stock!==r.allocated).length;
@@ -28,6 +28,9 @@ export default function Variants({rows,meta,selected,variants,filters,as_of,enab
       <section key={label} className="rounded-2xl border p-5" style={{borderColor:'var(--border-primary)'}}><Icon size={20}/><p className="text-sm text-muted mt-3">{label}</p><p className="text-3xl font-semibold tabular-nums">{value}</p></section>)}
    </div>
    <section className="rounded-2xl border p-5" style={{borderColor:'var(--border-primary)'}}>
+    <div className="flex flex-wrap justify-between items-center gap-4"><div><h3 className="font-semibold">Estimasi nilai persediaan varian</h3><p className="text-2xl font-bold tabular-nums mt-2">{new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR'}).format(Number(valuation.known_value))}</p><p className="text-sm text-muted">{valuation.unknown_units} unit tanpa harga modal; tidak dihitung. Berdasarkan harga pembelian terakhir, bukan HPP historis.</p></div><a href="/inventory/variants/export" className="btn btn-secondary">Ekspor CSV</a></div>
+   </section>
+   <section className="rounded-2xl border p-5" style={{borderColor:'var(--border-primary)'}}>
     <form className="flex flex-wrap gap-3 mb-5" onSubmit={e=>{e.preventDefault();visit({q,page:1,product_id:null});}}>
       <label className="flex-1 min-w-[160px]"><span className="sr-only">Cari produk</span><input maxLength={80} value={q} onChange={e=>setQ(e.target.value)} placeholder="Nama, SKU, barcode" className="w-full rounded-xl border bg-transparent p-3"/></label>
       <button className="btn btn-primary inline-flex items-center gap-2" type="submit"><Search size={16}/>Cari</button>
@@ -44,8 +47,8 @@ export default function Variants({rows,meta,selected,variants,filters,as_of,enab
    {selected&&variants&&<section className="rounded-2xl border p-5" style={{borderColor:'var(--border-primary)'}}>
      <div className="flex justify-between gap-4"><h3 className="text-lg font-bold">{selected.name}</h3><button className="underline" onClick={()=>visit({product_id:null})}>Tutup detail</button></div>
      <p className="text-sm text-muted">Revisi bertambah pada setiap mutasi. Data hanya-baca; mutasi dilakukan melalui operasi berizin.</p>
-     <div className="overflow-x-auto mt-4"><table className="w-full text-sm text-left"><thead><tr>{['Varian','SKU','Saldo','Revisi','Status'].map(t=><th className="p-3" scope="col" key={t}>{t}</th>)}</tr></thead>
-     <tbody>{variants.data.map(v=><tr className="border-t" key={v.id}><td className="p-3">{v.name}</td><td className="p-3">{v.sku??'—'}</td><td className="p-3">{v.stock_quantity}</td><td className="p-3">{v.stock_revision}</td><td className="p-3">{v.is_active?'Aktif':'Arsip'}</td></tr>)}</tbody></table></div>
+     <div className="overflow-x-auto mt-4"><table className="w-full text-sm text-left"><thead><tr>{['Varian','SKU','Saldo','Revisi','Modal terakhir','Status'].map(t=><th className="p-3" scope="col" key={t}>{t}</th>)}</tr></thead>
+     <tbody>{variants.data.map(v=><tr className="border-t" key={v.id}><td className="p-3">{v.name}</td><td className="p-3">{v.sku??'—'}</td><td className="p-3">{v.stock_quantity}</td><td className="p-3">{v.stock_revision}</td><td className="p-3">{v.cost_price===null?'Belum diketahui':new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR'}).format(Number(v.cost_price))}</td><td className="p-3">{v.is_active?'Aktif':'Arsip'}</td></tr>)}</tbody></table></div>
      <div className="flex justify-between mt-4"><button disabled={variants.current_page<=1} onClick={()=>visit({variant_page:variants.current_page-1})}>Sebelumnya</button><span>{variants.current_page} / {variants.last_page}</span><button disabled={variants.current_page>=variants.last_page} onClick={()=>visit({variant_page:variants.current_page+1})}>Berikutnya</button></div>
    </section>}
    <p className="text-xs text-muted">Snapshot tampilan bukan audit konsisten lintas seluruh database. Jumlah selisih di atas hanya untuk halaman yang sedang dibuka.</p>
