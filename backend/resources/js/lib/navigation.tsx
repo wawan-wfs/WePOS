@@ -74,6 +74,7 @@ export const navigation: NavSection[] = [
         permission: 'view_inventory',
         items: [
             { name: 'Stok', href: '/inventory', icon: <Boxes size={s} />, permission: 'view_inventory', keywords: 'inventory persediaan' },
+            { name: 'Kendali warehouse', href: '/warehouse-control', icon: <Truck size={s} />, permission: 'view_inventory', keywords: 'gudang inbound ledger lokasi rekonsiliasi' },
             { name: 'Stok varian', href: '/inventory/variants', icon: <Layers size={s} />, permission: 'view_inventory', keywords: 'alokasi rekonsiliasi varian' },
             { name: 'Stock Opname', href: '/stock-opname', icon: <ClipboardCheck size={s} />, permission: 'stock_opname', keywords: 'opname hitung stok' },
             { name: 'Supplier', href: '/suppliers', icon: <Truck size={s} />, permission: 'manage_inventory', keywords: 'pemasok vendor' },

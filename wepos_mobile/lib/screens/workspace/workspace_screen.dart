@@ -7,6 +7,7 @@ import 'sale_planner_screen.dart';
 import 'operations_actions_screen.dart';
 import 'receipt_copy_screen.dart';
 import 'recovery_center_screen.dart';
+import 'warehouse_control_screen.dart';
 import '../catalog/master_data_screen.dart';
 
 const workspaceTitles = <String,String>{
@@ -125,6 +126,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           Text('Pusat operasional • '+widget.user.name,style:TextStyle(color:colors.onPrimaryContainer)),
           const SizedBox(height:12),
           OutlinedButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>RecoveryCenterScreen(api:widget.api,scope:CheckoutScope(_origin,widget.user.storeId,widget.user.id)))),icon:const Icon(Icons.receipt_long_outlined),label:const Text('Pusat recovery')),
+          if(_modules.contains('inventory'))OutlinedButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>WarehouseControlScreen(api:widget.api))),icon:const Icon(Icons.warehouse_outlined),label:const Text('Kendali warehouse')),
           if(const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT'))
             OutlinedButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(
               builder:(_)=>OperationsActionsScreen(api:widget.api,scope:CheckoutScope(_origin,widget.user.storeId,widget.user.id)))),
