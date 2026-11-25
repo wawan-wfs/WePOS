@@ -31,6 +31,7 @@ Route::prefix('v1')->name('mobile.')->group(function () {
             Route::post('shift/close',[OperationsWriteController::class,'closeShift']);
             Route::post('orders/{id}/cash-refund',[OperationsWriteController::class,'refundCash'])->whereNumber('id');
             Route::post('stock/count',[OperationsWriteController::class,'countStock']);
+            Route::post('purchases',[OperationsWriteController::class,'createPurchase']);
             Route::post('purchases/{id}/receive',[OperationsWriteController::class,'receivePurchase'])->whereNumber('id');
         });
 

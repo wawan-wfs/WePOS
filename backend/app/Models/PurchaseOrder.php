@@ -70,12 +70,18 @@ class PurchaseOrder extends Model
      */
     public static function generatePoNumber(int $storeId): string
     {
-        $date = now()->format('Ymd');
-        $count = self::where('store_id', $storeId)
-            ->whereDate('created_at', today())
-            ->count() + 1;
-
-        return sprintf('PO-%s-%03d', $date, $count);
+        if (DB::transactionLevel()<1) throw new \LogicException('PO numbering requires transaction.');
+        $day=now()->format('Ymd');
+        $claimed=DB::table('purchase_order_sequences')->insertOrIgnore(['day'=>$day,'last_number'=>0]);
+        $row=DB::table('purchase_order_sequences')->where('day',$day)->lockForUpdate()->first();
+        if (!$row) throw new \LogicException('PO sequence unavailable.');
+        $number=(int)$row->last_number;
+        if ($claimed) $number=max($number,self::where('po_number','like','PO-'.$day.'-%')->count());
+        do {
+            $value=sprintf('PO-%s-%03d',$day,++$number);
+        }while(self::where('po_number',$value)->lockForUpdate()->first(['id']));
+        DB::table('purchase_order_sequences')->where('day',$day)->update(['last_number'=>$number]);
+        return $value;
     }
 
     /**

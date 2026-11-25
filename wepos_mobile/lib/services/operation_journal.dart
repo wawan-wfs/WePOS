@@ -31,7 +31,7 @@ class OperationJournal {
   }
   Future<Map<String,dynamic>> enqueue(CheckoutScope scope,String operation,String epoch)async{
     if(!CheckoutScope.validEpoch(epoch)||scope.storeId<=0||scope.userId<=0||
-      !['shift_open','shift_close','cash_refund','stock_count','purchase_receive'].contains(operation)){
+      !['shift_open','shift_close','cash_refund','stock_count','purchase_receive','purchase_create'].contains(operation)){
       throw const FormatException('Invalid operation');
     }
     final row=<String,dynamic>{'request_key':const Uuid().v4(),'origin':scope.origin.toString(),

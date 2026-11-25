@@ -134,6 +134,16 @@ final class OperationsWriteController
         });
     }
 
+    public function createPurchase(Request $request,\App\Services\PurchaseDraftService $purchases): JsonResponse
+    {
+        $data=$request->validate(\App\Services\PurchaseDraftService::rules());
+        return $this->write($request,['view_inventory','manage_inventory'],'purchase_create',$data,
+            function(User $user)use($data,$purchases){
+                $po=$purchases->create($user,$data);
+                return ['purchase_id'=>$po->id,'number'=>$po->po_number,'status'=>$po->status,'total'=>$po->total];
+            });
+    }
+
     public function lookup(Request $request,string $key,MobileOperationLedger $ledger): JsonResponse
     {
         try {return $this->json($ledger->lookup($request->user(),$key));}

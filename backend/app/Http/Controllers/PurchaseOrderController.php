@@ -99,56 +99,12 @@ class PurchaseOrderController extends Controller
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'supplier_id' => ['required', 'exists:suppliers,id'],
-            'expected_date' => ['required', 'date'],
-            'items' => ['required', 'array', 'min:1'],
-            'items.*.product_id' => ['required', 'exists:products,id'],
-            'items.*.quantity' => ['required', 'integer', 'min:1'],
-            'items.*.unit_price' => ['required', 'numeric', 'min:0'],
-            'notes' => ['nullable', 'string'],
-        ]);
-
-        $user = $request->user();
-
-        $supplierOk = Supplier::where('store_id', $user->store_id)->whereKey($validated['supplier_id'])->exists();
-        $productIds = collect($validated['items'])->pluck('product_id')->unique();
-        $productsOk = Product::where('store_id', $user->store_id)->whereIn('id', $productIds)->count() === $productIds->count();
-        if (!$supplierOk || !$productsOk) {
-            return back()->with('error', 'Supplier atau produk tidak valid.');
-        }
-
-        DB::beginTransaction();
+        $validated=$request->validate(\App\Services\PurchaseDraftService::rules());
         try {
-            $po = PurchaseOrder::create([
-                'store_id' => $user->store_id,
-                'supplier_id' => $validated['supplier_id'],
-                'user_id' => $user->id,
-                'po_number' => PurchaseOrder::generatePoNumber($user->store_id),
-                'order_date' => now(),
-                'expected_date' => $validated['expected_date'],
-                'notes' => $validated['notes'] ?? null,
-            ]);
-
-            foreach ($validated['items'] as $item) {
-                $po->items()->create([
-                    'product_id' => $item['product_id'],
-                    'quantity' => $item['quantity'],
-                    'unit_price' => $item['unit_price'],
-                    'subtotal' => $item['quantity'] * $item['unit_price'],
-                ]);
-            }
-
-            $po->calculateTotal();
-
-            DB::commit();
-
-            ActivityLogger::log('purchase', 'created', "Membuat PO {$po->po_number}", $po, ['total' => (float) $po->total], $user);
-
-            return back()->with('success', "Purchase Order {$po->po_number} berhasil dibuat.");
-        } catch (\Exception $e) {
-            DB::rollBack();
-            return back()->with('error', 'Gagal membuat Purchase Order: ' . $e->getMessage());
+            $po=app(\App\Services\PurchaseDraftService::class)->create($request->user(),$validated);
+            return back()->with('success',"Purchase Order {$po->po_number} berhasil dibuat.");
+        }catch(OrderException $e){
+            return back()->with('error',$e->getMessage());
         }
     }
 
@@ -170,9 +126,9 @@ class PurchaseOrderController extends Controller
         }
 
         $changed = PurchaseOrder::whereKey($po->id)->where('store_id',$request->user()->store_id)
-            ->where('status','!=','received')->update(['status'=>$validated['status']]);
-        if (!$changed && $po->fresh()?->status === 'received') {
-            return back()->with('error','PO sudah diterima; status tidak dapat diubah.');
+            ->whereIn('status',['pending','ordered','partial'])->update(['status'=>$validated['status']]);
+        if (!$changed && in_array($po->fresh()?->status,['received','cancelled'],true)) {
+            return back()->with('error','PO sudah mencapai status terminal; status tidak dapat diubah.');
         }
 
         ActivityLogger::log('purchase', 'status', "PO {$po->po_number} → {$validated['status']}", $po, [], $request->user());

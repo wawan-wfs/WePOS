@@ -20,23 +20,25 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
   bool _busy=false,_uncertain=false;
   Map<String,dynamic>? _result,_pending;
   final _journal=OperationJournal.instance;
-  static const _operations={'open':'shift_open','close':'shift_close','refund':'cash_refund','stock':'stock_count','receive':'purchase_receive'};
+  static const _operations={'open':'shift_open','close':'shift_close','refund':'cash_refund','stock':'stock_count','receive':'purchase_receive','purchase':'purchase_create'};
   final _stock=<Map<String,int>>[];
+  final _purchase=<Map<String,int>>[];
+  final _supplier=TextEditingController(),_date=TextEditingController(),_cost=TextEditingController();
   bool get _valid=>mounted&&widget.api.origin==_origin&&widget.api.sessionEpoch==_session;
   @override
   void initState(){super.initState();_origin=widget.api.origin!;_session=widget.api.sessionEpoch;_refresh();}
   @override
-  void dispose(){for(final c in [_id,_amount,_expected,_reason])c.dispose();super.dispose();}
+  void dispose(){for(final c in [_id,_amount,_expected,_reason,_supplier,_date,_cost])c.dispose();super.dispose();}
   Future<dynamic> _request(String method,String path,{Map<String,dynamic>? data})async=>
     (await widget.api.checkoutRequest(method,path,origin:_origin,epoch:_session,data:data)).data;
   List<String> get _actions=>[
     if(_caps['shift']==true)...['open','close'],
     if(_caps['refund_cash']==true)'refund',
     if(_caps['stock_count']==true)'stock',
-    if(_caps['receive_purchase']==true)'receive',
+    if(_caps['receive_purchase']==true)...['purchase','receive'],
   ];
   static const _labels={'open':'Buka shift','close':'Tutup shift','refund':'Catat refund tunai',
-    'stock':'Stock opname','receive':'Terima purchase order'};
+    'stock':'Stock opname','receive':'Terima purchase order','purchase':'Buat purchase order'};
   Future<void> _refresh()async{
     if(_busy||!_valid)return;
     setState((){_busy=true;_caps={};_message=null;});
@@ -62,6 +64,14 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
       setState((){_stock.add({'product_id':id,'expected_stock':expected,'actual_stock':actual});_id.clear();_expected.clear();_amount.clear();_message=null;});
     }on FormatException catch(e){setState(()=>_message=e.message);}
   }
+  void _addPurchase(){
+    try{
+      final product=_number(_id,min:1),qty=_number(_amount,min:1,max:1000000),price=_number(_cost,max:999999999);
+      if(_purchase.length>=100||_purchase.any((x)=>x['product_id']==product))throw const FormatException('Produk ganda atau batas baris.');
+      setState((){_purchase.add({'product_id':product,'quantity':qty,'unit_price':price});
+        _id.clear();_amount.clear();_cost.clear();_message=null;});
+    }on FormatException catch(e){setState(()=>_message=e.message);}
+  }
   Future<void> _submit()async{
     if(!_valid||_busy||_uncertain||!_actions.contains(_action))return;
     final action=_action!;
@@ -84,6 +94,10 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
           if(_stock.isEmpty)throw const FormatException('Tambahkan baris opname.');
           path='/operations/stock/count';data['items']=_stock.map((x)=>Map<String,int>.of(x)).toList();
           data['reason']=_reason.text.trim();break;
+        case 'purchase':
+          if(_purchase.isEmpty||_date.text.trim().isEmpty)throw const FormatException('Lengkapi tanggal dan isi PO.');
+          path='/operations/purchases';data['supplier_id']=_number(_supplier,min:1);data['expected_date']=_date.text.trim();
+          data['items']=_purchase.map((x)=>Map<String,int>.of(x)).toList();data['notes']=_reason.text.trim();break;
         case 'receive':
           path='/operations/purchases/'+_number(_id,min:1).toString()+'/receive';
           data['confirm_received']=true;break;
@@ -108,18 +122,19 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
       if(!_valid)return;
       await _accept(raw['receipt'] as Map);
       if(!_valid)return;
-      _id.clear();_amount.clear();_expected.clear();_reason.clear();_stock.clear();
+      _clearForm();
       _message='Server mengonfirmasi perubahan. Periksa catatan operasional.';
     }catch(_){
       if(_valid){_uncertain=true;_message='Hasil tidak terkonfirmasi. Jangan ulangi kas atau perubahan stok. Periksa bukti operasi.';}
     }finally{if(mounted)setState(()=>_busy=false);}
   }
+  void _clearForm(){for(final c in [_id,_amount,_expected,_reason,_supplier,_date,_cost])c.clear();_stock.clear();_purchase.clear();}
   Future<void> _accept(Map receipt)async{
     final p=_pending!;
     await _journal.confirm(widget.scope,p,receipt);
     if(!_valid)return;
     _result=Map<String,dynamic>.from(receipt);
-    _pending=null;_uncertain=false;
+    _pending=null;_uncertain=false;_clearForm();
   }
   Future<void> _recover({bool abandon=false})async{
     if(_pending==null||_busy||!_valid)return;
@@ -165,7 +180,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
       if(_actions.isNotEmpty)DropdownButtonFormField<String>(key:ValueKey(_action),initialValue:_action,
         decoration:const InputDecoration(labelText:'Tindakan'),
         items:_actions.map((a)=>DropdownMenuItem(value:a,child:Text(_labels[a]!))).toList(),
-        onChanged:allowed?(v)=>setState((){_action=v;_result=null;_stock.clear();_id.clear();_amount.clear();_expected.clear();_reason.clear();}):null),
+        onChanged:allowed?(v)=>setState((){_action=v;_result=null;_clearForm();}):null),
       if(['close','refund','stock','receive'].contains(_action))TextField(controller:_id,enabled:allowed,
         keyboardType:TextInputType.number,decoration:InputDecoration(labelText:_action=='stock'?'ID produk':_action=='close'?'ID shift':_action=='receive'?'ID purchase order':'ID order')),
       if(_action=='stock')TextField(controller:_expected,enabled:allowed,keyboardType:TextInputType.number,
@@ -178,7 +193,19 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
           subtitle:Text(_stock[i]['expected_stock'].toString()+' → '+_stock[i]['actual_stock'].toString()),
           trailing:IconButton(onPressed:allowed?()=>setState(()=>_stock.removeAt(i)):null,icon:const Icon(Icons.delete_outline))),
       ],
-      if(['close','refund','stock'].contains(_action))TextField(controller:_reason,enabled:allowed,maxLength:255,
+      if(_action=='purchase')...[
+        TextField(controller:_supplier,enabled:allowed,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'ID supplier aktif')),
+        TextField(controller:_date,enabled:allowed,decoration:const InputDecoration(labelText:'Target YYYY-MM-DD')),
+        TextField(controller:_id,enabled:allowed,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'ID produk')),
+        TextField(controller:_amount,enabled:allowed,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Kuantitas')),
+        TextField(controller:_cost,enabled:allowed,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Harga satuan Rp')),
+        OutlinedButton(onPressed:allowed?_addPurchase:null,child:const Text('Tambahkan baris PO')),
+        for(var i=0;i<_purchase.length;i++)ListTile(title:Text('Produk #'+_purchase[i]['product_id'].toString()),
+          subtitle:Text(_purchase[i]['quantity'].toString()+' × Rp '+_purchase[i]['unit_price'].toString()),
+          trailing:IconButton(onPressed:allowed?()=>setState(()=>_purchase.removeAt(i)):null,icon:const Icon(Icons.delete_outline))),
+        Text('Total perkiraan Rp '+_purchase.fold<int>(0,(s,p)=>s+p['quantity']!*p['unit_price']!).toString()),
+      ],
+      if(['close','refund','stock','purchase'].contains(_action))TextField(controller:_reason,enabled:allowed,maxLength:255,
         decoration:const InputDecoration(labelText:'Alasan / catatan')),
       if(_actions.isNotEmpty)FilledButton(onPressed:allowed?_submit:null,child:const Text('Tinjau dan konfirmasi')),
       if(_result!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,

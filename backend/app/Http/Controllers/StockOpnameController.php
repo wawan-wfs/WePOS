@@ -27,7 +27,7 @@ class StockOpnameController extends Controller
             ->get(['id', 'name', 'sku', 'stock_quantity', 'unit', 'cost_price']);
 
         // Get recent stock opname history
-        $history = StockLedger::whereHas('product', fn($q) => $q->where('store_id', $storeId))
+        $history = StockLedger::where('store_id',$storeId)->whereHas('product', fn($q) => $q->where('store_id', $storeId))
             ->whereIn('type', ['adjustment', 'opname'])
             ->with(['product:id,name,unit', 'user:id,name'])
             ->orderBy('created_at', 'desc')
@@ -58,7 +58,8 @@ class StockOpnameController extends Controller
         $validated = $request->validate([
             'items' => ['required', 'array', 'min:1', 'max:500'],
             'items.*.product_id' => ['required', 'integer', 'distinct', 'exists:products,id'],
-            'items.*.actual_quantity' => ['required', 'integer', 'min:0'],
+            'items.*.actual_quantity' => ['required', 'integer', 'min:0','max:2147483647'],
+            'items.*.expected_stock' => ['sometimes','integer','min:0','max:2147483647'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
@@ -68,6 +69,8 @@ class StockOpnameController extends Controller
 
         try {
             DB::transaction(function () use ($validated, $user, &$changed) {
+                $current=\App\Services\PosWriteGuard::operator($user);
+                if (!$current->checkPermissionTo('stock_opname','web')) throw new \App\Services\OrderException('Izin berubah.',403);
                 // Stable lock ordering reduces deadlocks with checkout and PO receipt.
                 $items = collect($validated['items'])->sortBy('product_id');
                 foreach ($items as $item) {
@@ -78,6 +81,9 @@ class StockOpnameController extends Controller
                         throw new \App\Services\OrderException('Produk opname tidak valid.');
                     }
 
+                    if (isset($item['expected_stock']) && (int)$item['expected_stock'] !== (int)$product->stock_quantity) {
+                        throw new \App\Services\OrderException('Stok berubah sejak dihitung.',409);
+                    }
                     $difference = (int) $item['actual_quantity'] - (int) $product->stock_quantity;
                     if ($difference === 0) {
                         continue;
