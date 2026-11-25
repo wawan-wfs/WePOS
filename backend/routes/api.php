@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Mobile\CatalogController;
 use App\Http\Controllers\Mobile\CatalogAdminController;
+use App\Http\Controllers\Mobile\MasterDataController;
 use App\Http\Controllers\Mobile\CheckoutSelectionController;
 use App\Http\Controllers\Mobile\CheckoutController;
 use App\Http\Controllers\Mobile\SessionController;
@@ -35,6 +36,15 @@ Route::prefix('v1')->name('mobile.')->group(function () {
             Route::post('purchases/{id}/receive',[OperationsWriteController::class,'receivePurchase'])->whereNumber('id');
         });
 
+        Route::prefix('master-data')->middleware('throttle:60,1')->group(function () {
+            Route::get('modules',[MasterDataController::class,'modules']);
+            Route::get('products/{id}/attachments',[MasterDataController::class,'attachments'])->whereNumber('id');
+            Route::put('products/{id}/attachments',[MasterDataController::class,'attach'])->whereNumber('id');
+            Route::get('{kind}',[MasterDataController::class,'index']);
+            Route::post('{kind}',[MasterDataController::class,'save']);
+            Route::put('{kind}/{id}',[MasterDataController::class,'save'])->whereNumber('id');
+            Route::post('{kind}/{id}/state',[MasterDataController::class,'state'])->whereNumber('id');
+        });
         Route::prefix('catalog-admin')->middleware('throttle:30,1')->group(function () {
             Route::get('products',[CatalogAdminController::class,'index']);
             Route::post('products',[CatalogAdminController::class,'create']);
