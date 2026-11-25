@@ -83,6 +83,21 @@ jobs:
           test "$(pgrep -P "$SERVER_PID" | wc -l)" -ge 2
           python3 scripts/test-mobile-checkout-race.py http://127.0.0.1:8766
 
+      - name: Summarize isolated server diagnostics on failure
+        if: failure()
+        working-directory: backend
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+          paths = [pathlib.Path(os.environ["RUNNER_TEMP"])/"wepos-race.log", pathlib.Path("storage/logs/laravel.log")]
+          for path in paths:
+              if not path.exists():
+                  continue
+              data = path.read_text(errors="replace")
+              print(path.name, "sqlite_lock_mentions:", len(re.findall(r"database (?:is |table is )?locked|SQLITE_BUSY", data, re.I)))
+              print("exception types:", sorted(set(re.findall(r"\b(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+[A-Za-z_][A-Za-z0-9_]*(?:Exception|Error)\b", data)))[:30])
+          PY
+
       - name: Set up JDK for Android
         if: inputs.verify_android
         uses: actions/setup-java@v4
