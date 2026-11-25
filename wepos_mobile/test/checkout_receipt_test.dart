@@ -28,4 +28,12 @@ void main() {
     expect(scope.acceptsAbandoned({...marker, 'order_id': 4}, payload), isFalse);
     expect(scope.acceptsAbandoned(receipt, payload), isFalse);
   });
+  test('epoch must be a canonical UUID v4', () {
+    const good = 'f0cc6a44-1273-4ae3-8caa-d92ac815b20a';
+    expect(CheckoutScope.validEpoch(good), isTrue);
+    for (final bad in ['', good.toUpperCase(), good+'\n', '------------------------------------',
+      'f0cc6a44-1273-1ae3-8caa-d92ac815b20a', 'f0cc6a44-1273-4ae3-7caa-d92ac815b20a']) {
+      expect(CheckoutScope.validEpoch(bad), isFalse);
+    }
+  });
 }

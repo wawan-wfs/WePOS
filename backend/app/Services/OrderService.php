@@ -136,7 +136,8 @@ class OrderService
         $discountAmount = 0.0;
 
         if ($discountId) {
-            $discount = Discount::where('store_id', $store->id)->find($discountId);
+            $discount = Discount::where('store_id', $store->id)
+                ->when($lockPricing, fn ($query) => $query->lockForUpdate())->find($discountId);
             if (!$discount) {
                 throw new OrderException('Voucher tidak ditemukan.');
             }
@@ -214,35 +215,54 @@ class OrderService
      */
     public function create(User $user, Shift $shift, array $data, bool $lockPricing = false): Order
     {
-        $store = $user->store;
-
-        if (!empty($data['idempotency_key'])) {
-            $existing = Order::withTrashed()->where('idempotency_key', $data['idempotency_key'])->first();
-            if ($existing) {
-                // Legacy web keys are globally unique. Never return another actor's order.
-                if ($existing->trashed() || (int) $existing->store_id !== (int) $store->id ||
-                    (int) $existing->user_id !== (int) $user->id) {
-                    throw new OrderException('Kunci order tidak tersedia. Gunakan kunci baru setelah rekonsiliasi.', 409);
-                }
-                return $existing->load('items.modifiers');
+        return DB::transaction(function () use ($user, $shift, $data) {
+            $user = PosWriteGuard::operator($user);
+            $shift = Shift::where('store_id', $user->store_id)->where('user_id', $user->id)
+                ->whereKey($shift->id)->lockForUpdate()->first();
+            if (!$shift || !$shift->isOpen()) {
+                throw new OrderException('Shift asal order tidak aktif.', 409);
             }
-        }
+            $store = Store::whereKey($user->store_id)->lockForUpdate()->firstOrFail();
+            if (!$store->is_active) {
+                throw new OrderException('Toko tidak aktif.', 403);
+            }
+            $user->setRelation('store', $store);
 
-        if ((!empty($data['discount_id']) || !empty($data['discount_amount']) ||
-            collect($data['items'])->contains(fn ($item) => (float) ($item['discount_amount'] ?? 0) > 0))
-            && !$user->checkPermissionTo('apply_discount', 'web')) {
-            throw new OrderException('Tidak memiliki izin diskon.', 403);
-        }
+            if (!empty($data['idempotency_key'])) {
+                $existing = Order::withTrashed()->where('idempotency_key', $data['idempotency_key'])->lockForUpdate()->first();
+                if ($existing) {
+                    // Legacy web keys are globally unique. Never return another actor's order.
+                    if ($existing->trashed() || (int) $existing->store_id !== (int) $store->id ||
+                        (int) $existing->user_id !== (int) $user->id) {
+                        throw new OrderException('Kunci order tidak tersedia. Gunakan kunci baru setelah rekonsiliasi.', 409);
+                    }
+                    return $existing->load('items.modifiers');
+                }
+            }
 
-        $manual = 0.0;
-        if (empty($data['discount_id']) && !empty($data['discount_amount']) && $user->checkPermissionTo('apply_discount', 'web')) {
-            $manual = (float) $data['discount_amount'];
-        }
+            if ((!empty($data['discount_id']) || !empty($data['discount_amount']) ||
+                collect($data['items'])->contains(fn ($item) => (float) ($item['discount_amount'] ?? 0) > 0))
+                && !$user->checkPermissionTo('apply_discount', 'web')) {
+                throw new OrderException('Tidak memiliki izin diskon.', 403);
+            }
 
-        $priced = $this->price($store, $data['items'], $data['discount_id'] ?? null, $manual, $lockPricing);
-        $this->assertStock($priced['lines'], $lockPricing);
+            $manual = 0.0;
+            if (empty($data['discount_id']) && !empty($data['discount_amount']) && $user->checkPermissionTo('apply_discount', 'web')) {
+                $manual = (float) $data['discount_amount'];
+            }
 
-        return DB::transaction(function () use ($user, $store, $shift, $data, $priced) {
+            $priced = $this->price($store, $data['items'], $data['discount_id'] ?? null, $manual, true);
+            $this->assertStock($priced['lines'], true);
+
+            if ($priced['discount']) {
+                $reserved = Discount::where('store_id', $store->id)->whereKey($priced['discount']->id)
+                    ->where('is_active', true)
+                    ->where(fn ($query) => $query->whereNull('usage_limit')->orWhereColumn('usage_count', '<', 'usage_limit'))
+                    ->increment('usage_count');
+                if ($reserved !== 1) {
+                    throw new OrderException('Kuota voucher telah habis.');
+                }
+            }
             $order = Order::create([
                 'store_id' => $store->id,
                 'shift_id' => $shift->id,
@@ -288,15 +308,13 @@ class OrderService
                 }
             }
 
-            $priced['discount']?->increment('usage_count');
-
             ActivityLogger::log('order', 'created', "Membuat order {$order->order_number}", $order, [
                 'total' => (float) $order->total,
                 'items' => count($priced['lines']),
             ], $user);
 
             return $order->load('items.modifiers');
-        });
+        }, 3);
     }
 
     /**
