@@ -113,11 +113,13 @@ class PurchaseOrder extends Model
                 }
                 throw new OrderException('PO tidak dapat diterima pada status saat ini.',409);
             }
-            $items = $current->items()->orderBy('product_id')->orderBy('id')->lockForUpdate()->get();
+            $items = $current->items()->orderBy('product_id')->orderBy('variant_id')->orderBy('id')->lockForUpdate()->get();
             $supplier = Supplier::where('store_id',$current->store_id)->whereKey($current->supplier_id)->lockForUpdate()->first();
             if (!$supplier || $items->isEmpty()) {
                 throw new OrderException('Supplier atau isi PO tidak valid.',409);
             }
+            $actor=User::where('store_id',$current->store_id)->whereKey($userId??$current->user_id)->first();
+            if(!$actor||!$actor->is_active)throw new OrderException('Operator penerimaan tidak aktif.',403);
             foreach ($items as $item) {
                 $product = Product::where('store_id',$current->store_id)->whereKey($item->product_id)->lockForUpdate()->first();
                 if (!$product || $item->quantity < 1 || $item->received_quantity < 0 ||
@@ -126,12 +128,23 @@ class PurchaseOrder extends Model
                 }
                 $remaining = (int)$item->quantity - (int)$item->received_quantity;
                 if ($remaining > 0) {
-                    if ($product->track_stock) {
-                        $product->adjustStock($remaining,'in',"Penerimaan {$current->po_number}",
-                            $userId ?? $current->user_id,'purchase_order',$current->id);
-                    }
-                    if ((float)$item->unit_price > 0) {
-                        $product->update(['cost_price'=>$item->unit_price]);
+                    if(\App\Services\VariantStock::isVariant($product)){
+                        if(!$item->variant_id)throw new OrderException('PO tidak memiliki alokasi varian.',409);
+                        $variant=$product->variants()->whereKey($item->variant_id)->where('is_active',true)->lockForUpdate()->first();
+                        if(!$variant)throw new OrderException('Varian PO tidak aktif atau tidak valid.',409);
+                        app(\App\Services\VariantStock::class)->move($product,(int)$variant->id,$remaining,'in',$actor,
+                            'Penerimaan '.$current->po_number,'purchase_order',$current->id,null,(string)$item->unit_price);
+                        // Latest purchase cost per variant; no inferred weighted-average or COGS.
+                        $variant->forceFill(['cost_price'=>$item->unit_price])->save();
+                    }else{
+                        if($item->variant_id)throw new OrderException('Mode stok PO berubah.',409);
+                        if($product->track_stock){
+                            if((int)$product->stock_quantity>\App\Services\StockArithmetic::MAX-$remaining)
+                                throw new OrderException('Stok melampaui batas.',409);
+                            $product->adjustStock($remaining,'in',"Penerimaan {$current->po_number}",
+                                $actor->id,'purchase_order',$current->id);
+                        }
+                        if((float)$item->unit_price>0)$product->update(['cost_price'=>$item->unit_price]);
                     }
                     $item->update(['received_quantity'=>$item->quantity]);
                 }

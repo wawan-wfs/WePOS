@@ -8,6 +8,7 @@ import { formatCurrency, formatDate, formatNumber } from '@/lib/format';
 interface POLine {
     id: number;
     product_name: string;
+    variant_name?: string|null;
     unit: string | null;
     quantity: number;
     received_quantity: number;
@@ -39,6 +40,8 @@ interface ProductOption {
     sku: string | null;
     unit: string;
     cost_price: number | string | null;
+    stock_mode: 'product'|'variant';
+    variants: {id:number;name:string;sku:string|null;cost_price:number|string|null}[];
 }
 
 interface LowStock {
@@ -60,6 +63,7 @@ interface PurchaseOrdersIndexProps {
 
 interface DraftLine {
     product_id: number | '';
+    variant_id?: number|null;
     quantity: number;
     unit_price: number;
 }
@@ -117,7 +121,7 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
 
     const pickProduct = (index: number, id: string) => {
         const product = products.find((p) => p.id === Number(id));
-        setLine(index, { product_id: id === '' ? '' : Number(id), unit_price: product ? Math.round(Number(product.cost_price ?? 0)) : 0 });
+        setLine(index, { product_id: id === '' ? '' : Number(id), variant_id:null, unit_price: product ? Math.round(Number(product.cost_price ?? 0)) : 0 });
     };
 
     const submit = (e: React.FormEvent) => {
@@ -354,7 +358,7 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
                             {selected.items.map((l) => (
                                 <li key={l.id}>
                                     <div>
-                                        <strong>{l.product_name}</strong>
+                                        <strong>{l.product_name}{l.variant_name?' / '+l.variant_name:''}</strong>
                                         <small>
                                             {formatNumber(l.quantity)} {l.unit ?? ''} × {formatCurrency(l.unit_price)}
                                             {selected.status === 'received' ? ' • diterima penuh' : ''}
@@ -410,7 +414,7 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
                             )}
                         </div>
                         {form.data.items.map((line, i) => {
-                            const err = (form.errors as Record<string, string>)[`items.${i}.product_id`] || (form.errors as Record<string, string>)[`items.${i}.quantity`] || (form.errors as Record<string, string>)[`items.${i}.unit_price`];
+                            const err = (form.errors as Record<string, string>)[`items.${i}.product_id`] || (form.errors as Record<string, string>)[`items.${i}.variant_id`] || (form.errors as Record<string, string>)[`items.${i}.quantity`] || (form.errors as Record<string, string>)[`items.${i}.unit_price`];
                             return (
                                 <div key={i} className="po-line">
                                     <Select
@@ -420,6 +424,7 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
                                         placeholder="Pilih produk"
                                         options={products.map((p) => ({ value: p.id, label: `${p.name}${p.sku ? ` (${p.sku})` : ''}` }))}
                                     />
+                                    {products.find(p=>p.id===line.product_id)?.stock_mode==='variant' && <Select aria-label="Varian" placeholder="Pilih varian" value={line.variant_id??''} options={(products.find(p=>p.id===line.product_id)?.variants??[]).map(v=>({value:v.id,label:v.name}))} onChange={e=>{const v=products.find(p=>p.id===line.product_id)?.variants.find(v=>v.id===Number(e.target.value));setLine(i,{variant_id:v?.id??null,unit_price:Number(v?.cost_price??0)});}}/>}
                                     <Input aria-label="Jumlah" type="number" min={1} value={line.quantity} onChange={(e) => setLine(i, { quantity: Math.max(1, parseInt(e.target.value) || 1) })} rightAddon={<span className="text-xs">{products.find((p) => p.id === line.product_id)?.unit ?? 'unit'}</span>} />
                                     <Input aria-label="Harga satuan" type="number" min={0} value={line.unit_price} onChange={(e) => setLine(i, { unit_price: Math.max(0, Number(e.target.value) || 0) })} leftAddon={<span className="text-xs">Rp</span>} />
                                     <span className="po-line-sub">{formatCurrency((Number(line.quantity) || 0) * (Number(line.unit_price) || 0))}</span>

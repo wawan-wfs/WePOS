@@ -23,7 +23,7 @@ class PurchaseOrderController extends Controller
         $user = $request->user();
 
         $purchaseOrders = PurchaseOrder::where('store_id', $user->store_id)
-            ->with(['supplier:id,name,phone', 'user:id,name', 'items.product:id,name,unit'])
+            ->with(['supplier:id,name,phone', 'user:id,name', 'items.product:id,name,unit','items.variant:id,name'])
             ->withCount('items')
             ->orderBy('created_at', 'desc')
             ->get()
@@ -45,6 +45,7 @@ class PurchaseOrderController extends Controller
                 'items' => $po->items->map(fn ($i) => [
                     'id' => $i->id,
                     'product_name' => $i->product?->name ?? '-',
+                    'variant_name'=>$i->variant?->name,
                     'unit' => $i->product?->unit,
                     'quantity' => (int) $i->quantity,
                     'received_quantity' => (int) $i->received_quantity,
@@ -65,6 +66,7 @@ class PurchaseOrderController extends Controller
         // Restock suggestions: low / empty tracked products, sized to roughly three times the minimum
         $lowStock = Product::where('store_id', $user->store_id)
             ->where('track_stock', true)
+            ->where('stock_mode','product')
             ->where('is_active', true)
             ->whereColumn('stock_quantity', '<=', 'low_stock_threshold')
             ->orderBy('stock_quantity')
@@ -86,7 +88,9 @@ class PurchaseOrderController extends Controller
         $products = Product::where('store_id', $user->store_id)
             ->where('is_active', true)
             ->orderBy('name')
-            ->get(['id', 'name', 'sku', 'unit', 'cost_price']);
+            ->where(fn($q)=>$q->where('stock_mode','product')->when(\App\Services\VariantStock::enabled(),fn($q)=>$q->orWhere('stock_mode','variant')))
+            ->with(['variants'=>fn($q)=>$q->where('is_active',true)->orderBy('name')->select('id','product_id','name','sku','cost_price')])
+            ->get(['id', 'name', 'sku', 'unit', 'cost_price','stock_mode']);
 
         return Inertia::render('PurchaseOrders/Index', [
             'purchaseOrders' => $purchaseOrders,
@@ -149,7 +153,9 @@ class PurchaseOrderController extends Controller
 
         try {
             $received = DB::transaction(function () use ($request,$po) {
-                if (!$po->markReceived($request->user()->id)) {
+                $actor=\App\Services\PosWriteGuard::operator($request->user());
+                abort_unless($actor->checkPermissionTo('manage_inventory','web'),403);
+                if (!$po->markReceived($actor->id)) {
                     return false;
                 }
                 ActivityLogger::log('purchase','received',"Penerimaan PO {$po->po_number}",$po,

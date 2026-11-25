@@ -17,8 +17,9 @@ final class PurchaseDraftService
             'supplier_id'=>['required','integer','min:1'],
             'expected_date'=>['required','date_format:Y-m-d'],
             'items'=>['required','array','list','min:1','max:100'],
-            'items.*'=>['required','array:product_id,quantity,unit_price'],
-            'items.*.product_id'=>['required','integer','min:1','distinct'],
+            'items.*'=>['required','array:product_id,variant_id,quantity,unit_price'],
+            'items.*.product_id'=>['required','integer','min:1'],
+            'items.*.variant_id'=>['nullable','integer','min:1'],
             'items.*.quantity'=>['required','integer','min:1','max:1000000'],
             'items.*.unit_price'=>['required','numeric','min:0','max:999999999','decimal:0,2'],
             'notes'=>['nullable','string','max:2000'],
@@ -34,29 +35,27 @@ final class PurchaseDraftService
             if (!$store->is_active) throw new OrderException('Toko tidak aktif.',403);
             $supplier=Supplier::where('store_id',$store->id)->active()->whereKey($input['supplier_id'])->lockForUpdate()->first();
             if (!$supplier) throw new OrderException('Supplier tidak aktif atau tidak ditemukan.');
-            $items=collect($input['items'])->sortBy('product_id')->values();
+            try{$priced=PurchaseAmounts::lines($input['items']);}
+            catch(\InvalidArgumentException $e){throw new OrderException('Baris, harga, atau total PO tidak valid.');}
+            $items=collect($priced['items']);
             $ids=$items->pluck('product_id')->unique();
             $products=Product::where('store_id',$store->id)->active()->whereIn('id',$ids)
                 ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
-            if ($products->count()!==$ids->count()||$ids->count()!==$items->count()) {
-                throw new OrderException('Produk pembelian tidak valid atau ganda.');
+            if($products->count()!==$ids->count())throw new OrderException('Produk pembelian tidak valid.');
+            foreach($items as $item){
+                $product=$products->get($item['product_id']);
+                if(VariantStock::isVariant($product)){
+                    if(!VariantStock::enabled()||!$product->track_stock||!$item['variant_id']||
+                        !$product->variants()->whereKey($item['variant_id'])->where('is_active',true)->lockForUpdate()->first())
+                        throw new OrderException('Varian pembelian tidak tersedia.',409);
+                }elseif($item['variant_id']!==null){
+                    throw new OrderException('Produk mode stok biasa tidak menerima alokasi varian.');
+                }
             }
-            if($products->contains(fn($p)=>$p->stock_mode==='variant'))throw new OrderException('Gunakan mutasi varian khusus; PO varian belum didukung.',409);
-            $total=0;
-            foreach ($items as $item) {
-                $subtotal=round((float)$item['unit_price']*(int)$item['quantity'],2);
-                if (!is_finite($subtotal)||$subtotal<0||$subtotal>9999999999.99) throw new OrderException('Nilai baris pembelian terlalu besar.');
-                $total+=$subtotal;
-            }
-            if ($total>9999999999999.99) throw new OrderException('Nilai pembelian terlalu besar.');
             $po=PurchaseOrder::create(['store_id'=>$store->id,'supplier_id'=>$supplier->id,
                 'user_id'=>$user->id,'po_number'=>PurchaseOrder::generatePoNumber($store->id),
-                'order_date'=>now(),'expected_date'=>$input['expected_date'],'notes'=>$input['notes']??null,'status'=>'pending']);
-            foreach ($items as $item) $po->items()->create([
-                'product_id'=>$item['product_id'],'quantity'=>$item['quantity'],'unit_price'=>$item['unit_price'],
-                'subtotal'=>round((float)$item['unit_price']*(int)$item['quantity'],2),
-            ]);
-            $po->calculateTotal();
+                'order_date'=>now(),'expected_date'=>$input['expected_date'],'notes'=>$input['notes']??null,'status'=>'pending','total'=>$priced['total']]);
+            foreach($items as $item)$po->items()->create($item);
             if (!ActivityLogger::log('purchase','created','Membuat PO '.$po->po_number,$po,['total'=>(float)$po->total],$user)) {
                 throw new OrderException('Audit gagal; PO dibatalkan.',503);
             }

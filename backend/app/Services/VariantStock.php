@@ -35,7 +35,7 @@ final class VariantStock
     }
 
     public function move(Product $p,int $variantId,int $delta,string $type,User $u,string $notes,
-        ?string $referenceType=null,?int $referenceId=null,?int $expectedRevision=null): StockLedger
+        ?string $referenceType=null,?int $referenceId=null,?int $expectedRevision=null,?string $unitCost=null): StockLedger
     {
         $this->assertTransaction($p,$u);
         if(!self::isVariant($p)||!$p->track_stock||(!self::enabled()&&$type!=='refund'))
@@ -54,7 +54,7 @@ final class VariantStock
         return StockLedger::create(['store_id'=>$u->store_id,'product_id'=>$p->id,'variant_id'=>$v->id,
             'user_id'=>$u->id,'type'=>$type,'quantity'=>$delta,'quantity_before'=>$before,'quantity_after'=>$next['aggregate'],
             'variant_quantity_before'=>$variantBefore,'variant_quantity_after'=>$next['balance'],'variant_stock_revision'=>$next['revision'],
-            'notes'=>$notes,'reference_type'=>$referenceType,'reference_id'=>$referenceId]);
+            'unit_cost'=>$unitCost,'notes'=>$notes,'reference_type'=>$referenceType,'reference_id'=>$referenceId]);
     }
 
     private function assertAggregate(Product $p,bool $lock): void
