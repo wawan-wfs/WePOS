@@ -228,16 +228,39 @@ class OrderService
             }
             $user->setRelation('store', $store);
 
-            if (!empty($data['idempotency_key'])) {
-                $existing = Order::withTrashed()->where('idempotency_key', $data['idempotency_key'])->lockForUpdate()->first();
-                if ($existing) {
-                    // Legacy web keys are globally unique. Never return another actor's order.
-                    if ($existing->trashed() || (int) $existing->store_id !== (int) $store->id ||
+            $key = $data['idempotency_key'] ?? null;
+            if ($key !== null && $key !== '') {
+                try {
+                    $hash = WebOrderFingerprint::hash($data);
+                } catch (\InvalidArgumentException|\JsonException $e) {
+                    throw new OrderException('Data order tidak valid.');
+                }
+                $claimed = DB::table('pos_web_request_keys')->insertOrIgnore([
+                    'request_key' => $key,
+                    'store_id' => $store->id,
+                    'user_id' => $user->id,
+                    'payload_hash' => $hash,
+                    'created_at' => now(),
+                ]);
+                $claim = DB::table('pos_web_request_keys')->where('request_key', $key)->lockForUpdate()->first();
+                if (!$claim || (int) $claim->store_id !== (int) $store->id ||
+                    (int) $claim->user_id !== (int) $user->id ||
+                    !hash_equals($claim->payload_hash, $hash)) {
+                    throw new OrderException('Kunci order tidak tersedia untuk permintaan ini.', 409);
+                }
+                $existing = Order::withTrashed()->where('idempotency_key', $key)->lockForUpdate()->first();
+                if (!$claimed || $existing) {
+                    // Historical keys without a fingerprint cannot be proven equivalent.
+                    if (!$existing || $existing->trashed() || $claim->order_id === null ||
+                        (int) $claim->order_id !== (int) $existing->id ||
+                        (int) $existing->store_id !== (int) $store->id ||
                         (int) $existing->user_id !== (int) $user->id) {
-                        throw new OrderException('Kunci order tidak tersedia. Gunakan kunci baru setelah rekonsiliasi.', 409);
+                        throw new OrderException('Kunci order lama atau tidak konsisten. Rekonsiliasi melalui daftar order.', 409);
                     }
                     return $existing->load('items.modifiers');
                 }
+            } else {
+                $key = null;
             }
 
             if ((!empty($data['discount_id']) || !empty($data['discount_amount']) ||
@@ -280,7 +303,7 @@ class OrderService
                 'service_charge' => $priced['service_charge'],
                 'total' => $priced['total'],
                 'notes' => $data['notes'] ?? null,
-                'idempotency_key' => $data['idempotency_key'] ?? null,
+                'idempotency_key' => $key,
             ]);
 
             foreach ($priced['lines'] as $line) {
@@ -305,6 +328,14 @@ class OrderService
                         'name' => $modifier['name'],
                         'price' => $modifier['price'],
                     ]);
+                }
+            }
+
+            if ($key !== null) {
+                $linked = DB::table('pos_web_request_keys')->where('request_key', $key)
+                    ->whereNull('order_id')->update(['order_id' => $order->id]);
+                if ($linked !== 1) {
+                    throw new OrderException('Ledger kunci order tidak konsisten.', 409);
                 }
             }
 

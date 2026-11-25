@@ -134,4 +134,37 @@ class SharedPosSafetyTest extends TestCase
         }
         $this->assertDatabaseCount('orders', 0);
     }
+
+    public function test_web_key_binds_payload_and_replays_exact_intent(): void
+    {
+        $this->openShift($this->cashier);
+        $key = ['idempotency_key' => 'phase9-bound-key'];
+        $id = $this->createOrder($this->cashier, [$this->line($this->item, 2)], $key)->assertOk()->json('order.id');
+        $this->createOrder($this->cashier, [$this->line($this->item, 2)], $key)->assertOk()->assertJsonPath('order.id', $id);
+        $this->createOrder($this->cashier, [$this->line($this->item, 3)], $key)->assertConflict();
+        $this->assertDatabaseCount('orders', 1);
+        $this->assertDatabaseHas('pos_web_request_keys', ['request_key' => 'phase9-bound-key', 'order_id' => $id]);
+    }
+
+    public function test_legacy_order_without_fingerprint_is_not_recreated(): void
+    {
+        $this->openShift($this->cashier);
+        $key = ['idempotency_key' => 'phase9-legacy-key'];
+        $this->createOrder($this->cashier, [$this->line($this->item)], $key)->assertOk();
+        \Illuminate\Support\Facades\DB::table('pos_web_request_keys')->delete();
+        $this->createOrder($this->cashier, [$this->line($this->item)], $key)->assertConflict();
+        $this->assertDatabaseCount('orders', 1);
+        $this->assertDatabaseCount('pos_web_request_keys', 0);
+    }
+
+    public function test_failed_web_order_does_not_leave_key_claim(): void
+    {
+        $this->openShift($this->cashier);
+        \App\Models\Order::creating(fn () => throw new \RuntimeException('injected write failure'));
+        $this->createOrder($this->cashier, [$this->line($this->item)], ['idempotency_key' => 'phase9-rollback'])
+            ->assertStatus(500);
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('pos_web_request_keys', 0);
+        $this->assertDatabaseCount('pos_order_sequences', 0);
+    }
 }
