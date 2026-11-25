@@ -91,6 +91,7 @@ export default function WarehouseControl({modules,result,filters}:{modules:Kind[
    </section>
    <div className="text-sm text-muted flex flex-wrap gap-4">
     <Link href="/inventory" className="underline">Inventaris</Link>
+    {modules.includes('inbound')&&<Link href="/warehouse-registry" className="underline">Registry lokasi</Link>}
     {modules.includes('inbound')&&<Link href="/purchase-orders" className="underline">Purchase order lama</Link>}
     <Link href="/inventory/variants" className="underline">Stok varian</Link>
    </div>

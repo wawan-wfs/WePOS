@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../services/api_service.dart';
+import 'warehouse_registry_screen.dart';
 
 const _labels={'locations':'Lokasi terdaftar','inbound':'PO terbuka','stock':'Rekonsiliasi stok',
   'inbound-lines':'Detail baris PO','ledger':'Rantai ledger'};
@@ -90,6 +91,7 @@ class _WarehouseControlScreenState extends State<WarehouseControlScreen>{
     final label=_labels[_kind]??'Warehouse';
     return PopScope(canPop:!_busy,child:Scaffold(
       appBar:AppBar(title:const Text('Kendali warehouse'),actions:[
+        if(_modules.contains('inbound'))IconButton(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>WarehouseRegistryScreen(api:widget.api))),icon:const Icon(Icons.edit_location_alt_outlined),tooltip:'Registry lokasi'),
         IconButton(onPressed:_busy?null:_start,icon:const Icon(Icons.refresh),tooltip:'Muat ulang modul')]),
       body:SafeArea(child:Column(children:[
         Padding(padding:const EdgeInsets.all(16),child:Container(
