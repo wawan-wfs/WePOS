@@ -92,4 +92,46 @@ class SharedPosSafetyTest extends TestCase
         $this->createOrder($this->cashier, [$this->line($this->item)], $key)->assertOk()->assertJsonPath('order.id', $id);
         $this->assertDatabaseCount('orders', 1);
     }
+
+    public function test_sequence_uses_global_namespace_without_renumbering_legacy_orders(): void
+    {
+        $this->openShift($this->cashier);
+        $first = $this->createOrder($this->cashier, [$this->line($this->item)])->assertOk()->json('order.order_number');
+        $other = Store::create(['name' => 'Other store', 'slug' => 'phase8-seq-other']);
+        $otherUser = \App\Models\User::factory()->create(['store_id' => $other->id]);
+        $otherUser->assignRole('cashier');
+        $otherProduct = Product::create(['store_id' => $other->id, 'name' => 'Other product', 'price' => 10000]);
+        $this->openShift($otherUser);
+        $second = $this->createOrder($otherUser, [$this->line($otherProduct)])->assertOk()->json('order.order_number');
+        $this->assertNotSame($first, $second);
+        $this->assertDatabaseHas('orders', ['order_number' => $first]);
+        $this->assertDatabaseCount('pos_order_sequences', 1);
+    }
+
+    public function test_voucher_and_sequence_rollback_on_order_creation_failure(): void
+    {
+        $this->openShift($this->cashier);
+        $voucher = $this->voucher(['usage_limit' => 1, 'usage_count' => 0]);
+        \App\Models\Order::creating(fn () => throw new \RuntimeException('injected order write failure'));
+        $this->createOrder($this->cashier, [$this->line($this->item)], ['discount_id' => $voucher->id])
+            ->assertStatus(500);
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('pos_order_sequences', 0);
+        $this->assertEquals(0, $voucher->fresh()->usage_count);
+    }
+
+    public function test_closed_shift_cannot_create_order_through_shared_service(): void
+    {
+        $shift = $this->openShift($this->cashier);
+        $shift->close(100000);
+        try {
+            app(OrderService::class)->create($this->cashier, $shift, [
+                'items' => [$this->line($this->item)], 'order_type' => 'takeaway',
+            ]);
+            $this->fail('Closed shift accepted an order.');
+        } catch (OrderException $e) {
+            $this->assertSame(409, $e->status);
+        }
+        $this->assertDatabaseCount('orders', 0);
+    }
 }

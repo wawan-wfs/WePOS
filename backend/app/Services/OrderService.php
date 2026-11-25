@@ -464,8 +464,9 @@ class OrderService
                 $order->payment_status = 'refunded';
             }
 
-            if ($order->discount_id && $order->discount && $order->discount->usage_count > 0) {
-                $order->discount->decrement('usage_count');
+            if ($order->discount_id) {
+                Discount::where('store_id', $order->store_id)->whereKey($order->discount_id)
+                    ->where('usage_count', '>', 0)->decrement('usage_count');
             }
 
             $order->status = 'cancelled';
@@ -513,8 +514,9 @@ class OrderService
                 'approved_at' => now(),
             ]);
 
-            if ($order->discount_id && $order->discount && $order->discount->usage_count > 0) {
-                $order->discount->decrement('usage_count');
+            if ($order->discount_id) {
+                Discount::where('store_id', $order->store_id)->whereKey($order->discount_id)
+                    ->where('usage_count', '>', 0)->decrement('usage_count');
             }
 
             $order->payment_status = 'refunded';
