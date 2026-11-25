@@ -1,0 +1,181 @@
+<?php
+
+namespace App\Http\Controllers\Mobile;
+
+use App\Models\Order;
+use App\Models\Payment;
+use App\Models\Product;
+use App\Models\PurchaseOrder;
+use App\Models\Shift;
+use App\Models\Store;
+use App\Models\User;
+use App\Services\ActivityLogger;
+use App\Services\CheckoutResolution;
+use App\Services\OrderException;
+use App\Services\OrderService;
+use App\Services\PosWriteGuard;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+/** Explicit pilot only. No non-cash settlement, automatic retries or offline posting. */
+final class OperationsWriteController
+{
+    public function capabilities(Request $request): JsonResponse
+    {
+        $user=$request->user();
+        $enabled=$this->enabled();
+        return $this->json([
+            'enabled'=>$enabled,
+            'epoch'=>$enabled?config('mobile_checkout.epoch'):null,
+            'shift'=>$enabled && $this->allows($user,'manage_shifts') && $this->allows($user,'access_pos'),
+            'refund_cash'=>$enabled && $this->allows($user,'refund_orders') && $this->allows($user,'access_pos'),
+            'stock_count'=>$enabled && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory'),
+            'receive_purchase'=>$enabled && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
+        ]);
+    }
+
+    public function openShift(Request $request): JsonResponse
+    {
+        $data=$request->validate(['opening_cash'=>['required','integer','min:0','max:100000000000']]);
+        return $this->write($request,['access_pos','manage_shifts'],function(User $user) use ($data) {
+            if (Shift::where('store_id',$user->store_id)->where('user_id',$user->id)->open()->lockForUpdate()->first()) {
+                throw new OrderException('Shift aktif sudah ada. Periksa status shift.',409);
+            }
+            $shift=Shift::create(['store_id'=>$user->store_id,'user_id'=>$user->id,'opened_at'=>now(),
+                'opening_cash'=>$data['opening_cash'],'status'=>'open']);
+            $this->audit('shift','opened',$shift,$user,['opening_cash'=>$data['opening_cash']]);
+            return ['shift_id'=>$shift->id,'status'=>'open'];
+        });
+    }
+
+    public function closeShift(Request $request): JsonResponse
+    {
+        $data=$request->validate(['shift_id'=>['required','integer','min:1'],
+            'closing_cash'=>['required','integer','min:0','max:100000000000'],'notes'=>['nullable','string','max:500']]);
+        return $this->write($request,['access_pos','manage_shifts'],function(User $user) use ($data) {
+            $shift=Shift::where('store_id',$user->store_id)->where('user_id',$user->id)
+                ->whereKey($data['shift_id'])->lockForUpdate()->first();
+            if (!$shift || !$shift->isOpen()) {
+                throw new OrderException('Shift tidak aktif. Periksa catatan sebelum mengulang.',409);
+            }
+            if ($shift->orders()->whereIn('payment_status',['unpaid','partial'])->where('status','!=','cancelled')->exists()) {
+                throw new OrderException('Masih ada order belum dibayar pada shift ini.',409);
+            }
+            $shift->close((float)$data['closing_cash'],$data['notes']??null);
+            $this->audit('shift','closed',$shift,$user,['closing_cash'=>$shift->closing_cash,'expected_cash'=>$shift->expected_cash]);
+            return ['shift_id'=>$shift->id,'status'=>'closed','expected_cash'=>$shift->expected_cash,'cash_difference'=>$shift->cash_difference];
+        });
+    }
+
+    public function refundCash(Request $request, int $id, OrderService $orders): JsonResponse
+    {
+        $data=$request->validate(['amount'=>['required','integer','min:1','max:100000000000'],
+            'reason'=>['required','string','max:255'],'confirm_cash_returned'=>['required','accepted']]);
+        return $this->write($request,['access_pos','refund_orders'],function(User $user) use ($data,$id,$orders) {
+            // Only the original operator's still-open shift can record a cash return.
+            $original=Order::where('store_id',$user->store_id)->whereKey($id)->firstOrFail();
+            $shift=Shift::where('store_id',$user->store_id)->where('user_id',$user->id)
+                ->whereKey($original->shift_id)->open()->lockForUpdate()->first();
+            $order=Order::where('store_id',$user->store_id)->whereKey($id)->lockForUpdate()->firstOrFail();
+            if (!$shift || (int)$order->shift_id !== (int)$shift->id || (int)$order->user_id !== (int)$user->id ||
+                $order->payment_status !== 'paid' || $order->status !== 'completed' ||
+                (float)$order->total !== (float)$data['amount'] || $order->refunds()->exists()) {
+                throw new OrderException('Refund tidak memenuhi syarat pilot. Rekonsiliasi melalui supervisor.',409);
+            }
+            $payments=Payment::where('order_id',$order->id)->lockForUpdate()->get();
+            if ($payments->isEmpty() || $payments->contains(fn($p)=>$p->payment_method!=='cash') ||
+                (float)$payments->sum('amount')!==(float)$order->total) {
+                throw new OrderException('Refund non-tunai atau pembayaran tidak konsisten ditolak.',409);
+            }
+            $refunded=$orders->refund($order,$user,$data['reason']);
+            $this->audit('order','cash_refund_recorded',$refunded,$user,['amount'=>$data['amount']]);
+            return ['order_id'=>$refunded->id,'payment_status'=>$refunded->payment_status,'recorded_cash_return'=>$data['amount']];
+        });
+    }
+
+    public function countStock(Request $request): JsonResponse
+    {
+        $data=$request->validate(['items'=>['required','array','list','min:1','max:100'],
+            'items.*'=>['required','array:product_id,expected_stock,actual_stock'],
+            'items.*.product_id'=>['required','integer','min:1','distinct'],
+            'items.*.expected_stock'=>['required','integer','min:0','max:2147483647'],
+            'items.*.actual_stock'=>['required','integer','min:0','max:2147483647'],
+            'reason'=>['required','string','max:255']]);
+        return $this->write($request,['view_inventory','stock_opname'],function(User $user) use ($data) {
+            $changes=[];
+            foreach (collect($data['items'])->sortBy('product_id') as $line) {
+                $product=Product::where('store_id',$user->store_id)->active()->where('track_stock',true)
+                    ->whereKey($line['product_id'])->lockForUpdate()->first();
+                if (!$product || (int)$product->stock_quantity!==(int)$line['expected_stock']) {
+                    throw new OrderException('Stok telah berubah atau produk tidak valid. Muat ulang semua baris.',409);
+                }
+                $delta=(int)$line['actual_stock']-(int)$product->stock_quantity;
+                if ($delta===0) continue;
+                $ledger=$product->adjustStock($delta,'opname',$data['reason'],$user->id,'stock_opname');
+                $changes[]=['product_id'=>$product->id,'ledger_id'=>$ledger->id,'stock'=>(int)$product->stock_quantity];
+            }
+            if ($changes) $this->audit('stock','mobile_opname',null,$user,['changes'=>$changes]);
+            return ['changes'=>$changes];
+        });
+    }
+
+    public function receivePurchase(Request $request,int $id): JsonResponse
+    {
+        $request->validate(['confirm_received'=>['required','accepted']]);
+        return $this->write($request,['view_inventory','manage_inventory'],function(User $user) use ($id) {
+            $po=PurchaseOrder::where('store_id',$user->store_id)->whereKey($id)->firstOrFail();
+            if (!$po->markReceived($user->id)) {
+                throw new OrderException('PO sudah diterima. Periksa ledger stok.',409);
+            }
+            $this->audit('purchase','mobile_received',$po,$user,['total'=>$po->total]);
+            return ['purchase_id'=>$po->id,'status'=>$po->status];
+        });
+    }
+
+    private function write(Request $request,array $permissions,callable $fn): JsonResponse
+    {
+        abort_unless($this->enabled(),403);
+        abort_unless(CheckoutResolution::matchesEpoch(config('mobile_checkout.epoch'),$request->input('epoch')),409);
+        $user=$request->user();
+        foreach ($permissions as $permission) abort_unless($this->allows($user,$permission),403);
+        try {
+            return $this->json(DB::transaction(function() use ($user,$permissions,$fn) {
+                $current=PosWriteGuard::operator($user);
+                $store=Store::whereKey($current->store_id)->lockForUpdate()->firstOrFail();
+                if (!$store->is_active || $store->currency!=='IDR') throw new OrderException('Toko tidak memenuhi syarat pilot.',403);
+                foreach ($permissions as $permission) {
+                    if (!$this->allows($current,$permission)) throw new OrderException('Izin berubah.',403);
+                }
+                $current->setRelation('store',$store);
+                return $fn($current);
+            },3));
+        } catch (OrderException $e) {
+            return $this->json(['message'=>$e->getMessage()],$e->status);
+        }
+    }
+
+    private function enabled(): bool
+    {
+        return (bool)config('mobile_checkout.enabled') && (bool)config('mobile_checkout.operations_enabled')
+            && CheckoutResolution::validEpoch(config('mobile_checkout.epoch'));
+    }
+
+    private function allows(User $user,string $permission): bool
+    {
+        return $user->checkPermissionTo($permission,'web');
+    }
+
+    private function audit(string $type,string $action,$subject,User $user,array $properties): void
+    {
+        // The pilot refuses changes if its audit entry could not be persisted.
+        if (!ActivityLogger::log($type,$action,'Operasi mobile '.$action,$subject,$properties,$user)) {
+            throw new OrderException('Audit gagal; operasi dibatalkan.',503);
+        }
+    }
+
+    private function json(array $data,int $status=200): JsonResponse
+    {
+        return response()->json($data,$status)->header('Cache-Control','no-store, private');
+    }
+}

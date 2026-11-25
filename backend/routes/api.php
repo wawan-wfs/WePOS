@@ -5,6 +5,7 @@ use App\Http\Controllers\Mobile\CheckoutController;
 use App\Http\Controllers\Mobile\SessionController;
 use App\Http\Controllers\Mobile\InsightsController;
 use App\Http\Controllers\Mobile\WorkspaceController;
+use App\Http\Controllers\Mobile\OperationsWriteController;
 use App\Http\Middleware\EnsureMobileCatalogAccess;
 use Illuminate\Support\Facades\Route;
 
@@ -18,6 +19,15 @@ Route::prefix('v1')->name('mobile.')->group(function () {
 
         Route::get('insights/dashboard', [InsightsController::class, 'dashboard'])->middleware('throttle:60,1')->name('insights.dashboard');
         Route::get('insights/inventory', [InsightsController::class, 'inventory'])->middleware('throttle:60,1')->name('insights.inventory');
+
+        Route::prefix('operations')->middleware('throttle:20,1')->group(function () {
+            Route::get('capabilities',[OperationsWriteController::class,'capabilities']);
+            Route::post('shift/open',[OperationsWriteController::class,'openShift']);
+            Route::post('shift/close',[OperationsWriteController::class,'closeShift']);
+            Route::post('orders/{id}/cash-refund',[OperationsWriteController::class,'refundCash'])->whereNumber('id');
+            Route::post('stock/count',[OperationsWriteController::class,'countStock']);
+            Route::post('purchases/{id}/receive',[OperationsWriteController::class,'receivePurchase'])->whereNumber('id');
+        });
 
         Route::get('workspace', [WorkspaceController::class, 'modules'])->name('workspace.modules');
         Route::get('workspace/orders/{id}', [WorkspaceController::class, 'order'])->whereNumber('id')->middleware('throttle:60,1')->name('workspace.order');
