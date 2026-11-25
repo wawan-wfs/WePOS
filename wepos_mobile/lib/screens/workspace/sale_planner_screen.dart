@@ -5,6 +5,7 @@ import '../../models/user.dart';
 import '../../services/api_service.dart';
 import '../../services/sale_draft.dart';
 import '../../services/checkout_outbox.dart';
+import '../../services/catalog_snapshot.dart';
 import 'expanded_cash_screen.dart';
 
 /// Draft + server quote, not a payment screen. Never sends checkout requests.
@@ -24,7 +25,8 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
   SaleDraft _draft=SaleDraft();
   List<Map<String,dynamic>> _products=[],_vouchers=[];
   Map<String,dynamic>? _quote;
-  bool _busy=false,_ready=false,_lockedDraft=false;
+  bool _busy=false,_ready=false,_lockedDraft=false,_offline=false;
+  CheckoutScope get _scope=>CheckoutScope(_origin,widget.user.storeId,widget.user.id);
   int _page=1,_last=1;
   String? _message;
   @override
@@ -48,25 +50,48 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
     // Persist the stable key for legacy drafts before handing off to the terminal.
     await SaleDraftStore.instance.save(_origin,widget.user.storeId,widget.user.id,_draft);
     if(!_valid)return;
-    if(const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT')){
-      final scope=CheckoutScope(_origin,widget.user.storeId,widget.user.id);
-      _lockedDraft=(await CheckoutOutbox.instance.pending(scope))!=null||
-        (await CheckoutOutbox.instance.terminal(scope,_draft.requestKey))!=null;
-    }
+    _lockedDraft=(await CheckoutOutbox.instance.pending(_scope))!=null||
+      (await CheckoutOutbox.instance.terminal(_scope,_draft.requestKey))!=null;
     if(!_valid)return;
     _ready=true;
     await _loadProducts(1);
-    if(widget.canDiscount){
+    _vouchers=[];
+    if(widget.canDiscount&&!_offline){
       final r=await _request('GET','/vouchers');
       if(_valid)_vouchers=(r.data['data'] as List).map((e)=>Map<String,dynamic>.from(e as Map)).toList();
     }
   });
+  Future<Map<String,dynamic>> _catalog(String path,String key,{Map<String,dynamic>? query,bool detail=false})async{
+    Map<String,dynamic> project(Map raw)=>detail?CatalogSnapshot.projectDetail(raw):CatalogSnapshot.projectPage(raw);
+    try{
+      final r=await _request('GET',path,query:query);
+      if(!_valid)throw StateError('Session changed');
+      final value=project(r.data as Map);
+      _offline=false;
+      try{await CatalogSnapshot.instance.save(_scope,key,value);}catch(_){/* Cache failure must not block online catalog. */}
+      return value;
+    }on DioException catch(e){
+      if(e.response!=null){
+        if([401,403].contains(e.response?.statusCode)){
+          _products=[];_vouchers=[];_quote=null;
+          await CatalogSnapshot.instance.clear(_scope);
+        }
+        rethrow;
+      }
+      if(![DioExceptionType.connectionError,DioExceptionType.connectionTimeout,DioExceptionType.receiveTimeout].contains(e.type))rethrow;
+      final cached=await CatalogSnapshot.instance.load(_scope,key);
+      if(!_valid||cached==null)rethrow;
+      _offline=true;_quote=null;
+      return project(cached);
+    }
+  }
   Future<void> _loadProducts(int page)async{
-    final r=await _request('GET','/products',query:{'page':page,'q':_search.text.trim()});
+    final q=_search.text.trim();
+    final r=await _catalog('/products',CatalogSnapshot.pageKey(q,page),query:{'page':page,'q':q});
     if(!_valid)return;
-    _products=(r.data['data'] as List).map((e)=>Map<String,dynamic>.from(e as Map)).toList();
-    _page=r.data['meta']['current_page'] as int;
-    _last=r.data['meta']['last_page'] as int;
+    _products=(r['data'] as List).map((e)=>Map<String,dynamic>.from(e as Map)).toList();
+    _page=r['meta']['current_page'] as int;
+    _last=r['meta']['last_page'] as int;
   }
   Future<void> _save(SaleDraft next)async{
     if(!_valid)throw StateError('Session changed');
@@ -74,9 +99,10 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
     if(_valid){_draft=next;_quote=null;}
   }
   Future<void> _add(Map<String,dynamic> product)=>_run(()async{
-    final r=await _request('GET','/products/'+product['id'].toString());
+    final id=product['id'] as int;
+    final r=await _catalog('/products/'+id.toString(),CatalogSnapshot.detailKey(id),detail:true);
     if(!_valid)return;
-    final line=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>_OptionsDialog(detail:r.data as Map));
+    final line=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>_OptionsDialog(detail:r));
     if(!_valid||line==null)return;
     await _save(SaleDraft(items:[..._draft.items,line],voucherId:_draft.voucherId));
   });
@@ -108,6 +134,7 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
         ]))),
         if(_busy)const LinearProgressIndicator(),
         if(_message!=null)Text(_message!),
+        if(_offline)const Card(child:Padding(padding:EdgeInsets.all(12),child:Text('Katalog tersimpan (maksimal 24 jam). Harga/stok mungkin berubah. Draft saja; wajib hitung ulang online.'))),
         if(_lockedDraft)const Text('Selesaikan transaksi tertunda atau tutup bukti historis melalui checkout sebelum mengubah draft.'),
         TextField(controller:_search,enabled:editable,maxLength:80,onSubmitted:(_)=>_run(()=>_loadProducts(1)),
           decoration:InputDecoration(labelText:'Produk, SKU, barcode',counterText:'',prefixIcon:const Icon(Icons.search),
@@ -144,7 +171,7 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
         if(_draft.voucherId!=null&&!voucherIds.contains(_draft.voucherId))TextButton(
           onPressed:editable?()=>_run(()=>_save(SaleDraft(items:_draft.items))):null,
           child:const Text('Hapus voucher lama yang tidak terlihat')),
-        if(const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT'))
+        if(const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT')||_lockedDraft)
           OutlinedButton.icon(onPressed:_ready&&!_busy&&_valid&&(_draft.items.isNotEmpty||_lockedDraft)?()async{
             final key=_draft.requestKey;
             final done=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user.dart';
 import '../services/api_service.dart';
+import '../services/catalog_snapshot.dart';
+import '../services/checkout_outbox.dart';
 
 class AuthProvider with ChangeNotifier {
   AuthProvider({ApiService? api}) : _api = api ?? ApiService();
@@ -99,12 +101,19 @@ class AuthProvider with ChangeNotifier {
     return false;
   }
 
+  Future<void> _clearCatalog() async {
+    final user=_user,origin=_api.origin;
+    if(user==null||origin==null)return;
+    try{await CatalogSnapshot.instance.clear(CheckoutScope(origin,user.storeId,user.id));}catch(_){}
+  }
+
   Future<void> expireSession() async {
     try {
       await _api.clearToken();
     } catch (_) {
       // The in-memory session is already cleared.
     } finally {
+      await _clearCatalog();
       _user = null;
       _error = 'Sesi berakhir. Silakan masuk lagi.';
       _changed();
@@ -121,6 +130,7 @@ class AuthProvider with ChangeNotifier {
     } catch (_) {
       _error = 'Keluar dari aplikasi. Pencabutan sesi di server belum terkonfirmasi.';
     } finally {
+      await _clearCatalog();
       _user = null;
       _isLoading = false;
       _changed();

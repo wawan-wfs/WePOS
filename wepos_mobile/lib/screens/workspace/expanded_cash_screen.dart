@@ -105,6 +105,20 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
     if(p['contract_version']==2?!_enabled:!_legacyEnabled)throw StateError('Checkout disabled');
     await _accept(p,await _request('POST','/checkout',data:p));
   }
+  Future<void> _abandon()async{
+    if(!_sameEpoch||_busy||!_valid)return;
+    final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Rekonsiliasi tanpa penjualan'),
+      content:const Text('Pastikan kas fisik sudah direkonsiliasi. Jika transaksi sebenarnya berhasil, server mengembalikan bukti lama. Jika tidak, kunci ditutup permanen.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Batal')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Periksa dan tutup'))]));
+    if(yes!=true||!_valid)return;
+    await _run(()async{
+      final p=_pending!;
+      await _accept(p,await _request('POST','/checkout/'+p['request_key'].toString()+'/abandon',
+        data:{'epoch':p['epoch'],'confirm_no_sale':true}));
+    });
+  }
   Future<void> _lookup()=>_run(()async{
     final p=_pending!;
     await _accept(p,await _request('GET','/checkout/'+p['request_key'].toString()));
@@ -139,7 +153,7 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
         OutlinedButton(onPressed:_busy?null:_lookup,child:const Text('Periksa bukti')),
         FilledButton(onPressed:_busy||!_sameEpoch||(_pending!['contract_version']==2?!_enabled:!_legacyEnabled)?null:()=>_run(_send),
           child:const Text('Ulangi kunci yang sama')),
-        const Text('Untuk penutupan kunci tanpa penjualan, gunakan layar Kasir pilot dan rekonsiliasi kas.'),
+        OutlinedButton(onPressed:_busy||!_sameEpoch?null:_abandon,child:const Text('Rekonsiliasi dan tutup kunci')),
       ]))),
       if(_pending==null&&!_ownTerminal)...[
         Text('Draft: '+widget.draft.items.length.toString()+' baris'),
