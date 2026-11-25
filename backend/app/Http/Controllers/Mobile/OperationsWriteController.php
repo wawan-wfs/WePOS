@@ -14,6 +14,7 @@ use App\Services\CheckoutResolution;
 use App\Services\OrderException;
 use App\Services\MobileOperationLedger;
 use App\Services\OrderService;
+use App\Services\VariantStock;
 use App\Services\PosWriteGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -32,6 +33,7 @@ final class OperationsWriteController
             'shift'=>$enabled && $this->allows($user,'manage_shifts') && $this->allows($user,'access_pos'),
             'refund_cash'=>$enabled && $this->allows($user,'refund_orders') && $this->allows($user,'access_pos'),
             'stock_count'=>$enabled && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory'),
+            'variant_stock'=>$enabled && VariantStock::enabled() && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory') && $this->allows($user,'manage_inventory'),
             'receive_purchase'=>$enabled && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
         ]);
     }
@@ -119,6 +121,41 @@ final class OperationsWriteController
             if ($changes) $this->audit('stock','mobile_opname',null,$user,['changes'=>$changes]);
             return ['changes'=>$changes];
         });
+    }
+
+    public function activateVariantStock(Request $request,int $id,VariantStock $stock): JsonResponse
+    {
+        $request->validate(['confirm_empty_product'=>['required','accepted']]);
+        return $this->write($request,['view_inventory','manage_inventory','stock_opname'],'variant_activate',
+            ['product_id'=>$id,'confirm_empty_product'=>true],function(User $u)use($id,$stock){
+                $p=Product::where('store_id',$u->store_id)->whereKey($id)->lockForUpdate()->firstOrFail();
+                $stock->activate($p,$u);
+                $this->audit('stock','variant_activated',$p,$u,[]);
+                return ['product_id'=>$p->id,'stock_mode'=>'variant'];
+            });
+    }
+
+    public function countVariantStock(Request $request,VariantStock $stock): JsonResponse
+    {
+        $data=$request->validate([
+            'product_id'=>['required','integer','min:1'],'variant_id'=>['required','integer','min:1'],
+            'expected_revision'=>['required','integer','min:0'],'actual_stock'=>['required','integer','min:0','max:2147483647'],
+            'reason'=>['required','string','max:255'],
+        ]);
+        return $this->write($request,['view_inventory','manage_inventory','stock_opname'],'variant_count',$data,
+            function(User $u)use($stock,$data){
+                $p=Product::where('store_id',$u->store_id)->whereKey($data['product_id'])->lockForUpdate()->firstOrFail();
+                if(!VariantStock::isVariant($p)||!VariantStock::enabled())throw new OrderException('Mode varian belum aktif.',409);
+                $v=$p->variants()->whereKey($data['variant_id'])->where('is_active',true)->lockForUpdate()->firstOrFail();
+                if((int)$v->stock_revision!==(int)$data['expected_revision'])throw new OrderException('Revisi stok berubah.',409);
+                $delta=(int)$data['actual_stock']-(int)$v->stock_quantity;
+                if($delta!==0){
+                    $ledger=$stock->move($p,$v->id,$delta,'opname',$u,$data['reason'],'variant_opname',null,(int)$data['expected_revision']);
+                    $this->audit('stock','variant_opname',$p,$u,['ledger_id'=>$ledger->id,'variant_id'=>$v->id]);
+                }
+                return ['product_id'=>$p->id,'variant_id'=>$v->id,'stock'=>(int)$data['actual_stock'],'aggregate'=>(int)$p->stock_quantity,
+                    'revision'=>(int)$v->fresh()->stock_revision,'ledger_id'=>$ledger->id??null];
+            });
     }
 
     public function receivePurchase(Request $request,int $id): JsonResponse

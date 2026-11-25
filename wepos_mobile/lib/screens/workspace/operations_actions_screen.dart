@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../services/api_service.dart';
 import '../../services/checkout_outbox.dart';
 import '../../services/operation_journal.dart';
+import 'scoped_picker.dart';
 
 /// Explicit online operator tools. A failed response is never an instruction to repeat cash handling.
 class OperationsActionsScreen extends StatefulWidget {
@@ -20,7 +21,8 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
   bool _busy=false,_uncertain=false;
   Map<String,dynamic>? _result,_pending;
   final _journal=OperationJournal.instance;
-  static const _operations={'open':'shift_open','close':'shift_close','refund':'cash_refund','stock':'stock_count','receive':'purchase_receive','purchase':'purchase_create'};
+  static const _operations={'open':'shift_open','close':'shift_close','refund':'cash_refund','stock':'stock_count','receive':'purchase_receive','purchase':'purchase_create','variantActivate':'variant_activate','variantCount':'variant_count'};
+  Map<String,dynamic>? _selectedVariant;
   final _stock=<Map<String,int>>[];
   final _purchase=<Map<String,int>>[];
   final _supplier=TextEditingController(),_date=TextEditingController(),_cost=TextEditingController();
@@ -35,10 +37,11 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
     if(_caps['shift']==true)...['open','close'],
     if(_caps['refund_cash']==true)'refund',
     if(_caps['stock_count']==true)'stock',
+    if(_caps['variant_stock']==true)...['variantActivate','variantCount'],
     if(_caps['receive_purchase']==true)...['purchase','receive'],
   ];
   static const _labels={'open':'Buka shift','close':'Tutup shift','refund':'Catat refund tunai',
-    'stock':'Stock opname','receive':'Terima purchase order','purchase':'Buat purchase order'};
+    'stock':'Stock opname','receive':'Terima purchase order','purchase':'Buat purchase order','variantActivate':'Aktifkan stok varian','variantCount':'Opname varian'};
   Future<void> _refresh()async{
     if(_busy||!_valid)return;
     setState((){_busy=true;_caps={};_message=null;});
@@ -72,6 +75,20 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
         _id.clear();_amount.clear();_cost.clear();_message=null;});
     }on FormatException catch(e){setState(()=>_message=e.message);}
   }
+  Future<void> _pick(String kind,TextEditingController target)async{
+    final row=await Navigator.of(context).push<Map<String,dynamic>>(MaterialPageRoute(builder:(_)=>ScopedPicker(
+      api:widget.api,origin:_origin,epoch:_session,kind:kind,title:'Pilih data server',prefix:'/operations/selection/')));
+    if(!_valid||row==null)return;
+    setState((){
+      target.text=row['id'].toString();
+      if(kind=='products')_expected.text=row['stock'].toString();
+      if(kind=='refunds')_amount.text=(num.tryParse(row['amount'].toString())?.toStringAsFixed(0)??'');
+      if(kind=='variants'){_selectedVariant=row;_amount.text=row['stock'].toString();}
+    });
+  }
+  Widget _picker(String kind,TextEditingController target,String label,bool allowed)=>TextField(
+    controller:target,readOnly:true,enabled:allowed,decoration:InputDecoration(labelText:label,
+      suffixIcon:IconButton(onPressed:allowed?()=>_pick(kind,target):null,icon:const Icon(Icons.search))));
   Future<void> _submit()async{
     if(!_valid||_busy||_uncertain||!_actions.contains(_action))return;
     final action=_action!;
@@ -94,6 +111,12 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
           if(_stock.isEmpty)throw const FormatException('Tambahkan baris opname.');
           path='/operations/stock/count';data['items']=_stock.map((x)=>Map<String,int>.of(x)).toList();
           data['reason']=_reason.text.trim();break;
+        case 'variantActivate':
+          path='/operations/stock/variant/'+_number(_id,min:1).toString()+'/activate';data['confirm_empty_product']=true;break;
+        case 'variantCount':
+          if(_selectedVariant==null)throw const FormatException('Pilih varian dari server.');
+          path='/operations/stock/variant/count';data['product_id']=_selectedVariant!['product_id'];data['variant_id']=_selectedVariant!['id'];
+          data['expected_revision']=_selectedVariant!['revision'];data['actual_stock']=_number(_amount,max:2147483647);data['reason']=_reason.text.trim();break;
         case 'purchase':
           if(_purchase.isEmpty||_date.text.trim().isEmpty)throw const FormatException('Lengkapi tanggal dan isi PO.');
           path='/operations/purchases';data['supplier_id']=_number(_supplier,min:1);data['expected_date']=_date.text.trim();
@@ -103,7 +126,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
           data['confirm_received']=true;break;
         default:return;
       }
-      if(['refund','stock'].contains(action)&&_reason.text.trim().isEmpty)throw const FormatException('Alasan wajib diisi.');
+      if(['refund','stock','variantCount'].contains(action)&&_reason.text.trim().isEmpty)throw const FormatException('Alasan wajib diisi.');
     }on FormatException catch(e){setState(()=>_message=e.message);return;}
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:Text(_labels[action]!),
@@ -131,7 +154,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
       if(_valid){_uncertain=true;_message='Hasil tidak terkonfirmasi. Jangan ulangi kas atau perubahan stok. Periksa bukti operasi.';}
     }finally{if(mounted)setState(()=>_busy=false);}
   }
-  void _clearForm(){for(final c in [_id,_amount,_expected,_reason,_supplier,_date,_cost])c.clear();_stock.clear();_purchase.clear();}
+  void _clearForm(){for(final c in [_id,_amount,_expected,_reason,_supplier,_date,_cost])c.clear();_stock.clear();_purchase.clear();_selectedVariant=null;}
   Future<void> _accept(Map receipt)async{
     final p=_pending!;
     await _journal.confirm(widget.scope,p,receipt);
@@ -184,8 +207,16 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
         decoration:const InputDecoration(labelText:'Tindakan'),
         items:_actions.map((a)=>DropdownMenuItem(value:a,child:Text(_labels[a]!))).toList(),
         onChanged:allowed?(v)=>setState((){_action=v;_result=null;_clearForm();}):null),
-      if(['close','refund','stock','receive'].contains(_action))TextField(controller:_id,enabled:allowed,
-        keyboardType:TextInputType.number,decoration:InputDecoration(labelText:_action=='stock'?'ID produk':_action=='close'?'ID shift':_action=='receive'?'ID purchase order':'ID order')),
+      if(_action=='close')_picker('shifts',_id,'Shift aktif',allowed),
+      if(_action=='refund')_picker('refunds',_id,'Order tunai yang memenuhi syarat',allowed),
+      if(_action=='stock')_picker('products',_id,'Produk stok biasa',allowed),
+      if(_action=='receive')_picker('purchases',_id,'PO terbuka',allowed),
+      if(_action=='variantActivate')_picker('variant-products',_id,'Produk baru untuk aktivasi varian',allowed),
+      if(_action=='variantActivate')const Text('Hanya produk baru dengan stok nol dan tanpa histori transaksi. Aktivasi tidak dapat dibatalkan otomatis.'),
+      if(_action=='variantCount')_picker('variants',_id,'Varian aktif',allowed),
+      if(_action=='variantCount'&&_selectedVariant!=null)Text(_selectedVariant!['name'].toString()+' • '+_selectedVariant!['detail'].toString()),
+      if(_action=='variantCount')TextField(controller:_amount,enabled:allowed,keyboardType:TextInputType.number,
+        decoration:const InputDecoration(labelText:'Stok fisik aktual varian')),
       if(_action=='stock')TextField(controller:_expected,enabled:allowed,keyboardType:TextInputType.number,
         decoration:const InputDecoration(labelText:'Stok sistem saat dihitung')),
       if(['open','close','refund','stock'].contains(_action))TextField(controller:_amount,enabled:allowed,
@@ -197,9 +228,9 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
           trailing:IconButton(onPressed:allowed?()=>setState(()=>_stock.removeAt(i)):null,icon:const Icon(Icons.delete_outline))),
       ],
       if(_action=='purchase')...[
-        TextField(controller:_supplier,enabled:allowed,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'ID supplier aktif')),
+        _picker('suppliers',_supplier,'Supplier aktif',allowed),
         TextField(controller:_date,enabled:allowed,decoration:const InputDecoration(labelText:'Target YYYY-MM-DD')),
-        TextField(controller:_id,enabled:allowed,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'ID produk')),
+        _picker('purchase-products',_id,'Produk pembelian',allowed),
         TextField(controller:_amount,enabled:allowed,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Kuantitas')),
         TextField(controller:_cost,enabled:allowed,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Harga satuan Rp')),
         OutlinedButton(onPressed:allowed?_addPurchase:null,child:const Text('Tambahkan baris PO')),
@@ -208,7 +239,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
           trailing:IconButton(onPressed:allowed?()=>setState(()=>_purchase.removeAt(i)):null,icon:const Icon(Icons.delete_outline))),
         Text('Total perkiraan Rp '+_purchase.fold<int>(0,(s,p)=>s+p['quantity']!*p['unit_price']!).toString()),
       ],
-      if(['close','refund','stock','purchase'].contains(_action))TextField(controller:_reason,enabled:allowed,maxLength:255,
+      if(['close','refund','stock','purchase','variantCount'].contains(_action))TextField(controller:_reason,enabled:allowed,maxLength:255,
         decoration:const InputDecoration(labelText:'Alasan / catatan')),
       if(_actions.isNotEmpty)FilledButton(onPressed:allowed?_submit:null,child:const Text('Tinjau dan konfirmasi')),
       if(_result!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,

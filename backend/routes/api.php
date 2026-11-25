@@ -9,6 +9,7 @@ use App\Http\Controllers\Mobile\SessionController;
 use App\Http\Controllers\Mobile\InsightsController;
 use App\Http\Controllers\Mobile\WorkspaceController;
 use App\Http\Controllers\Mobile\OperationsWriteController;
+use App\Http\Controllers\Mobile\OperationSelectionController;
 use App\Http\Middleware\EnsureMobileCatalogAccess;
 use Illuminate\Support\Facades\Route;
 
@@ -26,6 +27,9 @@ Route::prefix('v1')->name('mobile.')->group(function () {
 
         Route::prefix('operations')->middleware('throttle:20,1')->group(function () {
             Route::get('capabilities',[OperationsWriteController::class,'capabilities']);
+            Route::get('selection/{kind}',[OperationSelectionController::class,'index']);
+            Route::post('stock/variant/{id}/activate',[OperationsWriteController::class,'activateVariantStock'])->whereNumber('id');
+            Route::post('stock/variant/count',[OperationsWriteController::class,'countVariantStock']);
             Route::get('receipts/{key}',[OperationsWriteController::class,'lookup'])->whereUuid('key');
             Route::post('receipts/{key}/abandon',[OperationsWriteController::class,'abandon'])->whereUuid('key');
             Route::post('shift/open',[OperationsWriteController::class,'openShift']);

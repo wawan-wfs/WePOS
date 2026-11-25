@@ -4,11 +4,11 @@ import '../../services/api_service.dart';
 /// Reusable server-side search, bounded page size; never caches customer names.
 class ScopedPicker extends StatefulWidget {
   const ScopedPicker({super.key,required this.api,required this.origin,required this.epoch,
-    required this.kind,required this.title});
+    required this.kind,required this.title,this.prefix='/checkout-selection/'});
   final ApiService api;
   final Uri origin;
   final int epoch;
-  final String kind,title;
+  final String kind,title,prefix;
   @override
   State<ScopedPicker> createState()=>_ScopedPickerState();
 }
@@ -27,7 +27,7 @@ class _ScopedPickerState extends State<ScopedPicker>{
     if(_busy||!_valid)return;
     setState((){_busy=true;_error=null;_rows=[];});
     try{
-      final response=await widget.api.checkoutRequest('GET','/checkout-selection/'+widget.kind,
+      final response=await widget.api.checkoutRequest('GET',widget.prefix+widget.kind,
         origin:widget.origin,epoch:widget.epoch,queryParams:{'q':_search.text.trim(),'page':page});
       if(!_valid)return;
       final data=response.data as Map;
@@ -47,6 +47,7 @@ class _ScopedPickerState extends State<ScopedPicker>{
       Expanded(child:_rows.isEmpty&&!_busy&&_error==null?const Center(child:Text('Tidak ada hasil')):
         ListView.separated(itemCount:_valid?_rows.length:0,separatorBuilder:(_,__)=>const Divider(height:1),
           itemBuilder:(context,i)=>ListTile(title:Text(_rows[i]['name'].toString()),
+            subtitle:_rows[i]['detail']==null?null:Text(_rows[i]['detail'].toString()),
             trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.pop(context,_rows[i])))),
       Row(mainAxisAlignment:MainAxisAlignment.center,children:[
         IconButton(onPressed:_busy||_page<=1?null:()=>_load(_page-1),icon:const Icon(Icons.chevron_left)),
