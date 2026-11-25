@@ -6,6 +6,7 @@ import '../../services/checkout_outbox.dart';
 import 'sale_planner_screen.dart';
 import 'operations_actions_screen.dart';
 import 'receipt_copy_screen.dart';
+import '../catalog/master_data_screen.dart';
 
 const workspaceTitles = <String,String>{
   'orders':'Order','refunds':'Refund','shifts':'Shift','inventory':'Persediaan',
@@ -114,6 +115,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     final result=_valid?_result:null;
     final colors=Theme.of(context).colorScheme;
     return Scaffold(appBar:AppBar(title:const Text('Workspace'),actions:[
+      IconButton(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>MasterDataScreen(api:widget.api))),icon:const Icon(Icons.settings_suggest_outlined),tooltip:'Master data'),
       IconButton(onPressed:_busy?null:_start,icon:const Icon(Icons.refresh),tooltip:'Muat ulang')
     ]),body:SafeArea(child:ListView(padding:const EdgeInsets.all(16),children:[
       Container(padding:const EdgeInsets.all(20),decoration:BoxDecoration(color:colors.primaryContainer,

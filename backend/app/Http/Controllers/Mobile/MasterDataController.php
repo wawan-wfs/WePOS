@@ -169,6 +169,7 @@ final class MasterDataController
             if($model&&$model->is_active!==(bool)$data['is_active'])throw new OrderException('Gunakan tindakan status terpisah.');
         }
         if($kind==='vouchers'){
+            if($model&&$model->is_active!==(bool)$data['is_active'])throw new OrderException('Gunakan tindakan status terpisah.');
             $data['code']=strtoupper($data['code']);
             if($data['type']==='percentage'&&$data['value']>100)throw new OrderException('Diskon persen maksimal 100.');
             if($data['start_date']&&$data['end_date']&&$data['end_date']<$data['start_date'])throw new OrderException('Rentang tanggal tidak valid.');

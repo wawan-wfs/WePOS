@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../services/api_service.dart';
+import 'master_data_screen.dart';
 
 class CatalogAdminScreen extends StatefulWidget{
   const CatalogAdminScreen({super.key,required this.api});
@@ -61,6 +62,7 @@ class _CatalogAdminScreenState extends State<CatalogAdminScreen>{
   }
   @override
   Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Kelola katalog'),actions:[
+    IconButton(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>MasterDataScreen(api:widget.api))),icon:const Icon(Icons.settings_suggest_outlined),tooltip:'Master data'),
     IconButton(onPressed:_busy?null:()=>_load(_page),icon:const Icon(Icons.refresh),tooltip:'Muat ulang')]),
     floatingActionButton:_create&&!_busy&&_valid?FloatingActionButton.extended(onPressed:()=>_save(null),
       icon:const Icon(Icons.add),label:const Text('Produk baru')):null,
