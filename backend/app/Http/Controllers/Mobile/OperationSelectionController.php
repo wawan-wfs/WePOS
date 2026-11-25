@@ -15,7 +15,7 @@ final class OperationSelectionController
             'shifts'=>['manage_shifts','access_pos'],
             'refunds'=>['refund_orders','access_pos'],
             'products','variant-products','variants'=>['view_inventory','stock_opname'],
-            'purchase-products','suppliers','purchases'=>['view_inventory','manage_inventory'],
+            'purchase-products','purchase-variants','suppliers','purchases'=>['view_inventory','manage_inventory'],
             default=>abort(404),
         };
         foreach($permissions as $permission)abort_unless($u->checkPermissionTo($permission,'web'),403);
@@ -30,6 +30,7 @@ final class OperationSelectionController
             'variant-products'=>Product::where('store_id',$store)->active()->where('track_stock',true)->where('stock_mode','product')->whereHas('variants',fn($v)=>$v->where('is_active',true)),
             'variants'=>ProductVariant::where('is_active',true)->whereHas('product',fn($p)=>$p->where('store_id',$store)->active()->where('stock_mode','variant'))->with('product:id,name,store_id'),
             'purchase-products'=>Product::where('store_id',$store)->active()->where('stock_mode','product'),
+            'purchase-variants'=>ProductVariant::where('is_active',true)->whereHas('product',fn($p)=>$p->where('store_id',$store)->active()->where('stock_mode','variant')->where('track_stock',true))->with('product:id,name,store_id')->when(!\App\Services\VariantStock::enabled(),fn($q)=>$q->whereRaw('1=0')),
             'suppliers'=>Supplier::where('store_id',$store)->active(),
             'purchases'=>PurchaseOrder::where('store_id',$store)->whereIn('status',['pending','ordered','partial']),
         };
@@ -49,6 +50,7 @@ final class OperationSelectionController
             'products','variant-products','purchase-products'=>['id'=>$x->id,'name'=>$x->name,'detail'=>'SKU '.$x->sku.' • stok '.$x->stock_quantity,'stock'=>(int)$x->stock_quantity],
             'variants'=>['id'=>$x->id,'name'=>$x->product->name.' / '.$x->name,'detail'=>'Stok '.$x->stock_quantity.' • rev '.$x->stock_revision,
                 'product_id'=>$x->product_id,'stock'=>(int)$x->stock_quantity,'revision'=>(int)$x->stock_revision],
+            'purchase-variants'=>['id'=>$x->id,'name'=>$x->product->name.' / '.$x->name,'detail'=>'Stok '.$x->stock_quantity,'product_id'=>$x->product_id,'cost_price'=>$x->cost_price],
             'suppliers'=>['id'=>$x->id,'name'=>$x->name,'detail'=>$x->category],
             'purchases'=>['id'=>$x->id,'name'=>$x->po_number,'detail'=>$x->status],
         });

@@ -22,7 +22,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
   Map<String,dynamic>? _result,_pending;
   final _journal=OperationJournal.instance;
   static const _operations={'open':'shift_open','close':'shift_close','refund':'cash_refund','stock':'stock_count','receive':'purchase_receive','purchase':'purchase_create','variantActivate':'variant_activate','variantCount':'variant_count'};
-  Map<String,dynamic>? _selectedVariant;
+  Map<String,dynamic>? _selectedVariant,_purchaseVariant;
   final _stock=<Map<String,int>>[];
   final _purchase=<Map<String,int>>[];
   final _supplier=TextEditingController(),_date=TextEditingController(),_cost=TextEditingController();
@@ -70,9 +70,10 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
   void _addPurchase(){
     try{
       final product=_number(_id,min:1),qty=_number(_amount,min:1,max:1000000),price=_number(_cost,max:999999999);
-      if(_purchase.length>=100||_purchase.any((x)=>x['product_id']==product))throw const FormatException('Produk ganda atau batas baris.');
-      setState((){_purchase.add({'product_id':product,'quantity':qty,'unit_price':price});
-        _id.clear();_amount.clear();_cost.clear();_message=null;});
+      final variant=_purchaseVariant?['id'] as int?;
+      if(_purchase.length>=100||_purchase.any((x)=>x['product_id']==product&&x['variant_id']==variant))throw const FormatException('Produk/varian ganda atau batas baris.');
+      setState((){_purchase.add({'product_id':product,if(variant!=null)'variant_id':variant,'quantity':qty,'unit_price':price});
+        _id.clear();_amount.clear();_cost.clear();_purchaseVariant=null;_message=null;});
     }on FormatException catch(e){setState(()=>_message=e.message);}
   }
   Future<void> _pick(String kind,TextEditingController target)async{
@@ -84,6 +85,8 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
       if(kind=='products')_expected.text=row['stock'].toString();
       if(kind=='refunds')_amount.text=(num.tryParse(row['amount'].toString())?.toStringAsFixed(0)??'');
       if(kind=='variants'){_selectedVariant=row;_amount.text=row['stock'].toString();}
+      if(kind=='purchase-products'){_purchaseVariant=null;_cost.clear();}
+      if(kind=='purchase-variants'){_purchaseVariant=row;target.text=row['product_id'].toString();_cost.clear();}
     });
   }
   Widget _picker(String kind,TextEditingController target,String label,bool allowed)=>TextField(
@@ -154,7 +157,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
       if(_valid){_uncertain=true;_message='Hasil tidak terkonfirmasi. Jangan ulangi kas atau perubahan stok. Periksa bukti operasi.';}
     }finally{if(mounted)setState(()=>_busy=false);}
   }
-  void _clearForm(){for(final c in [_id,_amount,_expected,_reason,_supplier,_date,_cost])c.clear();_stock.clear();_purchase.clear();_selectedVariant=null;}
+  void _clearForm(){for(final c in [_id,_amount,_expected,_reason,_supplier,_date,_cost])c.clear();_stock.clear();_purchase.clear();_selectedVariant=null;_purchaseVariant=null;}
   Future<void> _accept(Map receipt)async{
     final p=_pending!;
     await _journal.confirm(widget.scope,p,receipt);
@@ -230,11 +233,13 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
       if(_action=='purchase')...[
         _picker('suppliers',_supplier,'Supplier aktif',allowed),
         TextField(controller:_date,enabled:allowed,decoration:const InputDecoration(labelText:'Target YYYY-MM-DD')),
-        _picker('purchase-products',_id,'Produk pembelian',allowed),
+        _picker('purchase-products',_id,'Produk pembelian biasa',allowed),
+        OutlinedButton.icon(onPressed:allowed?()=>_pick('purchase-variants',_id):null,icon:const Icon(Icons.layers_outlined),label:const Text('Pilih varian pembelian')),
+        if(_purchaseVariant!=null)Text(_purchaseVariant!['name'].toString()+' • harga modal terakhir Rp '+(_purchaseVariant!['cost_price']??'—').toString()),
         TextField(controller:_amount,enabled:allowed,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Kuantitas')),
         TextField(controller:_cost,enabled:allowed,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Harga satuan Rp')),
         OutlinedButton(onPressed:allowed?_addPurchase:null,child:const Text('Tambahkan baris PO')),
-        for(var i=0;i<_purchase.length;i++)ListTile(title:Text('Produk #'+_purchase[i]['product_id'].toString()),
+        for(var i=0;i<_purchase.length;i++)ListTile(title:Text('Produk #'+_purchase[i]['product_id'].toString()+(_purchase[i]['variant_id']==null?'':' / varian #'+_purchase[i]['variant_id'].toString())),
           subtitle:Text(_purchase[i]['quantity'].toString()+' × Rp '+_purchase[i]['unit_price'].toString()),
           trailing:IconButton(onPressed:allowed?()=>setState(()=>_purchase.removeAt(i)):null,icon:const Icon(Icons.delete_outline))),
         Text('Total perkiraan Rp '+_purchase.fold<int>(0,(s,p)=>s+p['quantity']!*p['unit_price']!).toString()),

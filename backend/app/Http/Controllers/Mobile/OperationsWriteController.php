@@ -158,6 +158,20 @@ final class OperationsWriteController
             });
     }
 
+    public function migrateVariantStock(Request $request,int $id,\App\Services\VariantOpeningService $service): JsonResponse
+    {
+        $data=$request->validate(['expected_stock'=>['required','integer','min:1','max:2147483647'],
+            'expected_ledger_id'=>['required','integer','min:1'],'confirm_physical_count'=>['required','accepted'],
+            'allocations'=>['required','array','list','min:1','max:500'],
+            'allocations.*'=>['required','array:variant_id,quantity'],'allocations.*.variant_id'=>['required','integer','min:1','distinct'],
+            'allocations.*.quantity'=>['required','integer','min:0','max:2147483647']]);
+        return $this->write($request,['view_inventory','manage_inventory','stock_opname'],'variant_opening',$data+['product_id'=>$id],
+            function(User $u)use($id,$data,$service){
+                $p=Product::where('store_id',$u->store_id)->whereKey($id)->lockForUpdate()->firstOrFail();
+                return $service->migrate($p,$u,$data);
+            });
+    }
+
     public function receivePurchase(Request $request,int $id): JsonResponse
     {
         $request->validate(['confirm_received'=>['required','accepted']]);

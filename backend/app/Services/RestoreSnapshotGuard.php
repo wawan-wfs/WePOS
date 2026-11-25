@@ -25,6 +25,7 @@ final class RestoreSnapshotGuard
         self::verifyWebKeys($current, $candidate);
         self::verifyOperationKeys($current,$candidate);
         self::verifyVariantStock($current,$candidate);
+        self::verifyOpeningAllocations($current,$candidate);
 
         $table = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mobile_checkout_receipts'";
         if (!$current->query($table)->fetchColumn()) {
@@ -118,6 +119,20 @@ final class RestoreSnapshotGuard
         while($row=$rows->fetch(PDO::FETCH_ASSOC)){
             $lookup->execute([$row['id']]);$saved=$lookup->fetch(PDO::FETCH_ASSOC);$lookup->closeCursor();
             if(!$saved||$row!==$saved)throw new RuntimeException('Bukti mutasi stok varian berbeda atau hilang.');
+        }
+        $rows->closeCursor();
+    }
+
+    private static function verifyOpeningAllocations(PDO $current,PDO $candidate): void
+    {
+        $table="SELECT 1 FROM sqlite_master WHERE type='table' AND name='variant_opening_allocations'";
+        if(!$current->query($table)->fetchColumn())return;
+        $rows=$current->query('SELECT * FROM variant_opening_allocations');
+        $find=$candidate->query($table)->fetchColumn()?$candidate->prepare('SELECT * FROM variant_opening_allocations WHERE id=?'):null;
+        while($row=$rows->fetch(PDO::FETCH_ASSOC)){
+            if(!$find)throw new RuntimeException('Snapshot kehilangan alokasi awal varian.');
+            $find->execute([$row['id']]);$saved=$find->fetch(PDO::FETCH_ASSOC);$find->closeCursor();
+            if($row!==$saved)throw new RuntimeException('Bukti alokasi awal varian berbeda.');
         }
         $rows->closeCursor();
     }
