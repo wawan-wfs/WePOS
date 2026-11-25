@@ -60,6 +60,12 @@ Route::prefix('v1')->name('mobile.')->group(function () {
         });
         Route::get('checkout-selection/{kind}',[CheckoutSelectionController::class,'index'])->middleware('throttle:60,1');
 
+        Route::prefix('warehouse-registry')->middleware('throttle:30,1')->group(function(){
+            Route::get('/',[\App\Http\Controllers\WarehouseRegistryController::class,'index']);
+            Route::post('/',[\App\Http\Controllers\WarehouseRegistryController::class,'store']);
+            Route::put('{id}',[\App\Http\Controllers\WarehouseRegistryController::class,'update'])->whereNumber('id');
+            Route::post('{id}/state',[\App\Http\Controllers\WarehouseRegistryController::class,'state'])->whereNumber('id');
+        });
         Route::get('warehouse-control', [\App\Http\Controllers\WarehouseControlController::class,'modules'])->middleware('throttle:60,1');
         Route::get('warehouse-control/{kind}', [\App\Http\Controllers\WarehouseControlController::class,'listing'])->middleware('throttle:60,1');
         Route::get('workspace', [WorkspaceController::class, 'modules'])->name('workspace.modules');

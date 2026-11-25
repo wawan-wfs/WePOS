@@ -189,6 +189,10 @@ Route::middleware('auth')->group(function () {
         Route::put('/suppliers/{supplier}', [SupplierController::class, 'update'])->name('suppliers.update');
         Route::delete('/suppliers/{supplier}', [SupplierController::class, 'destroy'])->name('suppliers.destroy');
 
+        Route::get('/warehouse-registry',[\App\Http\Controllers\WarehouseRegistryController::class,'index'])->name('warehouse-registry.index');
+        Route::post('/warehouse-registry',[\App\Http\Controllers\WarehouseRegistryController::class,'store'])->middleware('throttle:20,1');
+        Route::put('/warehouse-registry/{id}',[\App\Http\Controllers\WarehouseRegistryController::class,'update'])->whereNumber('id')->middleware('throttle:20,1');
+        Route::post('/warehouse-registry/{id}/state',[\App\Http\Controllers\WarehouseRegistryController::class,'state'])->whereNumber('id')->middleware('throttle:20,1');
         Route::get('/purchase-orders', [PurchaseOrderController::class, 'index'])->name('purchase-orders.index');
         Route::post('/purchase-orders', [PurchaseOrderController::class, 'store'])->name('purchase-orders.store');
         Route::post('/purchase-orders/{po}/status', [PurchaseOrderController::class, 'updateStatus'])->name('purchase-orders.status');
