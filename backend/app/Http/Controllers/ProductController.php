@@ -122,7 +122,7 @@ class ProductController extends Controller
             'is_featured' => ['boolean'],
             'image' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp', 'max:2048'],
             'modifier_ids' => ['nullable', 'array'],
-            'modifier_ids.*' => ['exists:modifiers,id'],
+            'modifier_ids.*' => ['integer','distinct',\Illuminate\Validation\Rule::exists('modifiers','id')->where('store_id',$request->user()->store_id)],
         ]);
 
         $user = $request->user();
@@ -153,7 +153,7 @@ class ProductController extends Controller
             'cost_price' => $validated['cost_price'] ?? null,
             'unit' => $validated['unit'],
             'track_stock' => $validated['track_stock'] ?? true,
-            'stock_quantity' => $validated['stock_quantity'] ?? 0,
+            'stock_quantity' => 0,
             'low_stock_threshold' => $validated['low_stock_threshold'] ?? 10,
             'is_active' => $validated['is_active'] ?? true,
             'is_featured' => $validated['is_featured'] ?? false,
@@ -165,9 +165,9 @@ class ProductController extends Controller
         }
 
         // Create initial stock ledger entry
-        if ($product->stock_quantity > 0) {
+        if (($validated['stock_quantity'] ?? 0) > 0) {
             $product->adjustStock(
-                $product->stock_quantity,
+                (int)$validated['stock_quantity'],
                 'in',
                 'Stok awal',
                 $user->id
@@ -202,6 +202,7 @@ class ProductController extends Controller
         $sold = \Illuminate\Support\Facades\DB::table('order_items')
             ->join('orders', 'order_items.order_id', '=', 'orders.id')
             ->where('orders.store_id', $user->store_id)
+            ->whereNull('orders.deleted_at')
             ->where('order_items.product_id', $product->id)
             ->where('orders.payment_status', 'paid')
             ->where('orders.status', '!=', 'cancelled');
@@ -284,7 +285,7 @@ class ProductController extends Controller
             'image' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp', 'max:2048'],
             'remove_image' => ['nullable', 'boolean'],
             'modifier_ids' => ['nullable', 'array'],
-            'modifier_ids.*' => ['exists:modifiers,id'],
+            'modifier_ids.*' => ['integer','distinct',\Illuminate\Validation\Rule::exists('modifiers','id')->where('store_id',$request->user()->store_id)],
         ]);
 
         if (!empty($validated['category_id']) && !Category::where('store_id', $user->store_id)->whereKey($validated['category_id'])->exists()) {
@@ -383,18 +384,25 @@ class ProductController extends Controller
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $delta = $validated['type'] === 'out' ? -abs($validated['quantity']) : $validated['quantity'];
+        abort_unless($user->checkPermissionTo('stock_adjustment','web'),403);
+        $delta = match($validated['type']) {'out'=>-abs($validated['quantity']),'in'=>abs($validated['quantity']),default=>(int)$validated['quantity']};
 
-        if ($product->stock_quantity + $delta < 0) {
-            return back()->with('error', "Stok {$product->name} tidak boleh kurang dari 0 (tersedia: {$product->stock_quantity}).");
+        try {
+            \Illuminate\Support\Facades\DB::transaction(function()use($user,$product,$delta,$validated){
+                $current=\App\Services\PosWriteGuard::operator($user);
+                if (!$current->checkPermissionTo('stock_adjustment','web')) {
+                    throw new \App\Services\OrderException('Izin stok berubah.',403);
+                }
+                $locked=Product::where('store_id',$current->store_id)->whereKey($product->id)->lockForUpdate()->firstOrFail();
+                if (!$locked->track_stock || $locked->stock_quantity+$delta<0 || $locked->stock_quantity+$delta>2147483647) {
+                    throw new \App\Services\OrderException('Stok atau jumlah penyesuaian tidak valid.');
+                }
+                $locked->adjustStock($delta,$validated['type'],$validated['notes']??null,$current->id);
+                ActivityLogger::log('stock',$validated['type'],'Penyesuaian stok '.$locked->name,$locked,['quantity'=>$delta],$current);
+            },3);
+        }catch(\App\Services\OrderException $e){
+            return back()->with('error',$e->getMessage());
         }
-
-        $product->adjustStock($delta, $validated['type'], $validated['notes'] ?? null, $user->id);
-
-        ActivityLogger::log('stock', $validated['type'], "Penyesuaian stok {$product->name}: ".($delta > 0 ? '+' : '').$delta, $product, [
-            'quantity' => $delta,
-            'notes' => $validated['notes'] ?? null,
-        ], $user);
 
         return back()->with('success', 'Stok berhasil diupdate.');
     }

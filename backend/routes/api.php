@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\Mobile\CatalogController;
+use App\Http\Controllers\Mobile\CatalogAdminController;
+use App\Http\Controllers\Mobile\CheckoutSelectionController;
 use App\Http\Controllers\Mobile\CheckoutController;
 use App\Http\Controllers\Mobile\SessionController;
 use App\Http\Controllers\Mobile\InsightsController;
@@ -29,6 +31,14 @@ Route::prefix('v1')->name('mobile.')->group(function () {
             Route::post('stock/count',[OperationsWriteController::class,'countStock']);
             Route::post('purchases/{id}/receive',[OperationsWriteController::class,'receivePurchase'])->whereNumber('id');
         });
+
+        Route::prefix('catalog-admin')->middleware('throttle:30,1')->group(function () {
+            Route::get('products',[CatalogAdminController::class,'index']);
+            Route::post('products',[CatalogAdminController::class,'create']);
+            Route::put('products/{id}',[CatalogAdminController::class,'update'])->whereNumber('id');
+            Route::post('products/{id}/archive',[CatalogAdminController::class,'archive'])->whereNumber('id');
+        });
+        Route::get('checkout-selection/{kind}',[CheckoutSelectionController::class,'index'])->middleware('throttle:60,1');
 
         Route::get('workspace', [WorkspaceController::class, 'modules'])->name('workspace.modules');
         Route::get('workspace/orders/{id}', [WorkspaceController::class, 'order'])->whereNumber('id')->middleware('throttle:60,1')->name('workspace.order');

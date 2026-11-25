@@ -5,6 +5,7 @@ return [
     'enabled' => env('WEPOS_MOBILE_CHECKOUT_ENABLED', false),
     'expanded_enabled' => env('WEPOS_MOBILE_EXPANDED_CHECKOUT_ENABLED', false),
     'operations_enabled' => env('WEPOS_MOBILE_OPERATIONS_ENABLED', false),
+    'catalog_admin_enabled' => env('WEPOS_MOBILE_CATALOG_ADMIN_ENABLED', false),
     // External generation, never restored from the sales database.
     'epoch' => env('WEPOS_MOBILE_CHECKOUT_EPOCH'),
 ];
