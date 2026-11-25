@@ -8,6 +8,7 @@ import 'operations_actions_screen.dart';
 import 'receipt_copy_screen.dart';
 import 'recovery_center_screen.dart';
 import 'warehouse_control_screen.dart';
+import 'printer_diagnostics_screen.dart';
 import '../catalog/master_data_screen.dart';
 
 const workspaceTitles = <String,String>{
@@ -47,7 +48,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     (await widget.api.checkoutRequest('GET',path,origin:_origin,epoch:_epoch,queryParams:query)).data;
   Future<void> _start() async {
     if(_busy)return;
-    setState((){_busy=true;_error=null;_result=null;});
+    setState((){_busy=true;_error=null;_result=null;_modules=[];_canPlan=false;_canDiscount=false;});
     try{
       final data=await _get('/workspace') as Map;
       if(!_valid)return;
@@ -76,8 +77,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   String _value(Object? value){
     if(value==null)return '—';
     if(['orders','refunds','shifts','purchases'].contains(_module)){
-      return NumberFormat.simpleCurrency(name:_result?['currency'] as String? ?? 'IDR',
-        locale:'id_ID').format(num.tryParse(value.toString())??0);
+      final parsed=num.tryParse(value.toString());
+      if(parsed==null||!parsed.isFinite)return 'Tidak valid';
+      return NumberFormat.simpleCurrency(name:_result?['currency'] as String? ?? 'IDR',locale:'id_ID').format(parsed);
     }
     return value.toString();
   }
@@ -127,6 +129,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           const SizedBox(height:12),
           OutlinedButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>RecoveryCenterScreen(api:widget.api,scope:CheckoutScope(_origin,widget.user.storeId,widget.user.id)))),icon:const Icon(Icons.receipt_long_outlined),label:const Text('Pusat recovery')),
           if(_modules.contains('inventory'))OutlinedButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>WarehouseControlScreen(api:widget.api))),icon:const Icon(Icons.warehouse_outlined),label:const Text('Kendali warehouse')),
+          OutlinedButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>const PrinterDiagnosticsScreen())),icon:const Icon(Icons.print_outlined),label:const Text('Diagnostik printer')),
           if(const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT'))
             OutlinedButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(
               builder:(_)=>OperationsActionsScreen(api:widget.api,scope:CheckoutScope(_origin,widget.user.storeId,widget.user.id)))),

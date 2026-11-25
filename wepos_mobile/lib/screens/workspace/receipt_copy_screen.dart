@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/api_service.dart';
 import '../../services/print_service.dart';
+import 'printer_diagnostics_screen.dart';
 
 class ReceiptCopyScreen extends StatefulWidget{
   const ReceiptCopyScreen({super.key,required this.api,required this.origin,required this.epoch,required this.orderId});
@@ -69,6 +70,7 @@ class _ReceiptCopyScreenState extends State<ReceiptCopyScreen>{
       if(_message!=null)Padding(padding:const EdgeInsets.all(12),child:Text(_message!)),
       if(_valid&&_text!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:SingleChildScrollView(
         scrollDirection:Axis.horizontal,child:SelectableText(_text!,style:const TextStyle(fontFamily:'monospace',fontSize:13))))),
+      TextButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>const PrinterDiagnosticsScreen())),icon:const Icon(Icons.info_outline),label:const Text('Diagnostik printer')),
       OutlinedButton.icon(onPressed:_busy||!_valid?null:_connect,icon:const Icon(Icons.bluetooth),label:const Text('Pilih printer')),
       FilledButton.icon(onPressed:_busy||!_valid||_text==null?null:_print,icon:const Icon(Icons.print),label:const Text('Cetak salinan server')),
       OutlinedButton.icon(onPressed:_busy||!_valid||_text==null?null:()=>_run(()async{

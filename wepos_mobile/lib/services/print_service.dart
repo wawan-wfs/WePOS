@@ -105,6 +105,17 @@ class PrintService {
     }
   }
 
+  /// Explicit diagnostic check. No pairing, print or permission prompt.
+  Future<Map<String,dynamic>> diagnostics() async {
+    int? sdk;
+    try { sdk=await _channel.invokeMethod<int>('sdkInt'); } catch (_) {}
+    final permitted=await hasBluetoothPermissions();
+    if(permitted){await _checkConnection();}else{_isConnected=false;}
+    return {'sdk':sdk,'permission_granted':permitted,'connected':_isConnected,
+      'saved_printer':_printerName,'auto_print_preference':_autoPrint,
+      'physical_print_verified':false};
+  }
+
   /// Only paired devices: location access is not needed for this feature.
   Future<bool> requestBluetoothPermissions() async {
     try {
