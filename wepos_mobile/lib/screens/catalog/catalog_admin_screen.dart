@@ -86,10 +86,13 @@ class _CatalogAdminScreenState extends State<CatalogAdminScreen>{
             PopupMenuButton<String>(enabled:!_busy&&(_edit||_archive),onSelected:(action){
               if(action=='edit'){_save(row);}else if(action=='modifiers'){
                 Navigator.of(context).push(MaterialPageRoute(builder:(_)=>ModifierAssignmentScreen(api:widget.api,productId:row['id'] as int)));
+              }else if(action=='activate'){
+                _write('POST','/catalog-admin/products/'+row['id'].toString()+'/activate',{'revision':row['revision']});
               }else{_deactivate(row);}
             },itemBuilder:(_)=>[
               if(_edit)const PopupMenuItem(value:'edit',child:Text('Edit data dasar')),
               if(_edit)const PopupMenuItem(value:'modifiers',child:Text('Assignment modifier')),
+              if(_edit&&row['is_active']!=true)const PopupMenuItem(value:'activate',child:Text('Aktifkan kembali')),
               if(_archive&&row['is_active']==true)const PopupMenuItem(value:'archive',child:Text('Arsipkan')),
             ]),
           ])));})),

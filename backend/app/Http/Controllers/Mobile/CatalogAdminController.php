@@ -69,6 +69,20 @@ final class CatalogAdminController
         });
     }
 
+    public function activate(Request $request,int $id): JsonResponse
+    {
+        $revision=$request->validate(['revision'=>['required','regex:/\A[a-f0-9]{64}\z/']])['revision'];
+        return $this->mutate($request,'edit_products',function(User $u)use($id,$revision){
+            $p=$this->locked($u,$id,$revision);
+            if($p->category_id!==null&&!Category::where('store_id',$u->store_id)->active()->whereKey($p->category_id)->exists())
+                throw new OrderException('Kategori produk tidak aktif.',409);
+            if($p->stock_mode==='variant'&&(!$p->track_stock||!$p->variants()->where('is_active',true)->exists()))
+                throw new OrderException('Alokasi varian perlu diperiksa.',409);
+            $p->update(['is_active'=>true]);$this->audit($u,$p,'activated');
+            return $this->project($p->fresh());
+        });
+    }
+
     private function fields(Request $request): array
     {
         return $request->validate([

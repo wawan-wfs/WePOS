@@ -55,6 +55,7 @@ Route::prefix('v1')->name('mobile.')->group(function () {
             Route::get('products',[CatalogAdminController::class,'index']);
             Route::post('products',[CatalogAdminController::class,'create']);
             Route::put('products/{id}',[CatalogAdminController::class,'update'])->whereNumber('id');
+            Route::post('products/{id}/activate',[CatalogAdminController::class,'activate'])->whereNumber('id');
             Route::post('products/{id}/archive',[CatalogAdminController::class,'archive'])->whereNumber('id');
         });
         Route::get('checkout-selection/{kind}',[CheckoutSelectionController::class,'index'])->middleware('throttle:60,1');

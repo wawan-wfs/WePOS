@@ -54,7 +54,7 @@ class PurchaseOrderItem extends Model
         parent::boot();
 
         static::saving(function ($item) {
-            if (!$item->isDirty('subtotal')) {
+            if (!$item->isDirty('subtotal') && (!$item->exists || $item->isDirty(['quantity','unit_price']))) {
                 $item->subtotal = $item->quantity * $item->unit_price;
             }
         });

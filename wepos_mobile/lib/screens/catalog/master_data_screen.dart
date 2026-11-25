@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../services/api_service.dart';
+import 'master_parent_picker.dart';
 
 class _Field {
   const _Field(this.key,this.label,{this.type='text',this.optional=false,this.initial='',this.choices=const []});
@@ -86,7 +87,7 @@ class _MasterDataScreenState extends State<MasterDataScreen>{
   }
   Future<void> _edit(Map<String,dynamic>? row)async{
     final kind=_kind;if(kind==null||!_valid||_busy)return;
-    final result=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>_Editor(module:_modules[kind]!,row:row));
+    final result=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>_Editor(module:_modules[kind]!,row:row,api:widget.api,origin:_origin,epoch:_epoch));
     if(!_valid||result==null||kind!=_kind)return;
     await _run(()async{await _request(row==null?'POST':'PUT',kind+(row==null?'':'/'+row['id'].toString()),data:result);await _fetch(_page);});
   }
@@ -142,7 +143,10 @@ class _MasterDataScreenState extends State<MasterDataScreen>{
   }
 }
 class _Editor extends StatefulWidget{
-  const _Editor({required this.module,required this.row});
+  const _Editor({required this.module,required this.row,required this.api,required this.origin,required this.epoch});
+  final ApiService api;
+  final Uri origin;
+  final int epoch;
   final _Module module;
   final Map<String,dynamic>? row;
   @override State<_Editor> createState()=>_EditorState();
@@ -151,6 +155,13 @@ class _EditorState extends State<_Editor>{
   final _form=GlobalKey<FormState>();
   final _fields=<String,TextEditingController>{};
   final _values=<String,dynamic>{};
+  final _parentNames=<String,String>{};
+  static const _parents={'parent_id':'categories','product_id':'products','modifier_id':'modifiers'};
+  Future<void> _pickParent(_Field f)async{
+    final row=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>MasterParentPicker(api:widget.api,origin:widget.origin,epoch:widget.epoch,kind:_parents[f.key]!,excludeId:f.key=='parent_id'?widget.row?['id'] as int?:null));
+    if(!mounted||row==null||widget.api.origin!=widget.origin||widget.api.sessionEpoch!=widget.epoch)return;
+    setState((){_fields[f.key]!.text=row['id'].toString();_parentNames[f.key]=row['name'].toString();});
+  }
   @override void initState(){super.initState();final data=widget.row?['fields'] as Map? ?? {};
     for(final f in widget.module.fields){final v=data[f.key];
       if(f.type=='bool'){_values[f.key]=v==null?f.initial=='true':v==true;}
@@ -178,8 +189,12 @@ class _EditorState extends State<_Editor>{
           decoration:InputDecoration(labelText:f.label),items:f.choices.map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),
           onChanged:widget.row!=null&&f.key=='status'?null:(v)=>setState(()=>_values[f.key]=v))
         else Padding(padding:const EdgeInsets.only(top:12),child:TextFormField(controller:_fields[f.key],
-          readOnly:widget.row!=null&&['product_id','modifier_id'].contains(f.key),
-          keyboardType:f.type=='int'?TextInputType.number:TextInputType.text,decoration:InputDecoration(labelText:f.label),
+          readOnly:_parents.containsKey(f.key),
+          keyboardType:f.type=='int'?TextInputType.number:TextInputType.text,decoration:InputDecoration(labelText:f.label,
+            helperText:_parentNames[f.key],suffixIcon:_parents.containsKey(f.key)?Row(mainAxisSize:MainAxisSize.min,children:[
+              if(f.optional)IconButton(onPressed:()=>setState((){_fields[f.key]!.clear();_parentNames.remove(f.key);}),icon:const Icon(Icons.clear)),
+              IconButton(onPressed:widget.row!=null&&['product_id','modifier_id'].contains(f.key)?null:()=>_pickParent(f),icon:const Icon(Icons.search)),
+            ]):null),
           validator:(v){final s=v?.trim()??'';if(s.isEmpty)return f.optional?null:'Wajib diisi';
             if(f.type=='int'&&(int.tryParse(s)==null||int.parse(s)<0))return 'Masukkan bilangan bulat nonnegatif';return null;})),
     ])))),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Batal')),
