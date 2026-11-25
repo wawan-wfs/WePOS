@@ -13,6 +13,9 @@ class User extends Authenticatable
 {
     use HasFactory, Notifiable, HasRoles;
 
+    // Bearer authentication is separate; web is the single RBAC namespace.
+    protected $guard_name = 'web';
+
     /**
      * The attributes that are mass assignable.
      *

@@ -50,7 +50,7 @@ class OrderService
         $optionIds = collect($items)->flatMap(fn ($i) => collect($i['modifiers'] ?? [])->pluck('modifier_option_id'))->unique()->values();
         $options = $optionIds->isEmpty()
             ? collect()
-            : ModifierOption::whereIn('id', $optionIds)->get()->keyBy('id');
+            : ModifierOption::whereIn('id', $optionIds)->when($lockPricing, fn ($q) => $q->orderBy('id')->lockForUpdate())->get()->keyBy('id');
 
         $lines = [];
         $subtotal = 0.0;
@@ -66,7 +66,8 @@ class OrderService
             $unitPrice = (float) $product->price;
 
             if (!empty($item['variant_id'])) {
-                $variant = ProductVariant::where('product_id', $product->id)->where('is_active', true)->find($item['variant_id']);
+                $variant = ProductVariant::where('product_id', $product->id)->where('is_active', true)
+                    ->when($lockPricing, fn ($q) => $q->lockForUpdate())->find($item['variant_id']);
                 if (!$variant) {
                     throw new OrderException("Varian untuk {$product->name} tidak valid.");
                 }
