@@ -93,7 +93,7 @@ class BackupService
                 'size' => (int) File::size($path),
                 'type' => str_contains($filename, 'pre-restore') ? 'pre-restore' : (str_contains($filename, 'auto') ? 'auto' : 'manual'),
                 'created_at' => $createdAt,
-                'status' => 'completed',
+                'status' => 'present_unverified',
             ];
         }
 

@@ -34,6 +34,7 @@ class BackupController extends Controller
             ],
             'supported' => $this->backups->supported(),
             'driver' => config('database.default'),
+            'restore_config_blocked' => (bool)config('mobile_checkout.enabled') || config('mobile_checkout.epoch') !== null,
         ]);
     }
 

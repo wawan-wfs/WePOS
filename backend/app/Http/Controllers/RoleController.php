@@ -17,7 +17,7 @@ class RoleController extends Controller
     {
         $roles = Role::where('guard_name', 'web')
             ->with('permissions:id,name')
-            ->withCount('users')
+            ->withCount(['users'=>fn($q)=>$q->where('store_id',$request->user()->store_id)])
             ->orderByRaw("CASE name WHEN 'owner' THEN 0 WHEN 'manager' THEN 1 WHEN 'cashier' THEN 2 ELSE 3 END")
             ->orderBy('name')
             ->get()
