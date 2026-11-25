@@ -42,4 +42,28 @@ class RestoreSnapshotGuardTest extends TestCase
             $this->assertFileDoesNotExist($path);
         }
     }
+
+    public function test_snapshot_cannot_erase_web_order_key_claim(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'wepos-web-key-');
+        try {
+            $current = new PDO('sqlite::memory:');
+            $candidate = new PDO('sqlite:'.$path);
+            $schema = 'CREATE TABLE pos_web_request_keys (request_key TEXT PRIMARY KEY,store_id INTEGER,user_id INTEGER,payload_hash TEXT,order_id INTEGER)';
+            foreach ([$current, $candidate] as $db) {
+                $db->exec($schema);
+                $db->exec("INSERT INTO pos_web_request_keys VALUES('web-key',1,2,'hash',3)");
+            }
+            $db = null;
+            RestoreSnapshotGuard::verify($current, $path);
+            $candidate->exec("UPDATE pos_web_request_keys SET payload_hash='different'");
+            $candidate = null;
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('Ledger kunci order web berbeda');
+            RestoreSnapshotGuard::verify($current, $path);
+        } finally {
+            $candidate = null;
+            @unlink($path);
+        }
+    }
 }

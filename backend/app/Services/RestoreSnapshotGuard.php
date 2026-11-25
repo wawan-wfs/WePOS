@@ -22,6 +22,8 @@ final class RestoreSnapshotGuard
             throw new RuntimeException('Integritas snapshot SQLite gagal.');
         }
 
+        self::verifyWebKeys($current, $candidate);
+
         $table = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mobile_checkout_receipts'";
         if (!$current->query($table)->fetchColumn()) {
             return; // Legacy database before checkout migration.
@@ -41,6 +43,33 @@ final class RestoreSnapshotGuard
                 (string) $old['order_id'] !== (string) $row['order_id'] ||
                 $old['receipt'] !== $row['receipt']) {
                 throw new RuntimeException('Bukti checkout snapshot berbeda atau hilang. Rekonsiliasi offline diperlukan.');
+            }
+        }
+        $rows->closeCursor();
+    }
+
+    private static function verifyWebKeys(PDO $current, PDO $candidate): void
+    {
+        $table = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pos_web_request_keys'";
+        if (!$current->query($table)->fetchColumn()) {
+            return;
+        }
+        $rows = $current->query('SELECT request_key,store_id,user_id,payload_hash,order_id FROM pos_web_request_keys');
+        $lookup = $candidate->query($table)->fetchColumn()
+            ? $candidate->prepare('SELECT store_id,user_id,payload_hash,order_id FROM pos_web_request_keys WHERE request_key=?')
+            : null;
+        while ($row = $rows->fetch(PDO::FETCH_ASSOC)) {
+            if (!$lookup || $row['order_id'] === null) {
+                throw new RuntimeException('Snapshot tidak mencakup ledger kunci order web.');
+            }
+            $lookup->execute([$row['request_key']]);
+            $saved = $lookup->fetch(PDO::FETCH_ASSOC);
+            $lookup->closeCursor();
+            if (!$saved || (string) $saved['store_id'] !== (string) $row['store_id'] ||
+                (string) $saved['user_id'] !== (string) $row['user_id'] ||
+                $saved['payload_hash'] !== $row['payload_hash'] ||
+                (string) $saved['order_id'] !== (string) $row['order_id']) {
+                throw new RuntimeException('Ledger kunci order web berbeda atau hilang. Rekonsiliasi offline diperlukan.');
             }
         }
         $rows->closeCursor();

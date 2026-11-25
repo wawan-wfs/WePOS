@@ -1,5 +1,12 @@
 # WePOS changelog
 
+## Phase 9 — 2026-11-25 (unverified integration candidate)
+- Align PR #4 ancestry with the exact two-file Phase 4 repair, preserving the Phase 8 tree at the merge commit; no merge to main or additional PR.
+- Introduce versioned web order intent fingerprint, global transaction-bound request-key claim, owner/payload binding, order link and rollback. Historical keys without fingerprint fail closed with a reconciliation message; no order is recreated.
+- Preserve web key claims on staged database restore in addition to mobile checkout receipts.
+- Add four framework regression cases (not executed) and a PHP contract test with 18 actual checks passing; verify both PHP blob hashes against repository.
+- Full Laravel, Flutter, HTTP concurrency, migrated target DB, device and package gates remain pending. Keep checkout disabled by default and workflow_dispatch only.
+
 ## Phase 8 — 2026-11-25 (acceptance candidate, not released)
 - Repair malformed UUID regex and duplicated source tail in Flutter checkout outbox on existing PRs #3/#4; canonical UUID v4 validation and one new Flutter test.
 - Add transactional daily global order sequence, preserving existing receipt numbers; serialize operator and shift checks, shared pricing and voucher reservation; conditional voucher release prevents negative counts.
