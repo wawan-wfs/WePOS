@@ -93,7 +93,7 @@ class ModifierController extends Controller
 
         DB::transaction(function()use($user,$modifier,$validated){
             $u=PosWriteGuard::operator($user);
-            abort_unless($u->checkPermissionTo('manage_categories','web'),403);
+            abort_unless($u->checkPermissionTo('edit_products','web'),403);
             $locked=Modifier::where('store_id',$u->store_id)->whereKey($modifier->id)->lockForUpdate()->firstOrFail();
             $ids=collect($validated['options'])->pluck('id')->filter()->map(fn($id)=>(int)$id)->values()->all();
             if($locked->options()->whereIn('id',$ids)->count()!==count($ids))
@@ -128,7 +128,7 @@ class ModifierController extends Controller
 
         DB::transaction(function()use($user,$modifier){
             $u=PosWriteGuard::operator($user);
-            abort_unless($u->checkPermissionTo('manage_categories','web'),403);
+            abort_unless($u->checkPermissionTo('edit_products','web'),403);
             $locked=Modifier::where('store_id',$u->store_id)->whereKey($modifier->id)->lockForUpdate()->firstOrFail();
             $locked->update(['is_active'=>false]);
         },3);
