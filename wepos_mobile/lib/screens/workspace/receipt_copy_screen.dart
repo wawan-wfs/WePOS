@@ -75,5 +75,5 @@ class _ReceiptCopyScreenState extends State<ReceiptCopyScreen>{
         await _fresh();if(_valid&&_text!=null){await Clipboard.setData(ClipboardData(text:_text!));_message='Salinan terbaru disalin.';}
       }),icon:const Icon(Icons.copy),label:const Text('Salin teks')),
       TextButton(onPressed:_busy?null:_load,child:const Text('Muat ulang')),
-    ])))));
+    ]))));
 }

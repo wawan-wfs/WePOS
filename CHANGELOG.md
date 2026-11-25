@@ -1,5 +1,14 @@
 # WePOS changelog
 
+## Phase 11 — integrated checkpoint 3
+- Recover the complete Batch 2 branch non-force; add base product mobile catalog create/edit/archive with scoped SKU/category checks and optimistic field fingerprint, searchable customers/tables, strict tenant identity.
+- Fix web initial stock double counting, foreign modifier association, stock-adjustment permission/transaction and stale stock opname checks.
+- Add bounded read-only catalog snapshots per authenticated scope, 24-hour expiry, logout eviction, no financial/customer cache, explicit checkout abandon and lock unresolved drafts even when build flag is off.
+- Add transaction-bound mobile operation ledger, terminal lookup/abandon, durable device journal and restore evidence guard; require request UUID for new operation writes.
+- Share purchase draft creation across web/mobile with global daily numbering, bounded totals and scoped active supplier/product validation, terminal PO states and supplier archival instead of cascading deletion.
+- Add fresh server receipt text, 32/48-column preview/copy and explicit Bluetooth send, remove location permission request for paired devices, mark web/mobile copies with status and no bank settlement assertion.
+- Local PHP 8.4.24: 36 direct checks and four file syntax checks passed; framework/device/runtime acceptance remains pending. No new PR, main merge, automatic workflow or deployment.
+
 ## Phase 11 — integrated checkpoint 2
 - Add separately gated mobile checkout v2 with variants, modifiers, vouchers, customer, order type, table validation and stable canonical intent. Retain v1 receipt compatibility, shared ledger and product-level stock policy.
 - Add stable draft request keys, shared outbox enqueue/terminal lookup, opt-in expanded cash terminal, pending recovery and draft locking. No automatic retry or external payment settlement.

@@ -84,6 +84,7 @@ jobs:
         php scripts/check-web-order-fingerprint.php
         php scripts/check-workspace-csv.php
         php scripts/check-expanded-checkout.php
+        php scripts/check-batch3-contracts.php
 
     - name: Run PHPUnit suite against isolated SQLite
       run: php artisan test

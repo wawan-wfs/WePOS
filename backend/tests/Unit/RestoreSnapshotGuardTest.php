@@ -66,4 +66,24 @@ class RestoreSnapshotGuardTest extends TestCase
             @unlink($path);
         }
     }
+
+    public function test_snapshot_cannot_erase_operation_receipt(): void
+    {
+        $path=tempnam(sys_get_temp_dir(),'wepos-operation-');
+        try{
+            $current=new PDO('sqlite::memory:');
+            $candidate=new PDO('sqlite:'.$path);
+            foreach([$current,$candidate] as $db){
+                $db->exec('CREATE TABLE mobile_operation_receipts (store_id INTEGER,user_id INTEGER,request_key TEXT,operation TEXT,payload_hash TEXT,receipt TEXT)');
+                $db->exec("INSERT INTO mobile_operation_receipts VALUES(1,2,'key','stock_count','hash','recorded')");
+            }
+            RestoreSnapshotGuard::verify($current,$path);
+            $candidate->exec("UPDATE mobile_operation_receipts SET receipt='different'");
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('Ledger operasi mobile berbeda');
+            RestoreSnapshotGuard::verify($current,$path);
+        }finally{
+            $db=null;$candidate=null;@unlink($path);
+        }
+    }
 }

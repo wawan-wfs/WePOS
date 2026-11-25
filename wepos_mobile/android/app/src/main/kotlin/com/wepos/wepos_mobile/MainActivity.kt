@@ -31,6 +31,7 @@ class MainActivity : FlutterActivity() {
         
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
+                "sdkInt" -> result.success(Build.VERSION.SDK_INT)
                 "scanDevices" -> {
                     scanDevices(result)
                 }
