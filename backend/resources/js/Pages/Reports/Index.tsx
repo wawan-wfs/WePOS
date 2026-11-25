@@ -143,6 +143,17 @@ export default function ReportsIndex({ stats, previous, topProducts, paymentBrea
             }
         >
             <Head title="Laporan" />
+            <Card className="mb-6"><CardBody>
+                <h2 className="text-lg font-semibold">Ringkasan bukti laporan</h2>
+                <p className="text-sm text-muted mt-1">Pendapatan mencakup order berstatus paid, bukan cancelled atau soft-deleted, berdasarkan tanggal order. Pembayaran adalah catatan internal, bukan settlement bank.</p>
+                <div className="grid sm:grid-cols-3 gap-4 mt-4">
+                    <div className="border rounded-xl p-4"><p className="text-xs text-muted">Pendapatan order</p><p className="text-xl font-semibold">{formatCurrency(stats.revenue)}</p></div>
+                    <div className="border rounded-xl p-4"><p className="text-xs text-muted">Pembayaran tercatat</p><p className="text-xl font-semibold">{formatCurrency(Object.values(paymentBreakdown).reduce((sum,v)=>sum+v,0))}</p></div>
+                    <div className="border rounded-xl p-4"><p className="text-xs text-muted">Selisih agregat</p><p className="text-xl font-semibold">{formatCurrency(stats.revenue-Object.values(paymentBreakdown).reduce((sum,v)=>sum+v,0))}</p></div>
+                </div>
+                <p className="text-xs text-muted mt-3">Selisih nol tidak membuktikan semua transaksi cocok. Snapshot laporan terdiri dari beberapa query, sehingga perubahan bersamaan dapat memengaruhi hasil.</p>
+                <a href="/operations/reconciliation" className="inline-block underline mt-3 text-sm">Buka rekonsiliasi terperinci</a>
+            </CardBody></Card>
 
             <Card className="mb-6">
                 <CardBody>

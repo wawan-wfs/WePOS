@@ -44,6 +44,12 @@ const PRIVILEGED = ['manage_users', 'manage_roles'];
 export default function RolesIndex({ roles, permissions, intent, editId, canGrantPrivileged }: RolesIndexProps) {
     const confirm = useConfirm();
     const [modalOpen, setModalOpen] = useState(false);
+    const [left,setLeft]=useState(roles[0]?.id??0);
+    const [right,setRight]=useState(roles[1]?.id??roles[0]?.id??0);
+    const [differences,setDifferences]=useState(true);
+    const [permissionSearch,setPermissionSearch]=useState('');
+    const a=roles.find(r=>r.id===left), b=roles.find(r=>r.id===right);
+    const comparison=permissions.filter(p=>(!differences||a?.permissions.includes(p)!==b?.permissions.includes(p))&&p.toLowerCase().includes(permissionSearch.toLowerCase()));
     const [editing, setEditing] = useState<Role | null>(null);
     const form = useForm({ name: '', permissions: [] as string[] });
 
@@ -112,6 +118,20 @@ export default function RolesIndex({ roles, permissions, intent, editId, canGran
             }
         >
             <Head title="Peran & izin" />
+            <Card><CardBody>
+                <h2 className="text-lg font-semibold">Pembanding izin peran</h2>
+                <p className="text-sm text-muted mt-1">Bandingkan izin yang tercatat pada dua definisi role. Jumlah pengguna pada kartu adalah cakupan toko ini. Definisi role tetap global; izin langsung per akun tidak termasuk.</p>
+                <div className="grid sm:grid-cols-2 gap-3 mt-4">
+                    <label>Peran A<select className="w-full border rounded-xl p-3 bg-transparent" value={left} onChange={e=>setLeft(Number(e.target.value))}>{roles.map(r=><option key={r.id} value={r.id}>{labelOf(r.name)}</option>)}</select></label>
+                    <label>Peran B<select className="w-full border rounded-xl p-3 bg-transparent" value={right} onChange={e=>setRight(Number(e.target.value))}>{roles.map(r=><option key={r.id} value={r.id}>{labelOf(r.name)}</option>)}</select></label>
+                </div>
+                <div className="flex flex-wrap items-center gap-4 my-4"><label className="flex items-center gap-2"><input type="checkbox" checked={differences} onChange={e=>setDifferences(e.target.checked)}/>Hanya perbedaan</label>
+                    <input aria-label="Cari kode izin" className="rounded-xl border p-2 bg-transparent" placeholder="Cari kode izin" value={permissionSearch} onChange={e=>setPermissionSearch(e.target.value)}/></div>
+                <div className="overflow-auto max-h-96" tabIndex={0} aria-label="Matriks perbandingan izin"><table className="w-full text-sm text-left"><thead><tr><th scope="col" className="p-2">Izin</th><th scope="col" className="p-2">{a?labelOf(a.name):'—'}</th><th scope="col" className="p-2">{b?labelOf(b.name):'—'}</th></tr></thead>
+                    <tbody>{comparison.map(p=><tr key={p} className="border-t"><td className="p-2 break-all">{p}</td><td className="p-2">{a?.permissions.includes(p)?'Ada':'Tidak'}</td><td className="p-2">{b?.permissions.includes(p)?'Ada':'Tidak'}</td></tr>)}</tbody></table>
+                    {!comparison.length&&<p className="p-4 text-muted">Tidak ada izin yang sesuai filter.</p>}
+                </div>
+            </CardBody></Card>
 
             <Stagger className="grid grid-cols-1 md:grid-cols-2 gap-5" variant="scale" step={50}>
                 {roles.map((r) => {
@@ -127,7 +147,7 @@ export default function RolesIndex({ roles, permissions, intent, editId, canGran
                                     <div style={{ flex: 1, minWidth: 0 }}>
                                         <h3>{labelOf(r.name)}</h3>
                                         <small>
-                                            <Users size={12} /> {r.users_count} pengguna
+                                            <Users size={12} /> {r.users_count} pengguna toko
                                         </small>
                                     </div>
                                     {r.system && <Badge variant="neutral">Bawaan</Badge>}

@@ -35,6 +35,7 @@ export default function SuppliersIndex({ suppliers, stats }: SuppliersIndexProps
     const confirm = useConfirm();
     const [search, setSearch] = useState('');
     const [filter, setFilter] = useState('');
+    const [onlyOpen,setOnlyOpen]=useState(false);
     const [modalOpen, setModalOpen] = useState(false);
     const [editing, setEditing] = useState<Supplier | null>(null);
     const form = useForm({ name: '', contact_person: '', phone: '', email: '', address: '', category: '', status: 'active' });
@@ -44,12 +45,13 @@ export default function SuppliersIndex({ suppliers, stats }: SuppliersIndexProps
     const visible = useMemo(() => {
         const q = search.trim().toLowerCase();
         return suppliers.filter((s) => {
+            if(onlyOpen&&s.open_po_count<=0)return false;
             if (filter === 'active' && s.status !== 'active') return false;
             if (filter === 'inactive' && s.status === 'active') return false;
             if (filter.startsWith('cat:') && s.category !== filter.slice(4)) return false;
-            return !q || [s.name, s.contact_person, s.phone, s.category ?? ''].some((v) => v.toLowerCase().includes(q));
+            return !q || [s.name, s.contact_person, s.phone, s.category ?? ''].some((v) => (v??'').toLowerCase().includes(q));
         });
-    }, [suppliers, search, filter]);
+    }, [suppliers, search, filter, onlyOpen]);
 
     const openCreate = () => {
         setEditing(null);
@@ -113,6 +115,10 @@ export default function SuppliersIndex({ suppliers, stats }: SuppliersIndexProps
             }
         >
             <Head title="Supplier" />
+            <section className="rounded-2xl border p-4 mb-4 flex flex-wrap justify-between items-center gap-3" style={{borderColor:'var(--border-primary)'}}>
+                <div><h2 className="font-semibold">Fokus pemasok</h2><p className="text-sm text-muted">Tampilkan pemasok dengan PO terbuka untuk tindak lanjut penerimaan.</p></div>
+                <label className="flex items-center gap-2"><input type="checkbox" checked={onlyOpen} onChange={e=>setOnlyOpen(e.target.checked)}/>Hanya PO terbuka</label>
+            </section>
 
             <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
                 <StatCard label="Supplier" count={stats.total_suppliers} icon={<Building2 size={22} />} iconColor="primary" hint={`${stats.active_suppliers} aktif`} />

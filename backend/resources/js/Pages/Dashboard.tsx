@@ -128,6 +128,19 @@ export default function Dashboard({ stats, previous, weekly, hourly, live, payme
             }
         >
             <Head title="Dashboard" />
+            <section className="border rounded-2xl p-5 mb-6" style={{background:'var(--bg-secondary)',borderColor:'var(--border-primary)'}}>
+                <div className="flex flex-wrap justify-between items-start gap-3"><div><h2 className="text-lg font-semibold">Kendali operasional hari ini</h2><p className="text-sm text-muted">Pilih pekerjaan berdasarkan data terakhir saat halaman dimuat, bukan status perangkat real-time.</p></div><Link href="/operations" className="text-sm underline">Workspace</Link></div>
+                <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-4">
+                    {[
+                        {title:'Order belum dibayar',value:live.unpaid_orders,href:'/orders',permission:'view_orders'},
+                        {title:'Antrean dapur',value:live.kitchen_queue,href:'/kitchen',permission:'access_pos'},
+                        {title:'Stok rendah',value:live.low_stock,href:'/warehouse-control',permission:'view_inventory'},
+                        {title:'Notifikasi',value:live.unread_notifications,href:'/notifications',permission:undefined},
+                    ].filter(item=>can(permissions,item.permission)).map(item=><Link href={item.href} key={item.href} className="block border rounded-xl p-4">
+                        <p className="text-sm text-muted">{item.title}</p><div className="flex justify-between items-center mt-2"><strong className="text-2xl tabular-nums">{item.value}</strong><ArrowRight size={18}/></div>
+                    </Link>)}
+                </div>
+            </section>
 
             {/* KPI row */}
             <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
