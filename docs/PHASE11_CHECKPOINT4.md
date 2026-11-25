@@ -9,11 +9,11 @@ Baseline 12553f57a37bdde476dfd15412cd8ed9adf6ecf9, existing PR #4. Phase 3 lates
 - Restore guard additionally compares variant-mode products and immutable variant ledger rows, not proof of exclusive maintenance or full reconciliation.
 
 ## Executed evidence
-PHP 8.4.24, 26 direct checks passed and 3 PHP syntax checks passed. Python 3.13.5, 100/100 cross-journal races, scope separation and retained terminal rows on reopen in a simplified SQLite model (not Flutter or Laravel). Exact Git blob IDs of local test sources:
+PHP 8.4.24, 26 direct checks passed and 3 PHP syntax checks passed. Python 3.13.5, 100/100 cross-journal races, scope separation and retained terminal rows on reopen in a simplified SQLite model (not Flutter or Laravel), rerun with ResourceWarning treated as error. Exact Git blob IDs of local test sources:
 - MasterDataRevision.php 63e587b11d89168809ebf86adec7cce6185c7524
 - StockArithmetic.php 72dde15ea204e4c4aa6ae799647451b265788ac9
 - check-batch4-contracts.php 80f3eb2f2aed8f8f80bc2e6bb3325568435230b4
-- check-unified-journal-model.py 4975fa8114eac00a5618f8d4e8ae503f03eb891e
+- check-unified-journal-model.py f430b55747d959fa51bb32da5e2ec1c004eab708
 Five additional Laravel feature tests authored, not run. Local Composer, Flutter/Dart and PDO SQLite unavailable, no workflow dispatch action in connector. No APK, package, screenshots, benchmark or production DB tests. Previous cumulative acceptance 4/12 (33.3%), unchanged; not percent complete.
 
 ## Acceptance
