@@ -87,6 +87,7 @@ jobs:
         php scripts/check-batch3-contracts.php
         php scripts/check-batch4-contracts.php
         php scripts/check-batch5-contracts.php
+        python3 -W error::ResourceWarning scripts/check-recovery-history-sql.py
         python3 -W error::ResourceWarning scripts/check-unified-journal-model.py
 
     - name: Run PHPUnit suite against isolated SQLite

@@ -1,5 +1,13 @@
 # WePOS changelog
 
+## Phase 11 — integrated checkpoint 5
+- Add exact minor-unit PO calculation, composite product/variant lines, gated variant purchasing and receipt allocation with latest unit cost on variant and ledger; preserve exact subtotal after receipt.
+- Add explicit opening allocation for existing positive stock with reconciled non-sale/non-PO ledger only. Preview and bind source ledger ID, hash, balance and physical allocation; preserve opening evidence through backup restore.
+- Add mobile product reactivation, searchable master parent selector and modifier attachment editor with pagination/revision; archive legacy web modifier groups and removed options instead of deleting them.
+- Add variant estimated latest-cost valuation and bounded CSV, label legacy inventory valuation separately, preserve unknown costs.
+- Add unified mobile recovery center accessible with build pilot disabled; scope history, fetch terminal receipts without replay or automatic mutation, avoid reading retained legacy journal once v2 is installed.
+- Local PHP 38/38 checks, four syntax checks, and 6/6 extracted SQL fixture checks passed. Four Laravel and four Flutter tests authored, not executed. No new PR, merge, auto workflow, deployment or phase bump.
+
 ## Phase 11 — integrated checkpoint 4
 - Upgrade the two local financial journals to one SQLite database with a transactional cross-operation pending guard; import old operation journal without deleting evidence.
 - Add seven scoped master data resources with field allowlists, role checks, revision conflicts, reversible archival, hierarchy validation and modifier attachment API; connect dedicated mobile resource editors.
