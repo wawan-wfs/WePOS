@@ -105,6 +105,7 @@ export default function Dashboard({ stats, previous, weekly, hourly, live, payme
                     subtitle={`Ringkasan bisnis hari ini — ${today.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}`}
                     actions={
                         <>
+                            <Link href="/operations"><Button leftIcon={<ClipboardCheck size={18}/>}>Workspace</Button></Link>
                             {live.shift ? (
                                 <Link href="/shifts" className="shift-pill is-open" title="Shift aktif">
                                     <span className="status-dot live" />

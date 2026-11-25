@@ -65,6 +65,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
     Route::get('/operations', [OperationsWorkspaceController::class, 'index'])->name('operations.index');
+    Route::get('/operations/export', [OperationsWorkspaceController::class, 'export'])->middleware('throttle:20,1')->name('operations.export');
 
     // Notifications - accessible by all
     Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');

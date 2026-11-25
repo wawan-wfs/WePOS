@@ -82,6 +82,7 @@ jobs:
         python3 scripts/test-checkout-response-loss.py
         python3 -W error::ResourceWarning scripts/check-transaction-guards.py
         php scripts/check-web-order-fingerprint.php
+        php scripts/check-workspace-csv.php
 
     - name: Run PHPUnit suite against isolated SQLite
       run: php artisan test

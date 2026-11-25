@@ -19,7 +19,7 @@ export default function Operations({modules,result,query}: {modules:string[];res
     return <AuthenticatedLayout title="Workspace Operasional">
         <Head title="Workspace Operasional"/>
         <div className="space-y-5" aria-busy={busy}>
-            <section className="rounded-2xl border p-6" style={{background:'var(--bg-secondary)',borderColor:'var(--border-color)'}}>
+            <section className="rounded-2xl border p-6" style={{background:'var(--bg-secondary)',borderColor:'var(--border-primary)'}}>
                 <p className="text-xs font-semibold uppercase tracking-widest text-muted">WePOS / Operations</p>
                 <h2 className="text-2xl font-bold mt-2">Pusat kendali toko</h2>
                 <p className="text-sm text-muted mt-1">Data aktual berdasarkan izin akun. Perubahan transaksi dilakukan melalui modul asli.</p>
@@ -29,11 +29,11 @@ export default function Operations({modules,result,query}: {modules:string[];res
                         onClick={()=>{setSearch('');visit(m,1,'')}}>{titles[m]??m}</button>)}
                 </div>
             </section>
-            {result ? <section className="rounded-2xl border overflow-hidden" style={{borderColor:'var(--border-color)'}}>
+            {result ? <section className="rounded-2xl border overflow-hidden" style={{borderColor:'var(--border-primary)'}}>
                 <div className="flex flex-wrap items-center justify-between gap-3 p-5">
                     <div><h3 className="text-lg font-semibold">{titles[result.module]}</h3>
                     <p className="text-sm text-muted">{result.meta.total} catatan • {new Date(result.as_of).toLocaleString('id-ID')}</p></div>
-                    <Link href={links[result.module]} className="text-sm underline">Buka modul asli</Link>
+                    <div className="flex flex-wrap gap-3"><a className="text-sm underline" href={'/operations/export?'+new URLSearchParams({module:result.module,page:String(result.meta.current_page),q:query}).toString()}>CSV halaman ini</a><Link href={links[result.module]} className="text-sm underline">Buka modul asli</Link></div>
                 </div>
                 <form className="flex gap-2 px-5 pb-4" onSubmit={e=>{e.preventDefault();visit(result.module,1)}}>
                     <input className="min-w-0 flex-1 rounded-lg border px-3 py-2 bg-transparent" aria-label="Cari catatan"
