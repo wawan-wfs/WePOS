@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../models/user.dart';
 import '../../services/api_service.dart';
+import '../../services/checkout_outbox.dart';
 import 'sale_planner_screen.dart';
 import 'operations_actions_screen.dart';
 
@@ -120,7 +121,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           const SizedBox(height:12),
           if(const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT'))
             OutlinedButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(
-              builder:(_)=>OperationsActionsScreen(api:widget.api))),
+              builder:(_)=>OperationsActionsScreen(api:widget.api,scope:CheckoutScope(_origin,widget.user.storeId,widget.user.id)))),
               icon:const Icon(Icons.rule_folder_outlined),label:const Text('Operasi pilot')),
           if(_canPlan)FilledButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(
             builder:(_)=>SalePlannerScreen(api:widget.api,user:widget.user,canDiscount:_canDiscount))),

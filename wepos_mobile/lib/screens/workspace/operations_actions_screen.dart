@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import '../../services/api_service.dart';
+import '../../services/checkout_outbox.dart';
+import '../../services/operation_journal.dart';
 
 /// Explicit online operator tools. A failed response is never an instruction to repeat cash handling.
 class OperationsActionsScreen extends StatefulWidget {
-  const OperationsActionsScreen({super.key,required this.api});
+  const OperationsActionsScreen({super.key,required this.api,required this.scope});
   final ApiService api;
+  final CheckoutScope scope;
   @override
   State<OperationsActionsScreen> createState()=>_OperationsActionsScreenState();
 }
@@ -15,7 +18,9 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
   Map<String,dynamic> _caps={};
   String? _action,_message;
   bool _busy=false,_uncertain=false;
-  Map<String,dynamic>? _result;
+  Map<String,dynamic>? _result,_pending;
+  final _journal=OperationJournal.instance;
+  static const _operations={'open':'shift_open','close':'shift_close','refund':'cash_refund','stock':'stock_count','receive':'purchase_receive'};
   final _stock=<Map<String,int>>[];
   bool get _valid=>mounted&&widget.api.origin==_origin&&widget.api.sessionEpoch==_session;
   @override
@@ -36,6 +41,8 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
     if(_busy||!_valid)return;
     setState((){_busy=true;_caps={};_message=null;});
     try{
+      _pending=await _journal.pending(widget.scope);
+      _uncertain=_pending!=null;
       final data=await _request('GET','/operations/capabilities');
       if(!_valid)return;
       _caps=Map<String,dynamic>.from(data as Map);
@@ -93,14 +100,48 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
     if(yes!=true||!_valid)return;
     setState((){_busy=true;_message=null;_result=null;});
     try{
+      _pending=await _journal.enqueue(widget.scope,_operations[action]!,epoch);
+      _uncertain=true;
+      if(!_valid)return;
+      data['request_key']=_pending!['request_key'];
       final raw=await _request('POST',path,data:data);
       if(!_valid)return;
-      _result=Map<String,dynamic>.from(raw as Map);
+      await _accept(raw['receipt'] as Map);
+      if(!_valid)return;
       _id.clear();_amount.clear();_expected.clear();_reason.clear();_stock.clear();
       _message='Server mengonfirmasi perubahan. Periksa catatan operasional.';
     }catch(_){
-      if(_valid){_uncertain=true;_message='Hasil tidak terkonfirmasi. Jangan ulangi kas atau perubahan stok. Periksa workspace dan ledger dahulu.';}
+      if(_valid){_uncertain=true;_message='Hasil tidak terkonfirmasi. Jangan ulangi kas atau perubahan stok. Periksa bukti operasi.';}
     }finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _accept(Map receipt)async{
+    final p=_pending!;
+    await _journal.confirm(widget.scope,p,receipt);
+    if(!_valid)return;
+    _result=Map<String,dynamic>.from(receipt);
+    _pending=null;_uncertain=false;
+  }
+  Future<void> _recover({bool abandon=false})async{
+    if(_pending==null||_busy||!_valid)return;
+    if(abandon){
+      if(_pending!['epoch']!=_caps['epoch'])return;
+      final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('Tutup kunci operasi?'),
+        content:const Text('Rekonsiliasi kas, stok dan catatan fisik dahulu. Jika operasi telah tercatat, bukti lama dikembalikan. Jika belum, kunci ditutup.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Batal')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Sudah direkonsiliasi'))]));
+      if(yes!=true||!_valid)return;
+    }
+    setState((){_busy=true;_message=null;});
+    try{
+      final path='/operations/receipts/'+_pending!['request_key'].toString();
+      final raw=abandon?await _request('POST',path+'/abandon',
+        data:{'epoch':_pending!['epoch'],'confirm_no_action':true}):await _request('GET',path);
+      if(!_valid)return;
+      await _accept(raw as Map);
+      _message='Hasil terminal terkonfirmasi; periksa ledger dan kondisi fisik.';
+    }catch(_){if(_valid)_message='Hasil belum dapat dikonfirmasi. Jangan ulangi tindakan fisik.';}
+    finally{if(mounted)setState(()=>_busy=false);}
   }
   @override
   Widget build(BuildContext context){
@@ -112,7 +153,14 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
       const Text('Online saja. Semua tindakan dibatasi izin server. Tidak ada penyelesaian pembayaran non-tunai.'),
       if(_busy)const LinearProgressIndicator(),
       if(_message!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Text(_message!))),
-      if(_uncertain)const Text('Keluar dari layar ini dan rekonsiliasi catatan sebelum memulai tindakan berikutnya.'),
+      if(_uncertain)const Text('Tindakan baru dikunci sampai hasil sebelumnya diperiksa.'),
+      if(_pending!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
+        Text('Operasi tertunda: '+_pending!['operation'].toString()),
+        SelectableText(_pending!['request_key'].toString()),
+        OutlinedButton(onPressed:_busy?null:()=>_recover(),child:const Text('Periksa bukti server')),
+        OutlinedButton(onPressed:_busy||_pending!['epoch']!=_caps['epoch']?null:()=>_recover(abandon:true),
+          child:const Text('Rekonsiliasi dan tutup kunci')),
+      ]))),
       if(_actions.isEmpty)const Text('Tidak ada tindakan yang diaktifkan untuk akun ini.'),
       if(_actions.isNotEmpty)DropdownButtonFormField<String>(key:ValueKey(_action),initialValue:_action,
         decoration:const InputDecoration(labelText:'Tindakan'),
