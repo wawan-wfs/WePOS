@@ -113,7 +113,7 @@ final class RestoreSnapshotGuard
             if($balance===false||!$allocated||(int)$balance!==(int)$allocated[0]||(int)$allocated[1]<0)
                 throw new RuntimeException('Saldo stok varian snapshot tidak konsisten.');
         }
-        $fields='store_id,product_id,variant_id,type,quantity,quantity_before,quantity_after,variant_quantity_before,variant_quantity_after,variant_stock_revision,reference_type,reference_id';
+        $fields='store_id,product_id,variant_id,user_id,type,quantity,quantity_before,quantity_after,variant_quantity_before,variant_quantity_after,variant_stock_revision,unit_cost,reference_type,reference_id';
         $rows=$current->query("SELECT id,$fields FROM stock_ledgers WHERE variant_stock_revision IS NOT NULL");
         $lookup=$candidate->prepare("SELECT id,$fields FROM stock_ledgers WHERE id=?");
         while($row=$rows->fetch(PDO::FETCH_ASSOC)){

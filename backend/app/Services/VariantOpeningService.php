@@ -15,8 +15,8 @@ final class VariantOpeningService
             !$p->track_stock||!$p->is_active||(int)$p->stock_quantity!==(int)$input['expected_stock']||
             OrderItem::where('product_id',$p->id)->exists()||PurchaseOrderItem::where('product_id',$p->id)->exists())
             throw new OrderException('Produk tidak memenuhi syarat migrasi stok.',409);
-        $variants=$p->variants()->orderBy('id')->lockForUpdate()->get();
-        if($variants->contains(fn($v)=>$v->stock_quantity!=0||$v->stock_revision!=0))
+        $variants=$p->variants()->orderBy('id')->limit(501)->lockForUpdate()->get();
+        if($variants->count()>500||$variants->contains(fn($v)=>$v->stock_quantity!=0||$v->stock_revision!=0))
             throw new OrderException('Saldo atau revisi varian lama tidak nol.',409);
         $rows=StockLedger::where('store_id',$u->store_id)->where('product_id',$p->id)->orderBy('id')->limit(10001)->lockForUpdate()->get();
         if($rows->count()>10000||$rows->isEmpty()||(int)$rows->last()->id!==(int)$input['expected_ledger_id']||

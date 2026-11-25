@@ -20,7 +20,7 @@ class ModifierController extends Controller
         $user = $request->user();
 
         $modifiers = Modifier::where('store_id', $user->store_id)
-            ->with('options')
+            ->with(['options'=>fn($q)=>$q->where('is_active',true)])
             ->withCount('products')
             ->orderBy('name')
             ->get();
