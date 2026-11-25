@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../../services/api_service.dart';
 import '../../services/checkout_outbox.dart';
 import '../../services/sale_draft.dart';
+import 'scoped_picker.dart';
 
 /// Separate opt-in cash terminal. Uses the same durable outbox as the v1 pilot.
 class ExpandedCashScreen extends StatefulWidget {
@@ -52,8 +53,8 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
     final shift=await _request('GET','/shift/current') as Map;
     if(!_valid)return;
     _epoch=cap['epoch'] as String?;
-    _legacyEnabled=cap['checkout_enabled']==true&&_epoch!=null;
-    _enabled=_legacyEnabled&&cap['expanded_checkout_enabled']==true;
+    _legacyEnabled=const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT')&&cap['checkout_enabled']==true&&_epoch!=null;
+    _enabled=const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT')&&_legacyEnabled&&cap['expanded_checkout_enabled']==true;
     _shift=shift['shift']?['id'] as int?;
   }
   Map<String,dynamic> _cart(){
@@ -62,6 +63,16 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
     if(raw.isNotEmpty&&(customer==null||customer<=0))throw const FormatException('Invalid customer');
     return {...widget.draft.toJson(),'contract_version':2,'epoch':_epoch,'shift_id':_shift,
       'order_type':_type,'table_number':_type=='dine_in'?_table.text.trim():null,'customer_id':customer};
+  }
+  String? _customerLabel;
+  Future<void> _pick(String kind)async{
+    final selected=await Navigator.of(context).push<Map<String,dynamic>>(MaterialPageRoute(builder:(_)=>ScopedPicker(
+      api:widget.api,origin:widget.scope.origin,epoch:_session,kind:kind,title:kind=='tables'?'Pilih meja':'Pilih pelanggan')));
+    if(!_valid||selected==null)return;
+    setState((){_quote=null;
+      if(kind=='tables'){_table.text=selected['name'].toString();}
+      else{_customer.text=selected['id'].toString();_customerLabel=selected['name'].toString();}
+    });
   }
   Future<void> _price()=>_run(()async{
     _quote=null;
@@ -137,10 +148,13 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
           DropdownMenuItem(value:'dine_in',child:Text('Dine-in')),
           DropdownMenuItem(value:'delivery',child:Text('Delivery')),
         ],onChanged:editable?(v)=>setState((){_type=v!;_quote=null;}):null),
-        if(_type=='dine_in')TextField(controller:_table,enabled:editable,maxLength:50,
-          onChanged:(_)=>setState(()=>_quote=null),decoration:const InputDecoration(labelText:'Nama meja aktif')),
-        TextField(controller:_customer,enabled:editable,keyboardType:TextInputType.number,
-          onChanged:(_)=>setState(()=>_quote=null),decoration:const InputDecoration(labelText:'ID pelanggan (opsional)')),
+        if(_type=='dine_in')Card(child:ListTile(title:Text(_table.text.isEmpty?'Pilih meja tersedia':_table.text),
+          trailing:const Icon(Icons.chevron_right),onTap:editable?()=>_pick('tables'):null)),
+        Card(child:ListTile(title:Text(_customerLabel??'Pelanggan umum / walk-in'),
+          subtitle:const Text('Pilih pelanggan (opsional)'),
+          onTap:editable?()=>_pick('customers'):null,
+          trailing:IconButton(tooltip:'Hapus pelanggan',onPressed:editable?()=>setState((){
+            _customer.clear();_customerLabel=null;_quote=null;}):null,icon:const Icon(Icons.clear)))),
         FilledButton(onPressed:editable?_price:null,child:const Text('Hitung ulang dari server')),
         if(_quote!=null)...[
           Text('Total '+_money.format(_quote!['total']),style:Theme.of(context).textTheme.headlineMedium),
