@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
+use App\Services\OrderException;
 
 class PurchaseOrder extends Model
 {
@@ -90,35 +92,47 @@ class PurchaseOrder extends Model
      * refreshes the product's latest cost price and the supplier stats.
      * Idempotent — receiving twice does nothing.
      */
-    public function markReceived(?int $userId = null): void
+    public function markReceived(?int $userId = null): bool
     {
-        if ($this->status === 'received') {
-            return;
-        }
-
-        \DB::transaction(function () use ($userId) {
-            $this->update([
-                'status' => 'received',
-                'received_date' => now(),
-            ]);
-
-            foreach ($this->items()->with('product')->get() as $item) {
-                $remaining = max(0, (int) $item->quantity - (int) $item->received_quantity);
-                $product = $item->product;
-
-                if ($product && $remaining > 0) {
-                    if ($product->track_stock) {
-                        $product->adjustStock($remaining, 'in', "Penerimaan {$this->po_number}", $userId ?? $this->user_id, 'purchase_order', $this->id);
-                    }
-                    if ((float) $item->unit_price > 0) {
-                        $product->update(['cost_price' => $item->unit_price]);
-                    }
+        return DB::transaction(function () use ($userId) {
+            // Claim with a single conditional write, not a stale Eloquent status.
+            $changed = self::whereKey($this->id)->where('store_id', $this->store_id)
+                ->whereIn('status', ['pending', 'ordered', 'partial'])
+                ->update(['status'=>'received','received_date'=>now()]);
+            $current = self::whereKey($this->id)->where('store_id', $this->store_id)->lockForUpdate()->firstOrFail();
+            if (!$changed) {
+                if ($current->status === 'received') {
+                    $this->refresh();
+                    return false;
                 }
-
-                $item->update(['received_quantity' => $item->quantity]);
+                throw new OrderException('PO tidak dapat diterima pada status saat ini.',409);
             }
-
-            $this->supplier?->updateStats();
-        });
+            $items = $current->items()->orderBy('product_id')->orderBy('id')->lockForUpdate()->get();
+            $supplier = Supplier::where('store_id',$current->store_id)->whereKey($current->supplier_id)->lockForUpdate()->first();
+            if (!$supplier || $items->isEmpty()) {
+                throw new OrderException('Supplier atau isi PO tidak valid.',409);
+            }
+            foreach ($items as $item) {
+                $product = Product::where('store_id',$current->store_id)->whereKey($item->product_id)->lockForUpdate()->first();
+                if (!$product || $item->quantity < 1 || $item->received_quantity < 0 ||
+                    $item->received_quantity > $item->quantity) {
+                    throw new OrderException('Produk atau kuantitas PO tidak konsisten.',409);
+                }
+                $remaining = (int)$item->quantity - (int)$item->received_quantity;
+                if ($remaining > 0) {
+                    if ($product->track_stock) {
+                        $product->adjustStock($remaining,'in',"Penerimaan {$current->po_number}",
+                            $userId ?? $current->user_id,'purchase_order',$current->id);
+                    }
+                    if ((float)$item->unit_price > 0) {
+                        $product->update(['cost_price'=>$item->unit_price]);
+                    }
+                    $item->update(['received_quantity'=>$item->quantity]);
+                }
+            }
+            $supplier->updateStats();
+            $this->refresh();
+            return true;
+        },3);
     }
 }

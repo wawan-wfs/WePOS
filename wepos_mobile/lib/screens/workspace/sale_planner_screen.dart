@@ -69,6 +69,13 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
     if(!_valid||line==null)return;
     await _save(SaleDraft(items:[..._draft.items,line],voucherId:_draft.voucherId));
   });
+  Future<void> _changeQuantity(int index,int delta)=>_run(()async{
+    final next=List<Map<String,dynamic>>.of(_draft.items);
+    final qty=(next[index]['quantity'] as int)+delta;
+    if(qty<1||qty>999)return;
+    next[index]={...next[index],'quantity':qty};
+    await _save(SaleDraft(items:next,voucherId:_draft.voucherId));
+  });
   Future<void> _quoteCart()=>_run(()async{
     _quote=null;
     final r=await _request('POST','/workspace/quote',data:_draft.toJson());
@@ -107,11 +114,14 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
         for(var i=0;i<_draft.items.length;i++)ListTile(
           title:Text('Produk #'+_draft.items[i]['product_id'].toString()+' × '+_draft.items[i]['quantity'].toString()),
           subtitle:Text('Varian: '+(_draft.items[i]['variant_id']??'dasar').toString()+' • '+(_draft.items[i]['modifiers'] as List).length.toString()+' opsi'),
-          trailing:IconButton(tooltip:'Hapus baris',icon:const Icon(Icons.delete_outline),
+          trailing:Row(mainAxisSize:MainAxisSize.min,children:[
+            IconButton(tooltip:'Kurangi jumlah',icon:const Icon(Icons.remove),onPressed:editable?()=>_changeQuantity(i,-1):null),
+            IconButton(tooltip:'Tambah jumlah',icon:const Icon(Icons.add),onPressed:editable?()=>_changeQuantity(i,1):null),
+            IconButton(tooltip:'Hapus baris',icon:const Icon(Icons.delete_outline),
             onPressed:editable?(){
               final next=List<Map<String,dynamic>>.of(_draft.items)..removeAt(i);
               _run(()=>_save(SaleDraft(items:next,voucherId:_draft.voucherId)));
-            }:null)),
+            }:null),])),
         if(widget.canDiscount)DropdownButtonFormField<int>(
           key:ValueKey(_draft.voucherId),
           initialValue:voucherIds.contains(_draft.voucherId)?_draft.voucherId:null,

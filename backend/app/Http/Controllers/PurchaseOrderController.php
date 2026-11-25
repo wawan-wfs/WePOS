@@ -7,6 +7,7 @@ use App\Models\PurchaseOrderItem;
 use App\Models\Supplier;
 use App\Models\Product;
 use App\Services\ActivityLogger;
+use App\Services\OrderException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -168,7 +169,11 @@ class PurchaseOrderController extends Controller
             return $this->receive($request, $po);
         }
 
-        $po->update(['status' => $validated['status']]);
+        $changed = PurchaseOrder::whereKey($po->id)->where('store_id',$request->user()->store_id)
+            ->where('status','!=','received')->update(['status'=>$validated['status']]);
+        if (!$changed && $po->fresh()?->status === 'received') {
+            return back()->with('error','PO sudah diterima; status tidak dapat diubah.');
+        }
 
         ActivityLogger::log('purchase', 'status', "PO {$po->po_number} → {$validated['status']}", $po, [], $request->user());
 
@@ -186,9 +191,21 @@ class PurchaseOrderController extends Controller
             return back()->with('error', 'PO yang dibatalkan tidak bisa diterima.');
         }
 
-        $po->markReceived($request->user()->id);
-
-        ActivityLogger::log('purchase', 'received', "Penerimaan PO {$po->po_number}", $po, ['total' => (float) $po->total], $request->user());
+        try {
+            $received = DB::transaction(function () use ($request,$po) {
+                if (!$po->markReceived($request->user()->id)) {
+                    return false;
+                }
+                ActivityLogger::log('purchase','received',"Penerimaan PO {$po->po_number}",$po,
+                    ['total'=>(float)$po->total],$request->user());
+                return true;
+            },3);
+            if (!$received) {
+                return back()->with('error','PO ini sudah diterima sebelumnya.');
+            }
+        } catch (OrderException $e) {
+            return back()->with('error',$e->getMessage());
+        }
 
         return back()->with('success', 'Barang berhasil diterima dan stok diperbarui.');
     }
