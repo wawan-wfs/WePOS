@@ -24,7 +24,7 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
   SaleDraft _draft=SaleDraft();
   List<Map<String,dynamic>> _products=[],_vouchers=[];
   Map<String,dynamic>? _quote;
-  bool _busy=false,_ready=false;
+  bool _busy=false,_ready=false,_lockedDraft=false;
   int _page=1,_last=1;
   String? _message;
   @override
@@ -47,6 +47,12 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
     if(!_valid)return;
     // Persist the stable key for legacy drafts before handing off to the terminal.
     await SaleDraftStore.instance.save(_origin,widget.user.storeId,widget.user.id,_draft);
+    if(!_valid)return;
+    if(const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT')){
+      final scope=CheckoutScope(_origin,widget.user.storeId,widget.user.id);
+      _lockedDraft=(await CheckoutOutbox.instance.pending(scope))!=null||
+        (await CheckoutOutbox.instance.terminal(scope,_draft.requestKey))!=null;
+    }
     if(!_valid)return;
     _ready=true;
     await _loadProducts(1);
@@ -90,7 +96,7 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
   });
   @override
   Widget build(BuildContext context){
-    final editable=_ready&&!_busy&&_valid;
+    final editable=_ready&&!_busy&&_valid&&!_lockedDraft;
     final quote=_quote;
     final voucherIds=_vouchers.map((v)=>v['id']).toSet();
     return PopScope(canPop:!_busy,child:Scaffold(appBar:AppBar(title:const Text('Draft penjualan')),
@@ -102,6 +108,7 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
         ]))),
         if(_busy)const LinearProgressIndicator(),
         if(_message!=null)Text(_message!),
+        if(_lockedDraft)const Text('Selesaikan transaksi tertunda atau tutup bukti historis melalui checkout sebelum mengubah draft.'),
         TextField(controller:_search,enabled:editable,maxLength:80,onSubmitted:(_)=>_run(()=>_loadProducts(1)),
           decoration:InputDecoration(labelText:'Produk, SKU, barcode',counterText:'',prefixIcon:const Icon(Icons.search),
             suffixIcon:IconButton(onPressed:editable?()=>_run(()=>_loadProducts(1)):null,icon:const Icon(Icons.arrow_forward)))),
@@ -138,13 +145,14 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
           onPressed:editable?()=>_run(()=>_save(SaleDraft(items:_draft.items))):null,
           child:const Text('Hapus voucher lama yang tidak terlihat')),
         if(const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT'))
-          OutlinedButton.icon(onPressed:editable&&_draft.items.isNotEmpty?()async{
+          OutlinedButton.icon(onPressed:_ready&&!_busy&&_valid&&(_draft.items.isNotEmpty||_lockedDraft)?()async{
             final key=_draft.requestKey;
             final done=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>
               ExpandedCashScreen(api:widget.api,scope:CheckoutScope(_origin,widget.user.storeId,widget.user.id),draft:_draft)));
             if(done==true&&_valid&&_draft.requestKey==key){
               await _run(()=>_save(SaleDraft()));
             }
+            if(_valid)await _init();
           }:null,icon:const Icon(Icons.point_of_sale),label:const Text('Buka checkout tunai v2')),
         FilledButton.icon(onPressed:editable&&_draft.items.isNotEmpty?_quoteCart:null,
           icon:const Icon(Icons.calculate_outlined),label:const Text('Hitung penawaran server')),

@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../../models/user.dart';
 import '../../services/api_service.dart';
 import 'sale_planner_screen.dart';
+import 'operations_actions_screen.dart';
 
 const workspaceTitles = <String,String>{
   'orders':'Order','refunds':'Refund','shifts':'Shift','inventory':'Persediaan',
@@ -117,6 +118,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           Text(widget.user.storeName??'WePOS',style:Theme.of(context).textTheme.headlineSmall?.copyWith(color:colors.onPrimaryContainer)),
           Text('Pusat operasional • '+widget.user.name,style:TextStyle(color:colors.onPrimaryContainer)),
           const SizedBox(height:12),
+          if(const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT'))
+            OutlinedButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(
+              builder:(_)=>OperationsActionsScreen(api:widget.api))),
+              icon:const Icon(Icons.rule_folder_outlined),label:const Text('Operasi pilot')),
           if(_canPlan)FilledButton.icon(onPressed:_busy||!_valid?null:()=>Navigator.of(context).push(MaterialPageRoute(
             builder:(_)=>SalePlannerScreen(api:widget.api,user:widget.user,canDiscount:_canDiscount))),
             icon:const Icon(Icons.shopping_bag_outlined),label:const Text('Susun draft penjualan')),
