@@ -1,5 +1,13 @@
 # WePOS changelog
 
+## Phase 11 — integrated checkpoint 7
+- Add offline read-only backup ZIP/SQLite structure verifier with SHA-256, CRC, bounded expansion, unsafe entry rejection and explicit no-restore result. Register 13 passing fixture regressions in manual Laravel CI.
+- Mark existing backup files present/unverified; add backup readiness panel and filters, reflect existing checkout generation restore blocker without claiming recovery.
+- Exclude soft-deleted orders consistently from item totals and top products; add report aggregate difference and dashboard operational links. Internal payment totals are not bank settlement.
+- Scope role user counts to viewing store, add role permission comparison and clarify global definitions. Add supplier open-PO focus and null-safe search, label receipt settings preview as sample.
+- Add mobile printer diagnostics with explicit permission/connection controls and no automatic printing. Fail closed on workspace reload and show invalid monetary values instead of zero.
+- Three new Laravel feature checks authored, not run. Full framework, UI/device, printer and financial acceptance still pending. No new financial mutator, PR, merge, automatic workflow, deployment or phase increase.
+
 ## Phase 11 — integrated checkpoint 6
 - Add warehouse control web and mobile with scoped location registry projections, outstanding PO lines, destination evidence, aggregate stock reconciliation and ledger chain inspection. Explicitly no per-location stock assumptions or writes.
 - Add separate default-off warehouse metadata registry, create/edit/archive/reactivate with audit, revision conflict, store-scoped code validation, and no deletion or reassignment of default/stock/PO. Reject archival of default or open-PO location.

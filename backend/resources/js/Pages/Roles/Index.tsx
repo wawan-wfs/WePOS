@@ -170,7 +170,7 @@ export default function RolesIndex({ roles, permissions, intent, editId, canGran
                                     <span>
                                         {`${r.permissions.length} dari ${permissions.length} izin tercatat`}
                                     </span>
-                                    <Progress value={isOwner ? 100 : pct} variant={isOwner ? 'success' : 'primary'} />
+                                    <Progress value={Math.min(100,pct)} variant="primary" />
                                 </div>
                                 <div className="role-modules">
                                     {grouped.map((g) => {
