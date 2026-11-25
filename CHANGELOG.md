@@ -1,5 +1,12 @@
 # WePOS changelog
 
+## Phase 11 — integrated development checkpoint (2026-11-25)
+- Add a role- and store-scoped operational workspace with 10 modules (orders, refunded orders, shifts, inventory, movements, suppliers, purchases, tables, vouchers, customers), bounded paging and search, and minimal order/payment/refund detail. Preserve all existing pages.
+- Add web Operations center, dashboard and navigation entry, scoped CSV export of the current filtered page with formula neutralization, shared focus/touch/reduced-motion styles.
+- Add Flutter operations workspace, detailed order sheet, local SQLite draft per origin/store/operator, product variant and modifier selection, voucher preview, server-authoritative quote and split tender planning without financial writes. Offline edits apply only to saved lines, not offline finalization.
+- Harden purchase receipt with conditional status claim, transactional stock and supplier update, prevent stale received status overwrite, reject incomplete foreign/untracked stock opname and edit draft quantities. New framework cases authored, not yet executed.
+- PHP CLI 8.4.24: 13/13 CSV contract checks, two syntax checks; exact blob hashes match. Full framework, APK, UI and database target remain unverified. Phase 3 repair 0d1e0b6 awaits fresh manual CI; the combined candidate has not yet integrated that patch. No new PR or main merge.
+
 ## Phase 9 — 2026-11-25 (unverified integration candidate)
 - Align PR #4 ancestry with the exact two-file Phase 4 repair, preserving the Phase 8 tree at the merge commit; no merge to main or additional PR.
 - Introduce versioned web order intent fingerprint, global transaction-bound request-key claim, owner/payload binding, order link and rollback. Historical keys without fingerprint fail closed with a reconciliation message; no order is recreated.
