@@ -1,5 +1,12 @@
 # WePOS changelog
 
+## Phase 11 — integrated checkpoint 6
+- Add warehouse control web and mobile with scoped location registry projections, outstanding PO lines, destination evidence, aggregate stock reconciliation and ledger chain inspection. Explicitly no per-location stock assumptions or writes.
+- Add separate default-off warehouse metadata registry, create/edit/archive/reactivate with audit, revision conflict, store-scoped code validation, and no deletion or reassignment of default/stock/PO. Reject archival of default or open-PO location.
+- Add responsive registry screens on web/mobile and role-aware navigation. Return no-store reports; align existing web modifier update/archive permission with route permission.
+- Package required SQL query files and fail packaging if any are missing.
+- Actual local 13/13 SQL fixture tests and 4 package-fixture checks (syntax, inclusion, exclusion, missing-query rejection) passed. Eight new Laravel HTTP feature tests authored but not run. Candidate CI still blocked on corrected Phase 3 retest; no financial mutator added, no merge, deployment, automatic workflow or phase increase.
+
 ## Phase 11 — integrated checkpoint 5
 - Add exact minor-unit PO calculation, composite product/variant lines, gated variant purchasing and receipt allocation with latest unit cost on variant and ledger; preserve exact subtotal after receipt.
 - Add explicit opening allocation for existing positive stock with reconciled non-sale/non-PO ledger only. Preview and bind source ledger ID, hash, balance and physical allocation; preserve opening evidence through backup restore.

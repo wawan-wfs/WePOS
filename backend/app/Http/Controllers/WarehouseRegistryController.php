@@ -13,7 +13,7 @@ final class WarehouseRegistryController extends Controller
         $input=$request->validate(['q'=>['nullable','string','max:80'],'page'=>['sometimes','integer','min:1','max:1000']]);
         $data=$registry->index($request->user(),$input);
         if($request->expectsJson())return response()->json($data)->header('Cache-Control','no-store, private');
-        return Inertia::render('Inventory/WarehouseRegistry',$data);
+        return Inertia::render('Inventory/WarehouseRegistry',$data)->toResponse($request)->header('Cache-Control','no-store, private');
     }
 
     public function store(Request $request,WarehouseRegistry $registry)

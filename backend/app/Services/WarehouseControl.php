@@ -26,7 +26,7 @@ final class WarehouseControl
     private function allowed(User $user,string $kind): bool
     {
         return isset(self::SPECS[$kind]) && $user->is_active && $user->store_id>0
-            && $user->checkPermissionTo('view_inventory','web')
+            && $user->store?->is_active && $user->checkPermissionTo('view_inventory','web')
             && $user->checkPermissionTo(self::SPECS[$kind][0],'web');
     }
 

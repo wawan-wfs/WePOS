@@ -18,7 +18,7 @@ final class WarehouseControlController extends Controller
         $kind=$data['module']??$modules[0];
         return Inertia::render('Inventory/WarehouseControl',[
             'modules'=>$modules,'result'=>$control->listing($u,$kind,$data),'filters'=>$data,
-        ]);
+        ])->toResponse($request)->header('Cache-Control','no-store, private');
     }
 
     public function modules(Request $request,WarehouseControl $control)

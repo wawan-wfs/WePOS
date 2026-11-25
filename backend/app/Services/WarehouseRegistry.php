@@ -12,7 +12,7 @@ final class WarehouseRegistry
     public function allowed(User $u): bool
     {
         return $u->is_active && (int)$u->store_id>0
-            && $u->checkPermissionTo('view_inventory','web') && $u->checkPermissionTo('manage_inventory','web');
+            && $u->store?->is_active && $u->checkPermissionTo('view_inventory','web') && $u->checkPermissionTo('manage_inventory','web');
     }
 
     public function enabled(): bool
