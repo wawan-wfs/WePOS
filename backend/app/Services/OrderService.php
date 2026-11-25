@@ -188,21 +188,17 @@ class OrderService
      */
     public function assertStock(array $lines, bool $lock = false): void
     {
-        $needed = [];
-        foreach ($lines as $line) {
-            $needed[$line['product']->id] = ($needed[$line['product']->id] ?? 0) + $line['quantity'];
-        }
-
-        ksort($needed);
-        $errors = [];
-        foreach ($needed as $productId => $qty) {
-            $query = Product::query();
-            if ($lock) {
-                $query->lockForUpdate();
-            }
-            $product = $query->find($productId);
-            if ($product && $product->track_stock && $product->stock_quantity < $qty) {
-                $errors[] = "Stok {$product->name} tidak mencukupi (tersedia: {$product->stock_quantity}, diminta: {$qty})";
+        try{$needed=StockArithmetic::grouped(array_map(fn($line)=>['product_id'=>$line['product']->id,
+            'variant_id'=>$line['variant_id']??null,'quantity'=>$line['quantity']],$lines));}
+        catch(\InvalidArgumentException $e){throw new OrderException('Kuantitas stok tidak valid.');}
+        $errors=[];
+        foreach($needed as $productId=>$variants){
+            $product=Product::query()->when($lock,fn($q)=>$q->lockForUpdate())->find($productId);
+            if(!$product)throw new OrderException('Produk tidak tersedia.',409);
+            if(VariantStock::isVariant($product)){
+                app(VariantStock::class)->assertAvailable($product,$variants,$lock);
+            }elseif($product->track_stock&&$product->stock_quantity<array_sum($variants)){
+                $errors[]="Stok {$product->name} tidak mencukupi.";
             }
         }
 
@@ -435,8 +431,9 @@ class OrderService
 
             // Deduct stock now (re-checked under lock) — a paid order owns its stock.
             $order->load('items.product');
+            if($order->items->contains(fn($i)=>!$i->product))throw new OrderException('Produk order sudah tidak tersedia.',409);
             $this->assertStock(
-                $order->items->map(fn ($i) => ['product' => $i->product, 'quantity' => $i->quantity])->filter(fn ($l) => $l['product'])->all(),
+                $order->items->map(fn ($i) => ['product' => $i->product, 'quantity' => $i->quantity,'variant_id'=>$i->variant_id])->all(),
                 lock: true
             );
             $this->deductStock($order, $user);
@@ -574,12 +571,19 @@ class OrderService
         $low = [];
 
         foreach ($perProduct as $productId => $qty) {
-            $product = Product::lockForUpdate()->find($productId);
+            $product = Product::where('store_id',$order->store_id)->lockForUpdate()->find($productId);
             if (!$product || !$product->track_stock) {
                 continue;
             }
             $wasAbove = $product->stock_quantity > $product->low_stock_threshold;
-            $product->adjustStock(-$qty, 'sale', "Order #{$order->order_number}", $user->id, 'order', $order->id);
+            if(VariantStock::isVariant($product)){
+                $group=StockArithmetic::grouped($order->items->where('product_id',$productId)->map(fn($i)=>
+                    ['product_id'=>$i->product_id,'variant_id'=>$i->variant_id,'quantity'=>$i->quantity])->values()->all());
+                foreach($group[$productId] as $variant=>$count)app(VariantStock::class)->move($product,$variant,-$count,'sale',$user,
+                    'Order #'.$order->order_number,'order',$order->id);
+            }else{
+                $product->adjustStock(-$qty, 'sale', "Order #{$order->order_number}", $user->id, 'order', $order->id);
+            }
 
             if ($wasAbove && $product->stock_quantity <= $product->low_stock_threshold) {
                 $low[] = $product;
@@ -603,9 +607,18 @@ class OrderService
     {
         $order->loadMissing('items');
         foreach ($this->quantitiesByProduct($order->items) as $productId => $qty) {
-            $product = Product::lockForUpdate()->find($productId);
+            $product = Product::withTrashed()->where('store_id',$order->store_id)->lockForUpdate()->find($productId);
             if ($product && $product->track_stock) {
-                $product->adjustStock($qty, 'refund', "{$label} order #{$order->order_number}", $user->id, 'order', $order->id);
+                if(VariantStock::isVariant($product)){
+                    $moves=\App\Models\StockLedger::where('store_id',$order->store_id)->where('product_id',$productId)
+                        ->where('reference_type','order')->where('reference_id',$order->id)->where('type','sale')->orderBy('variant_id')->get();
+                    if($moves->isEmpty()||-$moves->sum('quantity')!==$qty||$moves->contains(fn($m)=>!$m->variant_id||$m->quantity>=0))
+                        throw new OrderException('Bukti mutasi varian tidak konsisten.',409);
+                    foreach($moves as $m)app(VariantStock::class)->move($product,(int)$m->variant_id,-(int)$m->quantity,
+                        'refund',$user,$label.' order #'.$order->order_number,'order',$order->id);
+                }else{
+                    $product->adjustStock($qty, 'refund', "{$label} order #{$order->order_number}", $user->id, 'order', $order->id);
+                }
             }
         }
     }

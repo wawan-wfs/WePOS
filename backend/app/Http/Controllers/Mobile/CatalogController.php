@@ -46,6 +46,7 @@ class CatalogController
                 'track_stock' => $product->track_stock,
                 'has_modifiers' => $product->has_modifiers,
                 'has_variants' => $product->has_variants,
+                'stock_mode' => $product->stock_mode,
             ]),
             'meta' => [
                 'current_page' => $page->currentPage(),
@@ -66,8 +67,10 @@ class CatalogController
         return $this->json([
             'id' => $product->id, 'name' => $product->name, 'price' => $product->price,
             'stock' => (int) $product->stock_quantity, 'track_stock' => $product->track_stock,
+            'stock_mode'=>$product->stock_mode,
             'variants' => $product->variants->map(fn ($v) => [
                 'id' => $v->id, 'name' => $v->name, 'price' => $v->price,
+                'stock'=> $product->stock_mode==='variant'?(int)$v->stock_quantity:null,
             ]),
             'modifiers' => $product->modifiers->map(fn ($m) => [
                 'id' => $m->id, 'name' => $m->name, 'is_required' => $m->is_required,

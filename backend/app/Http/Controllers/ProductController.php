@@ -305,6 +305,7 @@ class ProductController extends Controller
             $imagePath = null;
         }
 
+        if($product->stock_mode==='variant' && !($validated['track_stock']??true)) return back()->withErrors(['track_stock'=>'Stok varian wajib dilacak.']);
         $product->update([
             'image' => $imagePath,
             'name' => $validated['name'],
@@ -361,6 +362,7 @@ class ProductController extends Controller
             abort(403);
         }
 
+        if($product->stock_mode==='variant')return back()->with('error','Arsipkan produk stok varian; jangan hapus histori.');
         $product->delete();
 
         return redirect()->route('products.index')

@@ -41,6 +41,7 @@ final class PurchaseDraftService
             if ($products->count()!==$ids->count()||$ids->count()!==$items->count()) {
                 throw new OrderException('Produk pembelian tidak valid atau ganda.');
             }
+            if($products->contains(fn($p)=>$p->stock_mode==='variant'))throw new OrderException('Gunakan mutasi varian khusus; PO varian belum didukung.',409);
             $total=0;
             foreach ($items as $item) {
                 $subtotal=round((float)$item['unit_price']*(int)$item['quantity'],2);

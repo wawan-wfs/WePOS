@@ -173,6 +173,7 @@ class Product extends Model
         ?string $referenceType = null,
         ?int $referenceId = null,
     ): StockLedger {
+        if ($this->stock_mode === 'variant') throw new \App\Services\OrderException('Gunakan mutasi stok per varian.',409);
         $before = (int) $this->stock_quantity;
         $this->stock_quantity = $before + $quantity;
         $this->save();
