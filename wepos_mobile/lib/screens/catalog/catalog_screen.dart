@@ -9,6 +9,7 @@ import '../../services/api_service.dart';
 import '../../services/checkout_outbox.dart';
 import '../pos/checkout_pilot_screen.dart';
 import '../dashboard/insights_screen.dart';
+import '../workspace/workspace_screen.dart';
 
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen({super.key, required this.api});
@@ -145,6 +146,13 @@ class _CatalogScreenState extends State<CatalogScreen> {
       appBar: AppBar(
         title: Text(_settings?.name ?? auth.user?.storeName ?? 'WePOS'),
         actions: [
+          if (auth.user != null && widget.api.origin != null)
+            IconButton(icon: const Icon(Icons.grid_view_rounded), tooltip: 'Workspace operasional',
+              onPressed: auth.isLoading ? null : () {
+                final user = auth.user!;
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+                  WorkspaceScreen(api: widget.api, user: user)));
+              }),
           if ((auth.user?.canViewReports ?? false) || (auth.user?.canViewInventory ?? false))
             IconButton(tooltip: 'Insights', icon: const Icon(Icons.insights),
               onPressed: auth.isLoading ? null : () {
