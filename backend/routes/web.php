@@ -17,6 +17,7 @@ use App\Http\Controllers\KitchenController;
 use App\Http\Controllers\ModifierController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OrderController;
+use App\Http\Controllers\OperationsWorkspaceController;
 use App\Http\Controllers\POSController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PurchaseOrderController;
@@ -62,6 +63,8 @@ Route::middleware('auth')->group(function () {
 
     // Dashboard - accessible by all authenticated users
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+
+    Route::get('/operations', [OperationsWorkspaceController::class, 'index'])->name('operations.index');
 
     // Notifications - accessible by all
     Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');

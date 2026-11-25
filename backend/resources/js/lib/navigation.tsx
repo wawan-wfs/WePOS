@@ -51,6 +51,7 @@ export const navigation: NavSection[] = [
     {
         title: 'Utama',
         items: [
+            { name: 'Workspace Operasional', href: '/operations', icon: <ClipboardList size={s} />, keywords: 'operasional monitor stok order shift refund pembelian' },
             { name: 'Dashboard', href: '/dashboard', icon: <LayoutDashboard size={s} />, keywords: 'beranda home ringkasan' },
             { name: 'POS / Kasir', href: '/pos', icon: <ShoppingCart size={s} />, permission: 'access_pos', keywords: 'kasir transaksi jual pos' },
             { name: 'Orders', href: '/orders', icon: <ReceiptText size={s} />, permission: 'view_orders', keywords: 'pesanan transaksi riwayat' },

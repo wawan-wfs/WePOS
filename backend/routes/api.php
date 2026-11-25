@@ -4,6 +4,7 @@ use App\Http\Controllers\Mobile\CatalogController;
 use App\Http\Controllers\Mobile\CheckoutController;
 use App\Http\Controllers\Mobile\SessionController;
 use App\Http\Controllers\Mobile\InsightsController;
+use App\Http\Controllers\Mobile\WorkspaceController;
 use App\Http\Middleware\EnsureMobileCatalogAccess;
 use Illuminate\Support\Facades\Route;
 
@@ -18,7 +19,11 @@ Route::prefix('v1')->name('mobile.')->group(function () {
         Route::get('insights/dashboard', [InsightsController::class, 'dashboard'])->middleware('throttle:60,1')->name('insights.dashboard');
         Route::get('insights/inventory', [InsightsController::class, 'inventory'])->middleware('throttle:60,1')->name('insights.inventory');
 
+        Route::get('workspace', [WorkspaceController::class, 'modules'])->name('workspace.modules');
+        Route::get('workspace/orders/{id}', [WorkspaceController::class, 'order'])->whereNumber('id')->middleware('throttle:60,1')->name('workspace.order');
+        Route::get('workspace/{module}', [WorkspaceController::class, 'listing'])->middleware('throttle:60,1')->name('workspace.list');
         Route::middleware(EnsureMobileCatalogAccess::class)->group(function () {
+            Route::post('workspace/quote', [WorkspaceController::class, 'quote'])->middleware('throttle:30,1')->name('workspace.quote');
             Route::get('checkout/capabilities', [CheckoutController::class, 'capabilities'])->name('checkout.capabilities');
             Route::get('shift/current', [CheckoutController::class, 'currentShift'])->name('shift.current');
             Route::post('checkout/quote', [CheckoutController::class, 'quote'])->middleware('throttle:60,1')->name('checkout.quote');
