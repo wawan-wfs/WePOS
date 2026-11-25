@@ -101,7 +101,7 @@ final class MasterDataController
 
     public function attach(Request $request,int $id): JsonResponse
     {
-        $data=$request->validate(['modifier_ids'=>['required','array','list','max:50'],
+        $data=$request->validate(['modifier_ids'=>['present','array','list','max:50'],
             'modifier_ids.*'=>['integer','distinct','min:1'],'revision'=>['required','regex:/\A[a-f0-9]{64}\z/']]);
         return $this->mutate($request,'modifiers',function(User $u)use($id,$data){
             $p=Product::where('store_id',$u->store_id)->whereKey($id)->lockForUpdate()->firstOrFail();
@@ -121,7 +121,9 @@ final class MasterDataController
         $u=$request->user();$this->authorizeKind($u,'modifiers');
         $p=Product::where('store_id',$u->store_id)->findOrFail($id);
         $ids=$p->modifiers()->orderBy('modifiers.id')->pluck('modifiers.id')->map(fn($v)=>(int)$v)->all();
-        return $this->json(['id'=>$id,'modifier_ids'=>$ids,'revision'=>MasterDataRevision::hash('attachments',$u->store_id,$id,['ids'=>$ids])]);
+        $attached=Modifier::where('store_id',$u->store_id)->whereIn('id',$ids)->orderBy('id')->get(['id','name','is_active','is_required']);
+        return $this->json(['id'=>$id,'name'=>$p->name,'modifier_ids'=>$ids,'attached'=>$attached,
+            'writes_enabled'=>$this->enabled(),'revision'=>MasterDataRevision::hash('attachments',$u->store_id,$id,['ids'=>$ids])]);
     }
 
     private function rules(string $kind): array

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../services/api_service.dart';
 import 'master_data_screen.dart';
+import 'modifier_assignment_screen.dart';
 
 class CatalogAdminScreen extends StatefulWidget{
   const CatalogAdminScreen({super.key,required this.api});
@@ -83,9 +84,12 @@ class _CatalogAdminScreenState extends State<CatalogAdminScreen>{
             ' • Stok '+row['stock_quantity'].toString()),trailing:Wrap(crossAxisAlignment:WrapCrossAlignment.center,children:[
             Text(_money.format(num.tryParse(row['price'].toString())??0)),
             PopupMenuButton<String>(enabled:!_busy&&(_edit||_archive),onSelected:(action){
-              if(action=='edit'){_save(row);}else{_deactivate(row);}
+              if(action=='edit'){_save(row);}else if(action=='modifiers'){
+                Navigator.of(context).push(MaterialPageRoute(builder:(_)=>ModifierAssignmentScreen(api:widget.api,productId:row['id'] as int)));
+              }else{_deactivate(row);}
             },itemBuilder:(_)=>[
               if(_edit)const PopupMenuItem(value:'edit',child:Text('Edit data dasar')),
+              if(_edit)const PopupMenuItem(value:'modifiers',child:Text('Assignment modifier')),
               if(_archive&&row['is_active']==true)const PopupMenuItem(value:'archive',child:Text('Arsipkan')),
             ]),
           ])));})),
