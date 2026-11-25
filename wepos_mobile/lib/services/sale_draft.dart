@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 
 /// Draft only, never a payment or queued request. No customer names or tokens.
 class SaleDraft {
-  SaleDraft({List<Map<String,dynamic>>? items, this.voucherId})
-      : items = items ?? [];
+  SaleDraft({List<Map<String,dynamic>>? items, this.voucherId, String? requestKey})
+      : items = items ?? [], requestKey = requestKey ?? const Uuid().v4();
+  final String requestKey;
   final List<Map<String,dynamic>> items;
   final int? voucherId;
 
@@ -12,6 +14,8 @@ class SaleDraft {
     'items': items,
     if (voucherId != null) 'discount_id': voucherId,
   };
+
+  Map<String,dynamic> toRecord()=>{...toJson(),'draft_key':requestKey};
 
   factory SaleDraft.fromJson(Map<String,dynamic> data) {
     final raw = data['items'];
@@ -43,7 +47,12 @@ class SaleDraft {
     if (voucher != null && (voucher is! int || voucher <= 0)) {
       throw const FormatException('Invalid voucher');
     }
-    return SaleDraft(items:lines,voucherId:voucher as int?);
+    final key=data['draft_key'];
+    if(key!=null&&(key is! String||key.length!=36||
+      !RegExp(r'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$').hasMatch(key))){
+      throw const FormatException('Invalid draft key');
+    }
+    return SaleDraft(items:lines,voucherId:voucher as int?,requestKey:key as String?);
   }
 }
 
@@ -68,10 +77,10 @@ class SaleDraftStore {
     return SaleDraft.fromJson(Map<String,dynamic>.from(jsonDecode(rows.first['data'] as String) as Map));
   }
   Future<void> save(Uri origin,int store,int user,SaleDraft draft) async {
-    final canonical = SaleDraft.fromJson(draft.toJson());
+    final canonical = SaleDraft.fromJson(draft.toRecord());
     final db = await _db;
     await db.insert('sale_drafts',{'origin':origin.toString(),'store_id':store,'user_id':user,
-      'data':jsonEncode(canonical.toJson()),'updated_at':DateTime.now().toUtc().toIso8601String()},
+      'data':jsonEncode(canonical.toRecord()),'updated_at':DateTime.now().toUtc().toIso8601String()},
       conflictAlgorithm:ConflictAlgorithm.replace);
   }
 }

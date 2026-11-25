@@ -1,0 +1,154 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import '../../services/api_service.dart';
+import '../../services/checkout_outbox.dart';
+import '../../services/sale_draft.dart';
+
+/// Separate opt-in cash terminal. Uses the same durable outbox as the v1 pilot.
+class ExpandedCashScreen extends StatefulWidget {
+  const ExpandedCashScreen({super.key,required this.api,required this.scope,required this.draft});
+  final ApiService api;
+  final CheckoutScope scope;
+  final SaleDraft draft;
+  @override
+  State<ExpandedCashScreen> createState()=>_ExpandedCashScreenState();
+}
+class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
+  final _outbox=CheckoutOutbox.instance;
+  final _cash=TextEditingController();
+  final _table=TextEditingController();
+  final _customer=TextEditingController();
+  final _money=NumberFormat.currency(locale:'id_ID',symbol:'Rp ',decimalDigits:0);
+  late final int _session;
+  bool _busy=false,_enabled=false,_legacyEnabled=false,_ready=false;
+  String? _epoch,_message;
+  int? _shift;
+  String _type='takeaway';
+  Map<String,dynamic>? _pending,_receipt,_quote;
+  bool get _valid=>mounted&&widget.api.sessionEpoch==_session&&widget.api.origin==widget.scope.origin;
+  bool get _sameEpoch=>_pending!=null&&_epoch!=null&&_pending!['epoch']==_epoch;
+  bool get _ownTerminal=>_receipt!=null&&_receipt!['request_key']==widget.draft.requestKey;
+  @override
+  void initState(){super.initState();_session=widget.api.sessionEpoch;_run(_refresh);}
+  @override
+  void dispose(){_cash.dispose();_table.dispose();_customer.dispose();super.dispose();}
+  Future<dynamic> _request(String method,String path,{Map<String,dynamic>? data}) async=>
+    (await widget.api.checkoutRequest(method,path,origin:widget.scope.origin,epoch:_session,data:data)).data;
+  Future<void> _run(Future<void> Function() fn)async{
+    if(_busy||!_valid)return;
+    setState((){_busy=true;_message=null;});
+    try{await fn();}
+    catch(_){if(_valid)_message=_pending==null?'Permintaan belum berhasil. Periksa data dan koneksi.':
+      'Hasil transaksi belum pasti. Jangan membuat transaksi baru. Periksa bukti atau gunakan kunci sama.';}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  Future<void> _refresh()async{
+    _quote=null;_enabled=false;_legacyEnabled=false;_epoch=null;_shift=null;_ready=false;
+    _pending=await _outbox.pending(widget.scope);
+    _receipt=await _outbox.terminal(widget.scope,widget.draft.requestKey);
+    if(!_valid)return;
+    _ready=true;
+    final cap=await _request('GET','/checkout/capabilities') as Map;
+    final shift=await _request('GET','/shift/current') as Map;
+    if(!_valid)return;
+    _epoch=cap['epoch'] as String?;
+    _legacyEnabled=cap['checkout_enabled']==true&&_epoch!=null;
+    _enabled=_legacyEnabled&&cap['expanded_checkout_enabled']==true;
+    _shift=shift['shift']?['id'] as int?;
+  }
+  Map<String,dynamic> _cart(){
+    final raw=_customer.text.trim();
+    final customer=raw.isEmpty?null:int.tryParse(raw);
+    if(raw.isNotEmpty&&(customer==null||customer<=0))throw const FormatException('Invalid customer');
+    return {...widget.draft.toJson(),'contract_version':2,'epoch':_epoch,'shift_id':_shift,
+      'order_type':_type,'table_number':_type=='dine_in'?_table.text.trim():null,'customer_id':customer};
+  }
+  Future<void> _price()=>_run(()async{
+    _quote=null;
+    final data=await _request('POST','/checkout/quote',data:_cart()) as Map;
+    if(_valid)_quote=Map<String,dynamic>.from(data['quote'] as Map);
+  });
+  Future<void> _pay()async{
+    if(_busy||!_valid||_quote==null||!_enabled||_pending!=null)return;
+    final total=_quote!['total'] as int;
+    final cash=int.tryParse(_cash.text)??0;
+    if(cash<total||total<=0)return;
+    final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Konfirmasi uang fisik'),
+      content:Text('Terima '+_money.format(cash)+' dan catat tagihan '+_money.format(total)+'?'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Batal')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Uang diterima'))]));
+    if(yes!=true||!_valid)return;
+    await _run(()async{
+      final data=_cart();
+      _pending=await _outbox.enqueueExpanded(widget.scope,requestKey:widget.draft.requestKey,
+        epoch:_epoch!,shiftId:_shift!,items:widget.draft.items,voucherId:widget.draft.voucherId,
+        customerId:data['customer_id'] as int?,orderType:_type,tableNumber:data['table_number'] as String?,
+        total:total,cash:cash);
+      await _send();
+    });
+  }
+  Future<void> _send()async{
+    if(!_sameEpoch||!_valid)throw StateError('Epoch mismatch');
+    final p=_pending!;
+    if(p['contract_version']==2?!_enabled:!_legacyEnabled)throw StateError('Checkout disabled');
+    await _accept(p,await _request('POST','/checkout',data:p));
+  }
+  Future<void> _lookup()=>_run(()async{
+    final p=_pending!;
+    await _accept(p,await _request('GET','/checkout/'+p['request_key'].toString()));
+  });
+  Future<void> _accept(Map<String,dynamic> p,dynamic result)async{
+    final receipt=Map<String,dynamic>.from(result['receipt'] as Map);
+    await _outbox.confirm(widget.scope,p,receipt);
+    if(!_valid)return;
+    _receipt=receipt;_pending=null;_quote=null;_cash.clear();
+  }
+  @override
+  Widget build(BuildContext context){
+    final editable=_valid&&_ready&&!_busy&&_enabled&&_shift!=null&&_pending==null&&!_ownTerminal;
+    return PopScope(canPop:!_busy,child:Scaffold(appBar:AppBar(title:const Text('Kasir tunai • v2'),actions:[
+      IconButton(onPressed:_busy?null:()=>_run(_refresh),icon:const Icon(Icons.refresh),tooltip:'Periksa server')
+    ]),body:SafeArea(child:ListView(padding:const EdgeInsets.all(20),children:[
+      Text('Checkout terkontrol',style:Theme.of(context).textTheme.headlineSmall),
+      const Text('Pilot tunai. Tidak ada settlement QRIS, kartu, atau transfer.'),
+      if(_busy)const LinearProgressIndicator(),
+      if(_message!=null)Text(_message!),
+      if(!_enabled)const Text('Checkout diperluas belum diizinkan oleh server.'),
+      if(_shift==null)const Text('Shift aktif diperlukan.'),
+      if(_receipt!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
+        Text(_receipt!['outcome']=='abandoned'?'Kunci ditutup tanpa penjualan':'Bukti historis '+_receipt!['order_number'].toString()),
+        if(_receipt!['total']!=null)Text(_money.format(_receipt!['total'])),
+        if(_ownTerminal)FilledButton(onPressed:_busy?null:()=>Navigator.pop(context,true),child:const Text('Tutup dan kosongkan draft')),
+      ]))),
+      if(_pending!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
+        const Text('Transaksi tertunda pada akun ini'),
+        SelectableText(_pending!['request_key'].toString()),
+        if(!_sameEpoch)const Text('Epoch berbeda; hanya pencarian bukti.'),
+        OutlinedButton(onPressed:_busy?null:_lookup,child:const Text('Periksa bukti')),
+        FilledButton(onPressed:_busy||!_sameEpoch||(_pending!['contract_version']==2?!_enabled:!_legacyEnabled)?null:()=>_run(_send),
+          child:const Text('Ulangi kunci yang sama')),
+        const Text('Untuk penutupan kunci tanpa penjualan, gunakan layar Kasir pilot dan rekonsiliasi kas.'),
+      ]))),
+      if(_pending==null&&!_ownTerminal)...[
+        Text('Draft: '+widget.draft.items.length.toString()+' baris'),
+        DropdownButtonFormField<String>(initialValue:_type,items:const [
+          DropdownMenuItem(value:'takeaway',child:Text('Takeaway')),
+          DropdownMenuItem(value:'dine_in',child:Text('Dine-in')),
+          DropdownMenuItem(value:'delivery',child:Text('Delivery')),
+        ],onChanged:editable?(v)=>setState((){_type=v!;_quote=null;}):null),
+        if(_type=='dine_in')TextField(controller:_table,enabled:editable,maxLength:50,
+          onChanged:(_)=>setState(()=>_quote=null),decoration:const InputDecoration(labelText:'Nama meja aktif')),
+        TextField(controller:_customer,enabled:editable,keyboardType:TextInputType.number,
+          onChanged:(_)=>setState(()=>_quote=null),decoration:const InputDecoration(labelText:'ID pelanggan (opsional)')),
+        FilledButton(onPressed:editable?_price:null,child:const Text('Hitung ulang dari server')),
+        if(_quote!=null)...[
+          Text('Total '+_money.format(_quote!['total']),style:Theme.of(context).textTheme.headlineMedium),
+          TextField(controller:_cash,enabled:editable,keyboardType:TextInputType.number,
+            decoration:const InputDecoration(labelText:'Tunai diterima (Rp)')),
+          FilledButton(onPressed:editable?_pay:null,child:const Text('Konfirmasi tunai')),
+        ]
+      ]
+    ]))));
+  }
+}

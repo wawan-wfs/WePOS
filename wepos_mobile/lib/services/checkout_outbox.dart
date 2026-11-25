@@ -25,6 +25,7 @@ class CheckoutScope {
 
   bool accepts(Map receipt, Map payload) =>
       receipt['request_key'] == payload['request_key'] &&
+      (receipt['contract_version'] ?? 1) == (payload['contract_version'] ?? 1) &&
       receipt['store_id'] == storeId &&
       receipt['user_id'] == userId &&
       receipt['shift_id'] == payload['shift_id'] &&
@@ -89,6 +90,38 @@ class CheckoutOutbox {
       'expected_total': total,
       'cash_tendered': cash,
     };
+    await _persist(scope,payload);
+    return payload;
+  }
+
+  Future<Map<String,dynamic>> enqueueExpanded(CheckoutScope scope,
+      {required String requestKey,required String epoch,required int shiftId,
+       required List<Map<String,dynamic>> items, int? voucherId,int? customerId,
+       required String orderType,String? tableNumber,required int total,required int cash}) async {
+    if(!CheckoutScope.validEpoch(epoch)||!CheckoutScope.validEpoch(requestKey)||
+      scope.storeId<=0||scope.userId<=0||shiftId<=0||total<=0||cash<total||
+      cash>100000000000||items.isEmpty||items.length>100||
+      !['takeaway','dine_in','delivery'].contains(orderType)||
+      (orderType=='dine_in'?(tableNumber==null||tableNumber.trim().isEmpty):tableNumber!=null)){
+      throw ArgumentError('Data transaksi tidak valid.');
+    }
+    final payload=<String,dynamic>{
+      'contract_version':2,'request_key':requestKey,'epoch':epoch,'shift_id':shiftId,
+      'items':items,'discount_id':voucherId,'customer_id':customerId,
+      'order_type':orderType,'table_number':tableNumber,'expected_total':total,'cash_tendered':cash,
+    };
+    await _persist(scope,payload);
+    return payload;
+  }
+
+  Future<Map<String,dynamic>?> terminal(CheckoutScope scope,String key) async {
+    final db=await _database;
+    final rows=await db.query('checkout_outbox',
+      where:"$_scope AND request_key=? AND state='confirmed'",whereArgs:[...scope.args,key],limit:1);
+    return rows.isEmpty?null:_decode(rows.first['receipt']);
+  }
+
+  Future<void> _persist(CheckoutScope scope,Map<String,dynamic> payload) async {
     final db = await _database;
     await db.transaction((tx) async {
       final existing = await tx.query('checkout_outbox',
@@ -104,7 +137,6 @@ class CheckoutOutbox {
         'created_at': DateTime.now().toUtc().toIso8601String(),
       });
     });
-    return payload;
   }
 
   Future<void> confirm(CheckoutScope scope, Map<String, dynamic> payload,

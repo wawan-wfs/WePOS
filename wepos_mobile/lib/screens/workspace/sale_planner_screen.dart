@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import '../../models/user.dart';
 import '../../services/api_service.dart';
 import '../../services/sale_draft.dart';
+import '../../services/checkout_outbox.dart';
+import 'expanded_cash_screen.dart';
 
 /// Draft + server quote, not a payment screen. Never sends checkout requests.
 class SalePlannerScreen extends StatefulWidget {
@@ -42,6 +44,9 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
   }
   Future<void> _init()=>_run(()async{
     _draft=await SaleDraftStore.instance.load(_origin,widget.user.storeId,widget.user.id);
+    if(!_valid)return;
+    // Persist the stable key for legacy drafts before handing off to the terminal.
+    await SaleDraftStore.instance.save(_origin,widget.user.storeId,widget.user.id,_draft);
     if(!_valid)return;
     _ready=true;
     await _loadProducts(1);
@@ -132,6 +137,15 @@ class _SalePlannerScreenState extends State<SalePlannerScreen>{
         if(_draft.voucherId!=null&&!voucherIds.contains(_draft.voucherId))TextButton(
           onPressed:editable?()=>_run(()=>_save(SaleDraft(items:_draft.items))):null,
           child:const Text('Hapus voucher lama yang tidak terlihat')),
+        if(const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT'))
+          OutlinedButton.icon(onPressed:editable&&_draft.items.isNotEmpty?()async{
+            final key=_draft.requestKey;
+            final done=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>
+              ExpandedCashScreen(api:widget.api,scope:CheckoutScope(_origin,widget.user.storeId,widget.user.id),draft:_draft)));
+            if(done==true&&_valid&&_draft.requestKey==key){
+              await _run(()=>_save(SaleDraft()));
+            }
+          }:null,icon:const Icon(Icons.point_of_sale),label:const Text('Buka checkout tunai v2')),
         FilledButton.icon(onPressed:editable&&_draft.items.isNotEmpty?_quoteCart:null,
           icon:const Icon(Icons.calculate_outlined),label:const Text('Hitung penawaran server')),
         if(quote!=null)Card(child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
