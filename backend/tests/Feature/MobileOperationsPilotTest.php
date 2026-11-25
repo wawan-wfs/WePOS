@@ -26,7 +26,7 @@ class MobileOperationsPilotTest extends TestCase
     {
         $this->app['auth']->forgetGuards();
         $this->app['auth']->shouldUse('web');
-        return $this->json($method,'/api/v1'.$path,$data+['epoch'=>self::EPOCH],
+        return $this->json($method,'/api/v1'.$path,$data+['epoch'=>self::EPOCH,'request_key'=>(string)\Illuminate\Support\Str::uuid()],
             ['Authorization'=>'Bearer '.app(MobileTokens::class)->issue($user)]);
     }
 
@@ -94,5 +94,23 @@ class MobileOperationsPilotTest extends TestCase
         $this->callMobile($this->owner,'GET','/insights/reconciliation')->assertOk()
             ->assertJsonPath('summary.mismatches',1)->assertJsonPath('mismatches.0.id',$id);
         $this->assertDatabaseHas('payments',['order_id'=>$id,'amount'=>9000]);
+    }
+
+    public function test_operation_key_replay_and_terminal_abandonment(): void
+    {
+        $key=(string)\Illuminate\Support\Str::uuid();
+        $payload=['opening_cash'=>100000,'request_key'=>$key];
+        $first=$this->callMobile($this->owner,'POST','/operations/shift/open',$payload)->assertOk()->json('receipt');
+        $this->callMobile($this->owner,'POST','/operations/shift/open',$payload)->assertOk()
+            ->assertJsonPath('receipt.result',$first['result'])->assertJsonPath('receipt.replayed',true);
+        $this->callMobile($this->owner,'POST','/operations/shift/open',array_replace($payload,['opening_cash'=>200000]))->assertConflict();
+        $this->callMobile($this->cashier,'GET','/operations/receipts/'.$key)->assertNotFound();
+        $this->callMobile($this->owner,'GET','/operations/receipts/'.$key)->assertOk()->assertJsonPath('result',$first['result']);
+        $other=(string)\Illuminate\Support\Str::uuid();
+        $this->callMobile($this->owner,'POST','/operations/receipts/'.$other.'/abandon',['confirm_no_action'=>true])
+            ->assertOk()->assertJsonPath('outcome','abandoned');
+        $this->callMobile($this->owner,'POST','/operations/shift/open',['opening_cash'=>100000,'request_key'=>$other])->assertConflict();
+        $this->assertDatabaseCount('shifts',1);
+        $this->assertDatabaseCount('mobile_operation_receipts',2);
     }
 }

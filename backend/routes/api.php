@@ -25,6 +25,8 @@ Route::prefix('v1')->name('mobile.')->group(function () {
 
         Route::prefix('operations')->middleware('throttle:20,1')->group(function () {
             Route::get('capabilities',[OperationsWriteController::class,'capabilities']);
+            Route::get('receipts/{key}',[OperationsWriteController::class,'lookup'])->whereUuid('key');
+            Route::post('receipts/{key}/abandon',[OperationsWriteController::class,'abandon'])->whereUuid('key');
             Route::post('shift/open',[OperationsWriteController::class,'openShift']);
             Route::post('shift/close',[OperationsWriteController::class,'closeShift']);
             Route::post('orders/{id}/cash-refund',[OperationsWriteController::class,'refundCash'])->whereNumber('id');

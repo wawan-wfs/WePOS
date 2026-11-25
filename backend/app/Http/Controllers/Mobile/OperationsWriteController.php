@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\CheckoutResolution;
 use App\Services\OrderException;
+use App\Services\MobileOperationLedger;
 use App\Services\OrderService;
 use App\Services\PosWriteGuard;
 use Illuminate\Http\JsonResponse;
@@ -38,7 +39,7 @@ final class OperationsWriteController
     public function openShift(Request $request): JsonResponse
     {
         $data=$request->validate(['opening_cash'=>['required','integer','min:0','max:100000000000']]);
-        return $this->write($request,['access_pos','manage_shifts'],function(User $user) use ($data) {
+        return $this->write($request,['access_pos','manage_shifts'],'shift_open',$data,function(User $user) use ($data) {
             if (Shift::where('store_id',$user->store_id)->where('user_id',$user->id)->open()->lockForUpdate()->first()) {
                 throw new OrderException('Shift aktif sudah ada. Periksa status shift.',409);
             }
@@ -53,7 +54,7 @@ final class OperationsWriteController
     {
         $data=$request->validate(['shift_id'=>['required','integer','min:1'],
             'closing_cash'=>['required','integer','min:0','max:100000000000'],'notes'=>['nullable','string','max:500']]);
-        return $this->write($request,['access_pos','manage_shifts'],function(User $user) use ($data) {
+        return $this->write($request,['access_pos','manage_shifts'],'shift_close',$data,function(User $user) use ($data) {
             $shift=Shift::where('store_id',$user->store_id)->where('user_id',$user->id)
                 ->whereKey($data['shift_id'])->lockForUpdate()->first();
             if (!$shift || !$shift->isOpen()) {
@@ -72,7 +73,7 @@ final class OperationsWriteController
     {
         $data=$request->validate(['amount'=>['required','integer','min:1','max:100000000000'],
             'reason'=>['required','string','max:255'],'confirm_cash_returned'=>['required','accepted']]);
-        return $this->write($request,['access_pos','refund_orders'],function(User $user) use ($data,$id,$orders) {
+        return $this->write($request,['access_pos','refund_orders'],'cash_refund',$data+['order_id'=>$id],function(User $user) use ($data,$id,$orders) {
             // Only the original operator's still-open shift can record a cash return.
             $original=Order::where('store_id',$user->store_id)->whereKey($id)->firstOrFail();
             $shift=Shift::where('store_id',$user->store_id)->where('user_id',$user->id)
@@ -102,7 +103,7 @@ final class OperationsWriteController
             'items.*.expected_stock'=>['required','integer','min:0','max:2147483647'],
             'items.*.actual_stock'=>['required','integer','min:0','max:2147483647'],
             'reason'=>['required','string','max:255']]);
-        return $this->write($request,['view_inventory','stock_opname'],function(User $user) use ($data) {
+        return $this->write($request,['view_inventory','stock_opname'],'stock_count',$data,function(User $user) use ($data) {
             $changes=[];
             foreach (collect($data['items'])->sortBy('product_id') as $line) {
                 $product=Product::where('store_id',$user->store_id)->active()->where('track_stock',true)
@@ -123,7 +124,7 @@ final class OperationsWriteController
     public function receivePurchase(Request $request,int $id): JsonResponse
     {
         $request->validate(['confirm_received'=>['required','accepted']]);
-        return $this->write($request,['view_inventory','manage_inventory'],function(User $user) use ($id) {
+        return $this->write($request,['view_inventory','manage_inventory'],'purchase_receive',['purchase_id'=>$id,'confirm_received'=>true],function(User $user) use ($id) {
             $po=PurchaseOrder::where('store_id',$user->store_id)->whereKey($id)->firstOrFail();
             if (!$po->markReceived($user->id)) {
                 throw new OrderException('PO sudah diterima. Periksa ledger stok.',409);
@@ -133,14 +134,30 @@ final class OperationsWriteController
         });
     }
 
-    private function write(Request $request,array $permissions,callable $fn): JsonResponse
+    public function lookup(Request $request,string $key,MobileOperationLedger $ledger): JsonResponse
+    {
+        try {return $this->json($ledger->lookup($request->user(),$key));}
+        catch(OrderException $e){return $this->json(['message'=>$e->getMessage()],$e->status);}
+    }
+
+    public function abandon(Request $request,string $key,MobileOperationLedger $ledger): JsonResponse
+    {
+        abort_unless(CheckoutResolution::matchesEpoch(config('mobile_checkout.epoch'),$request->input('epoch')),409);
+        $request->validate(['confirm_no_action'=>['required','accepted']]);
+        try {return $this->json($ledger->abandon($request->user(),$key));}
+        catch(OrderException $e){return $this->json(['message'=>$e->getMessage()],$e->status);}
+    }
+
+    private function write(Request $request,array $permissions,string $operation,array $input,callable $fn): JsonResponse
     {
         abort_unless($this->enabled(),403);
         abort_unless(CheckoutResolution::matchesEpoch(config('mobile_checkout.epoch'),$request->input('epoch')),409);
+        $key=$request->validate(['request_key'=>['required','uuid']])['request_key'];
+        $epoch=$request->input('epoch');
         $user=$request->user();
         foreach ($permissions as $permission) abort_unless($this->allows($user,$permission),403);
         try {
-            return $this->json(DB::transaction(function() use ($user,$permissions,$fn) {
+            return $this->json(DB::transaction(function() use ($user,$permissions,$fn,$key,$epoch,$operation,$input) {
                 $current=PosWriteGuard::operator($user);
                 $store=Store::whereKey($current->store_id)->lockForUpdate()->firstOrFail();
                 if (!$store->is_active || $store->currency!=='IDR') throw new OrderException('Toko tidak memenuhi syarat pilot.',403);
@@ -148,7 +165,9 @@ final class OperationsWriteController
                     if (!$this->allows($current,$permission)) throw new OrderException('Izin berubah.',403);
                 }
                 $current->setRelation('store',$store);
-                return $fn($current);
+                $receipt=app(MobileOperationLedger::class)->execute($current,$key,$operation,$epoch,$input,fn()=>$fn($current));
+                // Preserve the existing success fields for older callers; receipt is authoritative.
+                return ($receipt['result']??[])+['receipt'=>$receipt];
             },3));
         } catch (OrderException $e) {
             return $this->json(['message'=>$e->getMessage()],$e->status);
