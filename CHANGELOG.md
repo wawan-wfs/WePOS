@@ -1,5 +1,12 @@
 # WePOS changelog
 
+## Phase 8 — 2026-11-25 (acceptance candidate, not released)
+- Repair malformed UUID regex and duplicated source tail in Flutter checkout outbox on existing PRs #3/#4; canonical UUID v4 validation and one new Flutter test.
+- Add transactional daily global order sequence, preserving existing receipt numbers; serialize operator and shift checks, shared pricing and voucher reservation; conditional voucher release prevents negative counts.
+- Add staged SQLite integrity and immutable receipt preservation checks before restore, unique staging directory, archive path checks and WAL checkpoint refusal. This is not a process-wide maintenance lock or complete restore atomicity.
+- Add five PHP framework regression methods and four executed SQLite guard model tests (75 paired races plus rollback). Three exact new PHP files pass syntax lint. Framework tests and target DB acceptance not executed.
+- Keep PRs #2/#3/#4 draft and manual-only CI. No new PR, merge, APK, release or deployment.
+
 ## Phase 5 — 2026-11-24 (stacked development candidate, not released)
 - Add read-only SQLite receipt/order/payment/refund/stock ledger auditor; fail CI on inconsistent checkout fixture data. Ten actual local Python SQLite fault-injection tests pass, including file hash preservation.
 - Add loopback HTTP disconnect harness and two actual local transport unit tests. Wire real post-commit upstream response-loss and replay into manual HTTP acceptance; actual Laravel integration not run.

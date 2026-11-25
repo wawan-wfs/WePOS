@@ -80,6 +80,7 @@ jobs:
         python3 scripts/check-checkout-sqlite-model.py
         python3 scripts/test-audit-checkout-ledger.py
         python3 scripts/test-checkout-response-loss.py
+        python3 -W error::ResourceWarning scripts/check-transaction-guards.py
 
     - name: Run PHPUnit suite against isolated SQLite
       run: php artisan test
