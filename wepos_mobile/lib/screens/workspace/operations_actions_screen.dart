@@ -21,8 +21,9 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
   bool _busy=false,_uncertain=false;
   Map<String,dynamic>? _result,_pending;
   final _journal=OperationJournal.instance;
-  static const _operations={'open':'shift_open','close':'shift_close','refund':'cash_refund','stock':'stock_count','receive':'purchase_receive','purchase':'purchase_create','variantActivate':'variant_activate','variantCount':'variant_count'};
-  Map<String,dynamic>? _selectedVariant,_purchaseVariant;
+  static const _operations={'open':'shift_open','close':'shift_close','refund':'cash_refund','stock':'stock_count','receive':'purchase_receive','purchase':'purchase_create','variantActivate':'variant_activate','variantCount':'variant_count','variantOpening':'variant_opening'};
+  Map<String,dynamic>? _selectedVariant,_purchaseVariant,_opening;
+  final _allocation=<int,TextEditingController>{};
   final _stock=<Map<String,int>>[];
   final _purchase=<Map<String,int>>[];
   final _supplier=TextEditingController(),_date=TextEditingController(),_cost=TextEditingController();
@@ -30,7 +31,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
   @override
   void initState(){super.initState();_origin=widget.api.origin!;_session=widget.api.sessionEpoch;_refresh();}
   @override
-  void dispose(){for(final c in [_id,_amount,_expected,_reason,_supplier,_date,_cost])c.dispose();super.dispose();}
+  void dispose(){for(final c in [_id,_amount,_expected,_reason,_supplier,_date,_cost,..._allocation.values])c.dispose();super.dispose();}
   Future<dynamic> _request(String method,String path,{Map<String,dynamic>? data})async=>
     (await widget.api.checkoutRequest(method,path,origin:_origin,epoch:_session,data:data)).data;
   List<String> get _actions=>[
@@ -38,10 +39,11 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
     if(_caps['refund_cash']==true)'refund',
     if(_caps['stock_count']==true)'stock',
     if(_caps['variant_stock']==true)...['variantActivate','variantCount'],
+    if(_caps['variant_opening']==true)'variantOpening',
     if(_caps['receive_purchase']==true)...['purchase','receive'],
   ];
   static const _labels={'open':'Buka shift','close':'Tutup shift','refund':'Catat refund tunai',
-    'stock':'Stock opname','receive':'Terima purchase order','purchase':'Buat purchase order','variantActivate':'Aktifkan stok varian','variantCount':'Opname varian'};
+    'stock':'Stock opname','receive':'Terima purchase order','purchase':'Buat purchase order','variantActivate':'Aktifkan stok varian','variantCount':'Opname varian','variantOpening':'Alokasi stok lama'};
   Future<void> _refresh()async{
     if(_busy||!_valid)return;
     setState((){_busy=true;_caps={};_message=null;});
@@ -82,12 +84,26 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
     if(!_valid||row==null)return;
     setState((){
       target.text=row['id'].toString();
+      if(_action=='variantOpening')_clearOpening();
       if(kind=='products')_expected.text=row['stock'].toString();
       if(kind=='refunds')_amount.text=(num.tryParse(row['amount'].toString())?.toStringAsFixed(0)??'');
       if(kind=='variants'){_selectedVariant=row;_amount.text=row['stock'].toString();}
       if(kind=='purchase-products'){_purchaseVariant=null;_cost.clear();}
       if(kind=='purchase-variants'){_purchaseVariant=row;target.text=row['product_id'].toString();_cost.clear();}
     });
+  }
+  void _clearOpening(){for(final c in _allocation.values)c.dispose();_allocation.clear();_opening=null;}
+  Future<void> _previewOpening()async{
+    if(!_valid||_busy)return;
+    final id=int.tryParse(_id.text);if(id==null)return;
+    setState((){_busy=true;_clearOpening();_message=null;});
+    try{
+      final raw=await _request('GET','/operations/stock/variant/'+id.toString()+'/opening') as Map;
+      if(!_valid)return;
+      _opening=Map<String,dynamic>.from(raw);
+      for(final v in raw['variants'] as List){_allocation[v['id'] as int]=TextEditingController(text:'0');}
+    }catch(_){if(_valid)_message='Produk tidak memenuhi syarat alokasi awal atau ledger perlu diperiksa.';}
+    finally{if(mounted)setState(()=>_busy=false);}
   }
   Widget _picker(String kind,TextEditingController target,String label,bool allowed)=>TextField(
     controller:target,readOnly:true,enabled:allowed,decoration:InputDecoration(labelText:label,
@@ -116,6 +132,11 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
           data['reason']=_reason.text.trim();break;
         case 'variantActivate':
           path='/operations/stock/variant/'+_number(_id,min:1).toString()+'/activate';data['confirm_empty_product']=true;break;
+        case 'variantOpening':
+          final plan=_opening;if(plan==null||plan['product_id']!=_number(_id,min:1))throw const FormatException('Muat pratinjau ledger dahulu.');
+          final rows=_allocation.entries.map((e)=>{'variant_id':e.key,'quantity':_number(e.value,max:2147483647)}).toList();
+          if(rows.fold<int>(0,(sum,row)=>sum+row['quantity']!)!=plan['expected_stock'])throw const FormatException('Jumlah alokasi harus sama dengan saldo sumber.');
+          path='/operations/stock/variant/'+_id.text+'/opening';data.addAll({'expected_stock':plan['expected_stock'],'expected_ledger_id':plan['expected_ledger_id'],'expected_source_hash':plan['expected_source_hash'],'confirm_physical_count':true,'allocations':rows});break;
         case 'variantCount':
           if(_selectedVariant==null)throw const FormatException('Pilih varian dari server.');
           path='/operations/stock/variant/count';data['product_id']=_selectedVariant!['product_id'];data['variant_id']=_selectedVariant!['id'];
@@ -134,7 +155,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:Text(_labels[action]!),
       content:Text(action=='refund'?'Catat hanya jika uang fisik sudah dikembalikan tepat satu kali. Jangan mengulang pengembalian jika respons hilang.':
-        'Konfirmasi data fisik dan catatan terbaru sebelum memproses operasi ini.'),
+        action=='variantOpening'?'Pastikan stok fisik masing-masing varian sudah dihitung. Alokasi tidak menambah saldo agregat dan tidak dapat dibatalkan otomatis.':'Konfirmasi data fisik dan catatan terbaru sebelum memproses operasi ini.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Batal')),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Konfirmasi'))]));
     if(yes!=true||!_valid)return;
@@ -157,7 +178,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
       if(_valid){_uncertain=true;_message='Hasil tidak terkonfirmasi. Jangan ulangi kas atau perubahan stok. Periksa bukti operasi.';}
     }finally{if(mounted)setState(()=>_busy=false);}
   }
-  void _clearForm(){for(final c in [_id,_amount,_expected,_reason,_supplier,_date,_cost])c.clear();_stock.clear();_purchase.clear();_selectedVariant=null;_purchaseVariant=null;}
+  void _clearForm(){for(final c in [_id,_amount,_expected,_reason,_supplier,_date,_cost])c.clear();_stock.clear();_purchase.clear();_selectedVariant=null;_purchaseVariant=null;_clearOpening();}
   Future<void> _accept(Map receipt)async{
     final p=_pending!;
     await _journal.confirm(widget.scope,p,receipt);
@@ -216,6 +237,16 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
       if(_action=='receive')_picker('purchases',_id,'PO terbuka',allowed),
       if(_action=='variantActivate')_picker('variant-products',_id,'Produk baru untuk aktivasi varian',allowed),
       if(_action=='variantActivate')const Text('Hanya produk baru dengan stok nol dan tanpa histori transaksi. Aktivasi tidak dapat dibatalkan otomatis.'),
+      if(_action=='variantOpening')...[
+        const Text('Alokasi lama hanya untuk produk tanpa histori penjualan atau PO; saldo ledger harus cocok.'),
+        _picker('variant-products',_id,'Produk sumber',allowed),
+        OutlinedButton(onPressed:allowed?_previewOpening:null,child:const Text('Periksa ledger sumber')),
+        if(_opening!=null)...[
+          Text('Saldo sumber '+_opening!['expected_stock'].toString()+' • ledger #'+_opening!['expected_ledger_id'].toString()),
+          for(final v in _opening!['variants'] as List)TextField(controller:_allocation[v['id']],enabled:allowed,keyboardType:TextInputType.number,onChanged:(_)=>setState((){}),decoration:InputDecoration(labelText:v['name'].toString()+' — stok fisik')),
+          Text('Alokasi: '+_allocation.values.fold<int>(0,(s,c)=>s+(int.tryParse(c.text)??0)).toString()+' / '+_opening!['expected_stock'].toString()),
+        ],
+      ],
       if(_action=='variantCount')_picker('variants',_id,'Varian aktif',allowed),
       if(_action=='variantCount'&&_selectedVariant!=null)Text(_selectedVariant!['name'].toString()+' • '+_selectedVariant!['detail'].toString()),
       if(_action=='variantCount')TextField(controller:_amount,enabled:allowed,keyboardType:TextInputType.number,

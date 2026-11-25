@@ -18,14 +18,15 @@ final class VariantOpeningService
         $variants=$p->variants()->orderBy('id')->lockForUpdate()->get();
         if($variants->contains(fn($v)=>$v->stock_quantity!=0||$v->stock_revision!=0))
             throw new OrderException('Saldo atau revisi varian lama tidak nol.',409);
-        $rows=StockLedger::where('store_id',$u->store_id)->where('product_id',$p->id)->orderBy('id')->lockForUpdate()->get();
-        if($rows->isEmpty()||(int)$rows->last()->id!==(int)$input['expected_ledger_id']||
+        $rows=StockLedger::where('store_id',$u->store_id)->where('product_id',$p->id)->orderBy('id')->limit(10001)->lockForUpdate()->get();
+        if($rows->count()>10000||$rows->isEmpty()||(int)$rows->last()->id!==(int)$input['expected_ledger_id']||
             StockLedger::where('product_id',$p->id)->where('store_id','!=',$u->store_id)->exists())
             throw new OrderException('Ledger sumber berubah atau tidak valid.',409);
         try{
             $allocation=VariantOpeningPlan::validate((int)$p->stock_quantity,$variants->where('is_active',true)->pluck('id')->map(fn($x)=>(int)$x)->all(),$input['allocations']);
             $hash=VariantOpeningPlan::ledgerHash($rows->map(fn($m)=>$m->getAttributes())->all(),(int)$p->stock_quantity);
         }catch(\InvalidArgumentException $e){throw new OrderException('Alokasi atau ledger sumber tidak seimbang.',409);}
+        if(!hash_equals($hash,$input['expected_source_hash']))throw new OrderException('Bukti ledger berubah.',409);
         $id=DB::table('variant_opening_allocations')->insertGetId(['store_id'=>$u->store_id,'product_id'=>$p->id,'user_id'=>$u->id,
             'source_ledger_id'=>$rows->last()->id,'aggregate'=>$p->stock_quantity,'allocation'=>json_encode($allocation,JSON_THROW_ON_ERROR),
             'source_hash'=>$hash,'created_at'=>now()]);

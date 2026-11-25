@@ -29,6 +29,7 @@ Route::prefix('v1')->name('mobile.')->group(function () {
             Route::get('capabilities',[OperationsWriteController::class,'capabilities']);
             Route::get('selection/{kind}',[OperationSelectionController::class,'index']);
             Route::post('stock/variant/{id}/activate',[OperationsWriteController::class,'activateVariantStock'])->whereNumber('id');
+            Route::get('stock/variant/{id}/opening',[OperationsWriteController::class,'previewVariantOpening'])->whereNumber('id');
             Route::post('stock/variant/{id}/opening',[OperationsWriteController::class,'migrateVariantStock'])->whereNumber('id');
             Route::post('stock/variant/count',[OperationsWriteController::class,'countVariantStock']);
             Route::get('receipts/{key}',[OperationsWriteController::class,'lookup'])->whereUuid('key');

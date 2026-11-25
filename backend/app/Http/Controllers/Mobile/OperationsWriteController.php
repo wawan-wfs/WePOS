@@ -33,6 +33,7 @@ final class OperationsWriteController
             'shift'=>$enabled && $this->allows($user,'manage_shifts') && $this->allows($user,'access_pos'),
             'refund_cash'=>$enabled && $this->allows($user,'refund_orders') && $this->allows($user,'access_pos'),
             'stock_count'=>$enabled && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory'),
+            'variant_opening'=>$enabled && VariantStock::enabled() && config('mobile_checkout.variant_opening_enabled') && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory') && $this->allows($user,'manage_inventory'),
             'variant_stock'=>$enabled && VariantStock::enabled() && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory') && $this->allows($user,'manage_inventory'),
             'receive_purchase'=>$enabled && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
         ]);
@@ -158,10 +159,34 @@ final class OperationsWriteController
             });
     }
 
+    public function previewVariantOpening(Request $request,int $id): JsonResponse
+    {
+        $u=$request->user();
+        abort_unless($this->enabled()&&VariantStock::enabled()&&config('mobile_checkout.variant_opening_enabled'),403);
+        foreach(['view_inventory','manage_inventory','stock_opname'] as $permission)abort_unless($this->allows($u,$permission),403);
+        $p=Product::where('store_id',$u->store_id)->whereKey($id)->firstOrFail();
+        if(VariantStock::isVariant($p)||!$p->is_active||!$p->track_stock||$p->stock_quantity<=0||
+            \App\Models\OrderItem::where('product_id',$p->id)->exists()||
+            \App\Models\PurchaseOrderItem::where('product_id',$p->id)->exists())
+            return $this->json(['message'=>'Produk tidak memenuhi syarat alokasi awal.'],409);
+        $variants=$p->variants()->orderBy('id')->limit(501)->get(['id','name','stock_quantity','stock_revision','is_active']);
+        $active=$variants->where('is_active',true)->values();
+        $rows=\App\Models\StockLedger::where('store_id',$u->store_id)->where('product_id',$id)->orderBy('id')->limit(10001)->get();
+        if($variants->count()>500||$active->isEmpty()||$variants->contains(fn($v)=>$v->stock_quantity!=0||$v->stock_revision!=0)||
+            $rows->count()>10000||$rows->isEmpty()||
+            \App\Models\StockLedger::where('product_id',$id)->where('store_id','!=',$u->store_id)->exists())
+            return $this->json(['message'=>'Ledger atau saldo varian memerlukan rekonsiliasi manual.'],409);
+        try{$hash=\App\Services\VariantOpeningPlan::ledgerHash($rows->map(fn($m)=>$m->getAttributes())->all(),(int)$p->stock_quantity);}
+        catch(\InvalidArgumentException $e){return $this->json(['message'=>'Ledger sumber tidak seimbang.'],409);}
+        return $this->json(['product_id'=>$id,'name'=>$p->name,'expected_stock'=>(int)$p->stock_quantity,
+            'expected_ledger_id'=>(int)$rows->last()->id,'expected_source_hash'=>$hash,'variants'=>$active->map(fn($v)=>['id'=>$v->id,'name'=>$v->name]),
+            'preview_only'=>true]);
+    }
+
     public function migrateVariantStock(Request $request,int $id,\App\Services\VariantOpeningService $service): JsonResponse
     {
         $data=$request->validate(['expected_stock'=>['required','integer','min:1','max:2147483647'],
-            'expected_ledger_id'=>['required','integer','min:1'],'confirm_physical_count'=>['required','accepted'],
+            'expected_ledger_id'=>['required','integer','min:1'],'expected_source_hash'=>['required','regex:/\A[a-f0-9]{64}\z/'],'confirm_physical_count'=>['required','accepted'],
             'allocations'=>['required','array','list','min:1','max:500'],
             'allocations.*'=>['required','array:variant_id,quantity'],'allocations.*.variant_id'=>['required','integer','min:1','distinct'],
             'allocations.*.quantity'=>['required','integer','min:0','max:2147483647']]);
