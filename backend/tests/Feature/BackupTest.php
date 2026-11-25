@@ -36,6 +36,7 @@ class BackupTest extends TestCase
         $backups = app(BackupService::class)->list();
         $this->assertCount(1, $backups);
         $this->assertSame('manual', $backups[0]['type']);
+        $this->assertSame('present_unverified', $backups[0]['status']);
 
         $zip = new ZipArchive();
         $zip->open(app(BackupService::class)->path($backups[0]));
@@ -44,6 +45,15 @@ class BackupTest extends TestCase
 
         $this->actingAs($this->owner)->get('/backup')->assertOk()->assertInertia(
             fn ($p) => $p->component('Backup/Index')->has('backups', 1)->where('supported', true)
+        );
+    }
+
+    public function test_restore_readiness_reflects_external_generation_without_claiming_integrity(): void
+    {
+        config(['mobile_checkout.enabled'=>false,
+            'mobile_checkout.epoch'=>'f0cc6a44-1273-4ae3-8caa-d92ac815b20a']);
+        $this->actingAs($this->owner)->get('/backup')->assertOk()->assertInertia(
+            fn($p)=>$p->component('Backup/Index')->where('restore_config_blocked',true)
         );
     }
 

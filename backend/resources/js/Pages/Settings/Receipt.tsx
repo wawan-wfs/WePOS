@@ -55,7 +55,7 @@ export default function ReceiptSettings({ store }: ReceiptSettingsProps) {
                 </div>
 
                 <div className="receipt-paper-wrap">
-                    <p className="receipt-paper-label">Pratinjau langsung</p>
+                    <p className="receipt-paper-label">Pratinjau contoh — bukan transaksi aktual</p>
                     <div className="receipt-paper">
                         {data.show_logo && data.logo && <img src={data.logo} alt="Logo" onError={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />}
                         <h3>{store.name}</h3>

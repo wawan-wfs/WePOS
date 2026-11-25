@@ -42,6 +42,14 @@ class BackupChecks(unittest.TestCase):
         self.assertFalse(result['restore_verified'])
         self.assertFalse(result['ledger_reconciled'])
 
+    def test_evidence_table_names(self):
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute('CREATE TABLE mobile_operation_receipts(id INTEGER PRIMARY KEY)')
+        self.make()
+        flags = v.inspect(self.zip)['evidence_tables_present']
+        self.assertTrue(flags['mobile_operation_receipts'])
+        self.assertFalse(flags['mobile_checkout_receipts'])
+
     def test_missing_db(self):
         self.make([('storage/image', b'x')], False)
         with self.assertRaises(ValueError): v.inspect(self.zip)

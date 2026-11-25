@@ -83,7 +83,7 @@ def inspect(path, limit=MAX_BYTES):
                 tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if not REQUIRED <= tables:
                     raise ValueError('required application tables missing')
-                flags = {name: name in tables for name in ('mobile_checkout_receipts', 'mobile_operation_keys', 'variant_opening_allocations')}
+                flags = {name: name in tables for name in ('mobile_checkout_receipts', 'mobile_operation_receipts', 'variant_opening_allocations')}
             stream.seek(0)
             if hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
                 raise ValueError('archive changed during inspection')

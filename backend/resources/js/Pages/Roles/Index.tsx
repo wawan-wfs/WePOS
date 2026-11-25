@@ -168,7 +168,7 @@ export default function RolesIndex({ roles, permissions, intent, editId, canGran
                                 </div>
                                 <div className="role-meter">
                                     <span>
-                                        {isOwner ? 'Akses penuh' : `${r.permissions.length} dari ${permissions.length} izin`}
+                                        {`${r.permissions.length} dari ${permissions.length} izin tercatat`}
                                     </span>
                                     <Progress value={isOwner ? 100 : pct} variant={isOwner ? 'success' : 'primary'} />
                                 </div>
