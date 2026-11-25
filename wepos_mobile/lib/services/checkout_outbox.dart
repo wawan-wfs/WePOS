@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
+import 'financial_journal_db.dart';
 
 /// No migration from the legacy unscoped offline_orders table.
 class CheckoutScope {
@@ -42,25 +43,8 @@ class CheckoutScope {
 class CheckoutOutbox {
   CheckoutOutbox._();
   static final CheckoutOutbox instance = CheckoutOutbox._();
-  late final Future<Database> _database = _open();
+  Future<Database> get _database => FinancialJournalDb.instance.database;
   static const _scope = 'origin = ? AND store_id = ? AND user_id = ?';
-
-  Future<Database> _open() async => openDatabase(
-    '${await getDatabasesPath()}/wepos_checkout_v1.db',
-    version: 1,
-    onCreate: (db, _) async {
-      await db.execute('''
-        CREATE TABLE checkout_outbox (
-          request_key TEXT PRIMARY KEY,
-          origin TEXT NOT NULL, store_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
-          payload TEXT NOT NULL, receipt TEXT, created_at TEXT NOT NULL,
-          state TEXT NOT NULL CHECK(state IN ('pending','confirmed'))
-        )
-      ''');
-      await db.execute('CREATE INDEX checkout_scope ON checkout_outbox(origin,store_id,user_id,state)');
-      await db.execute("CREATE UNIQUE INDEX checkout_one_pending ON checkout_outbox(origin,store_id,user_id) WHERE state = 'pending'");
-    },
-  );
 
   Future<Map<String, dynamic>?> pending(CheckoutScope scope) async {
     final db = await _database;
@@ -124,9 +108,7 @@ class CheckoutOutbox {
   Future<void> _persist(CheckoutScope scope,Map<String,dynamic> payload) async {
     final db = await _database;
     await db.transaction((tx) async {
-      final existing = await tx.query('checkout_outbox',
-        where: "$_scope AND state = 'pending'", whereArgs: scope.args, limit: 1);
-      if (existing.isNotEmpty) throw StateError('Selesaikan transaksi tertunda dahulu.');
+      await FinancialJournalDb.assertFree(tx,scope.args);
       await tx.insert('checkout_outbox', {
         'request_key': payload['request_key'],
         'origin': scope.origin.toString(),

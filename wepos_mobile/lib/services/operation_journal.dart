@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 import 'checkout_outbox.dart';
+import 'financial_journal_db.dart';
 
 /// Stores only an opaque operation key, scope and epoch before the HTTP write.
 /// No raw financial instructions, notes or customer details are persisted.
@@ -9,17 +10,7 @@ class OperationJournal {
   OperationJournal._();
   static final instance=OperationJournal._();
   static const _scope='origin=? AND store_id=? AND user_id=?';
-  late final Future<Database> _db=_open();
-  Future<Database> _open()async=>openDatabase((await getDatabasesPath())+'/wepos_operation_journal_v1.db',version:1,
-    onCreate:(db,_)async{
-      await db.execute('''
-        CREATE TABLE operations (request_key TEXT PRIMARY KEY, origin TEXT NOT NULL,
-        store_id INTEGER NOT NULL,user_id INTEGER NOT NULL,epoch TEXT NOT NULL,
-        operation TEXT NOT NULL,created_at TEXT NOT NULL,receipt TEXT,
-        state TEXT NOT NULL CHECK(state IN ('pending','confirmed')))
-      ''');
-      await db.execute("CREATE UNIQUE INDEX operation_one_pending ON operations(origin,store_id,user_id) WHERE state='pending'");
-    });
+  Future<Database> get _db=>FinancialJournalDb.instance.database;
   static bool accepts(CheckoutScope scope,Map pending,Map receipt)=>
     receipt['request_key']==pending['request_key']&&receipt['store_id']==scope.storeId&&receipt['user_id']==scope.userId&&
     ((receipt['outcome']=='recorded'&&receipt['operation']==pending['operation']&&receipt['result'] is Map)||
@@ -38,7 +29,10 @@ class OperationJournal {
       'store_id':scope.storeId,'user_id':scope.userId,'epoch':epoch,'operation':operation,
       'created_at':DateTime.now().toUtc().toIso8601String(),'state':'pending'};
     final db=await _db;
-    await db.insert('operations',row); // partial unique index protects pending even across screens
+    await db.transaction((tx)async{
+      await FinancialJournalDb.assertFree(tx,scope.args);
+      await tx.insert('operations',row);
+    });
     return row;
   }
   Future<void> confirm(CheckoutScope scope,Map pending,Map receipt)async{
