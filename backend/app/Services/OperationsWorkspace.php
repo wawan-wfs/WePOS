@@ -99,6 +99,7 @@ final class OperationsWorkspace
         $order = Order::where('store_id', $user->store_id)->with(['items.modifiers','payments','refunds'])->findOrFail($id);
         return [
             'id'=>$order->id, 'number'=>$order->order_number, 'status'=>$order->status,
+            'created_at'=>$order->created_at->toISOString(),
             'payment_status'=>$order->payment_status, 'total'=>$order->total,
             'subtotal'=>$order->subtotal, 'discount'=>$order->discount_amount, 'tax'=>$order->tax_amount,
             'service'=>$order->service_charge, 'currency'=>$user->store->currency,

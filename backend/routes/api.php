@@ -44,6 +44,7 @@ Route::prefix('v1')->name('mobile.')->group(function () {
         Route::get('checkout-selection/{kind}',[CheckoutSelectionController::class,'index'])->middleware('throttle:60,1');
 
         Route::get('workspace', [WorkspaceController::class, 'modules'])->name('workspace.modules');
+        Route::get('workspace/orders/{id}/receipt',[WorkspaceController::class,'receipt'])->whereNumber('id')->middleware('throttle:30,1');
         Route::get('workspace/orders/{id}', [WorkspaceController::class, 'order'])->whereNumber('id')->middleware('throttle:60,1')->name('workspace.order');
         Route::get('workspace/{module}', [WorkspaceController::class, 'listing'])->middleware('throttle:60,1')->name('workspace.list');
         Route::middleware(EnsureMobileCatalogAccess::class)->group(function () {

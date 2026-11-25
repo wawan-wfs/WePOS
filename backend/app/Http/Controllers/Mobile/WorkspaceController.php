@@ -33,6 +33,19 @@ class WorkspaceController
         return $this->json($this->workspace->order($request->user(),$id));
     }
 
+    public function receipt(Request $request,int $id): JsonResponse
+    {
+        $input=$request->validate(['width'=>['sometimes','integer','in:32,48']]);
+        $user=$request->user();
+        $order=$this->workspace->order($user,$id);
+        try{
+            return $this->json(['text'=>\App\Services\ReceiptText::render($order,$user->store->name,(int)($input['width']??32)),
+                'payment_status'=>$order['payment_status'],'as_of'=>now()->toISOString(),'internal_copy'=>true]);
+        }catch(\InvalidArgumentException $e){
+            return $this->json(['text'=>null,'internal_copy'=>true,'error'=>'Struk tidak dapat diformat.']);
+        }
+    }
+
     public function quote(Request $request, OrderService $orders): JsonResponse
     {
         $user = $request->user();

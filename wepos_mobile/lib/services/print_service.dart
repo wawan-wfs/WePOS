@@ -221,6 +221,16 @@ class PrintService {
     await prefs.remove('printer_name');
   }
 
+  /// Explicit printable text from a fresh server order. A successful socket write
+  /// does not prove the paper was actually printed.
+  Future<bool> printServerCopy(String text) async {
+    if(text.isEmpty||text.length>64000||text.codeUnits.any((c)=>c!=10&&(c<32||c>126)))return false;
+    await _checkConnection();
+    if(!_isConnected)return false;
+    try{return await _channel.invokeMethod<bool>('print',{'content':text})==true;}
+    catch(_){_isConnected=false;return false;}
+  }
+
   /// Print receipt for an order
   Future<bool> printReceipt(Order order, {String? cashierName}) async {
     // Try to reconnect if we have saved printer but not connected

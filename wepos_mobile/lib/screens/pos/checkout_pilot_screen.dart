@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../services/api_service.dart';
 import '../../services/checkout_outbox.dart';
+import '../../services/operation_journal.dart';
 
 /// Explicitly opt-in pilot; production navigation stays read-only by default.
 class CheckoutPilotScreen extends StatefulWidget {
@@ -115,6 +116,7 @@ class _CheckoutPilotScreenState extends State<CheckoutPilotScreen> {
     final total = _quote!['total'] as int;
     final cash = int.tryParse(_cash.text) ?? -1;
     if (cash < total || total <= 0) throw ArgumentError('Uang tunai kurang.');
+    if(await OperationJournal.instance.pending(widget.scope)!=null)throw StateError('Selesaikan operasi tertunda.');
     _pending = await _outbox.enqueue(widget.scope,
       epoch: _serverEpoch!, shiftId: _shift!['id'] as int, quantities: Map.of(_cart),
       total: total, cash: cash, discount: int.parse(_discount.text));

@@ -5,6 +5,7 @@ import '../../services/api_service.dart';
 import '../../services/checkout_outbox.dart';
 import 'sale_planner_screen.dart';
 import 'operations_actions_screen.dart';
+import 'receipt_copy_screen.dart';
 
 const workspaceTitles = <String,String>{
   'orders':'Order','refunds':'Refund','shifts':'Shift','inventory':'Persediaan',
@@ -103,6 +104,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           if((data['refunds'] as List).isEmpty)const Text('Tidak ada refund.'),
           for(final r in data['refunds'] as List)ListTile(title:Text(r['status'].toString()),trailing:Text(_value(r['amount']))),
           const Text('Catatan internal bukan bukti settlement penyedia pembayaran.'),
+          OutlinedButton.icon(onPressed:()=>Navigator.of(ctx).push(MaterialPageRoute(builder:(_)=>ReceiptCopyScreen(api:widget.api,origin:_origin,epoch:_epoch,orderId:id))),icon:const Icon(Icons.print_outlined),label:const Text('Pratinjau struk dan printer')),
         ]))));
     }catch(_){if(_valid)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Detail order tidak tersedia.')));}
     finally{if(mounted)setState(()=>_busy=false);}

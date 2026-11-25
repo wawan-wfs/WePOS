@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../services/api_service.dart';
 import '../../services/checkout_outbox.dart';
+import '../../services/operation_journal.dart';
 import '../../services/sale_draft.dart';
 import 'scoped_picker.dart';
 
@@ -91,6 +92,7 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Uang diterima'))]));
     if(yes!=true||!_valid)return;
     await _run(()async{
+      if(await OperationJournal.instance.pending(widget.scope)!=null)throw StateError('Selesaikan operasi tertunda.');
       final data=_cart();
       _pending=await _outbox.enqueueExpanded(widget.scope,requestKey:widget.draft.requestKey,
         epoch:_epoch!,shiftId:_shift!,items:widget.draft.items,voucherId:widget.draft.voucherId,

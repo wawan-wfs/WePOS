@@ -24,7 +24,7 @@ const money = (n: unknown) => formatCurrency(Number(n) || 0);
 function toText(order: ReceiptPrintProps['order'], store: ReceiptPrintProps['store'], lines: Line[], inclusive: boolean) {
     const out: string[] = [store.name];
     if (store.address) out.push(store.address);
-    out.push('------------------------------', `No: ${order.order_number}`, `Tgl: ${new Date(order.created_at).toLocaleString('id-ID')}`, '------------------------------');
+    out.push('SALINAN CATATAN INTERNAL', `Status: ${order.status} / ${order.payment_status}`, '------------------------------', `No: ${order.order_number}`, `Tgl: ${new Date(order.created_at).toLocaleString('id-ID')}`, '------------------------------');
     lines.forEach((l) => {
         out.push(`${l.qty}x ${l.name}  ${money(l.subtotal)}`);
         l.mods.forEach((m) => out.push(`   + ${m.name}`));
@@ -117,6 +117,8 @@ export default function ReceiptPrint({ order, store }: ReceiptPrintProps) {
                         {store.receipt_header && <p className="strong">{store.receipt_header}</p>}
                     </header>
 
+                    <p className="strong" role="status">{order.payment_status === 'paid' && order.status !== 'cancelled' ? 'Lunas tercatat' : `Status: ${order.payment_status} / ${order.status}`}</p>
+                    <p>Salinan internal — bukan bukti settlement bank</p>
                     <hr />
                     <dl className="rcp-meta">
                         <div>

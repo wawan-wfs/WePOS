@@ -114,6 +114,9 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
     if(yes!=true||!_valid)return;
     setState((){_busy=true;_message=null;_result=null;});
     try{
+      if(await CheckoutOutbox.instance.pending(widget.scope)!=null){
+        _message='Selesaikan checkout tertunda sebelum operasi baru.';return;
+      }
       _pending=await _journal.enqueue(widget.scope,_operations[action]!,epoch);
       _uncertain=true;
       if(!_valid)return;
