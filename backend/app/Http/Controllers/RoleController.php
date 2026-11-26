@@ -146,7 +146,7 @@ class RoleController extends Controller
     /** Only an owner may hand out the permissions that manage people and roles. */
     private function guardPrivilegedPermissions(Request $request, array $permissions): ?string
     {
-        $privileged = array_intersect($permissions, ['manage_users', 'manage_roles']);
+        $privileged = array_intersect($permissions, ['manage_users', 'manage_roles', 'approve_supplier_returns']);
 
         return $privileged && !$request->user()->hasRole('owner')
             ? 'Hanya pemilik yang dapat memberikan izin kelola karyawan / peran.'

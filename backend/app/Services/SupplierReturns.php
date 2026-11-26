@@ -83,6 +83,24 @@ final class SupplierReturns
         return ['return_id'=>$id,'state'=>'pending','requested_by'=>$u->id,'reason'=>$reason]+$plan;
     }
 
+    public function decide(User $u,int $id,string $decision,string $reason): array
+    {
+        $this->enabled();
+        $row=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('id',$id)->lockForUpdate()->first();
+        if(!$row)throw new OrderException('Retur tidak ditemukan.',404);
+        if(!in_array($decision,['cancel','reject'],true)||trim($reason)==='')throw new OrderException('Keputusan tidak valid.',422);
+        try{$state=ProcurementPolicy::terminal($row->state,(int)$row->requested_by,(int)$u->id,$decision,$u->checkPermissionTo('approve_supplier_returns','web'));}
+        catch(\InvalidArgumentException){throw new OrderException('Keputusan retur tidak diizinkan atau sudah terminal.',409);}
+        $result=['return_id'=>$id,'state'=>$state,'decided_by'=>(int)$u->id,'decision_reason'=>$reason,
+            'decided_at'=>now()->toIso8601String(),'settlement_recorded'=>false,'stock_changed'=>false];
+        if(DB::table(self::TABLE)->where('store_id',$u->store_id)->where('id',$id)->where('state','pending')
+            ->update(['state'=>$state,'evidence'=>json_encode($result,JSON_THROW_ON_ERROR)])!==1)
+            throw new OrderException('Status retur berubah.',409);
+        if(!ActivityLogger::log('purchase','supplier_return_'.$state,'Keputusan retur fisik',null,['return_id'=>$id,'reason'=>$reason],$u))
+            throw new OrderException('Audit gagal.',503);
+        return $result;
+    }
+
     public function approve(User $u,int $id): array
     {
         $this->enabled();
@@ -93,6 +111,8 @@ final class SupplierReturns
         if(!$row||$row->state!=='pending'||(int)$row->requested_by===(int)$u->id||
             (int)$row->purchase_order_id!==(int)$po->id||(int)$row->supplier_id!==(int)$po->supplier_id)
             throw new OrderException('Retur harus disetujui operator berbeda dan belum diproses.',409);
+        try{ProcurementPolicy::terminal($row->state,(int)$row->requested_by,(int)$u->id,'approve',$u->checkPermissionTo('approve_supplier_returns','web'));}
+        catch(\InvalidArgumentException){throw new OrderException('Persetujuan retur tidak diizinkan.',403);}
         $stored=json_decode($row->plan,true,512,JSON_THROW_ON_ERROR);
         $requested=array_map(fn($l)=>array_intersect_key($l,array_flip(['item_id','quantity','expected_returned'])),$stored['lines']);
         $plan=$this->plan($source,$returned,$requested);
@@ -109,18 +129,18 @@ final class SupplierReturns
                 $original=DB::table('warehouse_stock_movements')->where('store_id',$u->store_id)->where('product_id',$p->id)
                     ->where('stock_ledger_id',$line['receipt_ledger_id'])->where('variant_key',$variant??0)->where('kind','aggregate')->first();
                 if(!$profile||!$original||$original->source_id!==null||(int)$original->quantity!==$line['received']||
-                    (int)$original->destination_id!==(int)$profile->default_warehouse_id)
-                    throw new OrderException('Lokasi penerimaan asli tidak cocok; retur lintas lokasi belum diizinkan.',409);
+                    (int)$original->destination_id<1)
+                    throw new OrderException('Lokasi penerimaan asli tidak cocok.',409);
                 $location=(int)$original->destination_id;
             }
             if(VariantStock::isVariant($p)){
                 if(!$variant)throw new OrderException('Varian retur tidak valid.',409);
                 $ledger=app(VariantStock::class)->move($p,$variant,-$qty,'out',$u,$row->reason,
-                    'supplier_return_batch',$id,null,$line['unit_cost']);
+                    'supplier_return_batch',$id,null,$line['unit_cost'],$location,$location);
             }else{
                 if($variant||$p->stock_mode!=='product'||(int)$p->stock_quantity<$qty||(int)$p->stock_quantity>StockArithmetic::MAX)
                     throw new OrderException('Stok retur tidak mencukupi atau mode berubah.',409);
-                $ledger=$p->adjustStock(-$qty,'out',$row->reason,$u->id,'supplier_return_batch',$id);
+                $ledger=$p->adjustStock(-$qty,'out',$row->reason,$u->id,'supplier_return_batch',$id,$location,$location);
                 $ledger->update(['unit_cost'=>$line['unit_cost']]);
             }
             $evidence[]=$line+['return_ledger_id'=>(int)$ledger->id,'warehouse_id'=>$location];

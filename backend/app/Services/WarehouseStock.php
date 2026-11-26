@@ -36,13 +36,16 @@ final class WarehouseStock
 
     /** Called after aggregate ledger insert, in the same transaction. Existing POS
      * and receipts use the immutable default location; no implicit cross-location sale. */
-    public function postDefault(Product $p,int $variant,StockLedger $ledger,int $before): void
+    public function postDefault(Product $p,int $variant,StockLedger $ledger,int $before,?int $explicitLocation=null,?int $originalLocation=null): void
     {
+        try{$routed=ProcurementPolicy::location((bool)$p->warehouse_tracking,(bool)config('mobile_checkout.warehouse_receipt_routing_enabled'),
+            $explicitLocation,$originalLocation,(string)$ledger->reference_type,$ledger->type,(int)$ledger->quantity);}
+        catch(\InvalidArgumentException){throw new OrderException('Rute mutasi stok tidak valid.',409);}
         if(!$p->warehouse_tracking)return;
         $this->transaction($p,(int)$ledger->user_id);
         if(!self::enabled()&&$ledger->type!=='refund')throw new OrderException('Pilot stok lokasi nonaktif.',409);
         $profile=$this->profile($p);
-        $loc=(int)$profile->default_warehouse_id;
+        $loc=$routed??(int)$profile->default_warehouse_id;
         $this->location($p,$loc,$ledger->type==='refund');
         $this->assertSum($p,$variant,$before);
         $row=$this->balance($p,$variant,$loc);

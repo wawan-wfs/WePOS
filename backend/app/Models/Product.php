@@ -198,8 +198,11 @@ class Product extends Model
         ?int $userId = null,
         ?string $referenceType = null,
         ?int $referenceId = null,
+        ?int $warehouseId = null,
+        ?int $originalWarehouseId = null,
     ): StockLedger {
         if ($this->stock_mode === 'variant') throw new \App\Services\OrderException('Gunakan mutasi stok per varian.',409);
+        if($warehouseId!==null&&!$this->warehouse_tracking)throw new \App\Services\OrderException('Produk belum dilacak per lokasi.',409);
         $before = (int) $this->stock_quantity;
         if($this->warehouse_tracking){
             $locked=static::where('store_id',$this->store_id)->whereKey($this->id)->lockForUpdate()->firstOrFail();
@@ -219,7 +222,7 @@ class Product extends Model
             'reference_id' => $referenceId,
             'notes' => $notes,
         ]);
-        if($this->warehouse_tracking)app(\App\Services\WarehouseStock::class)->postDefault($this,0,$ledger,$before);
+        if($this->warehouse_tracking)app(\App\Services\WarehouseStock::class)->postDefault($this,0,$ledger,$before,$warehouseId,$originalWarehouseId);
         return $ledger;
     }
 

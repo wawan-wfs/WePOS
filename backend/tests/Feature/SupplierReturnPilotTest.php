@@ -18,6 +18,7 @@ final class SupplierReturnPilotTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();$this->bootPos();
+        $this->manager->givePermissionTo('approve_supplier_returns');
         config(['mobile_checkout.enabled'=>true,'mobile_checkout.operations_enabled'=>true,
             'mobile_checkout.epoch'=>self::EPOCH,'mobile_checkout.partial_receipt_enabled'=>true,
             'mobile_checkout.supplier_return_enabled'=>true,'mobile_checkout.warehouse_stock_enabled'=>true]);

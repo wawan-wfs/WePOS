@@ -35,9 +35,10 @@ final class VariantStock
     }
 
     public function move(Product $p,int $variantId,int $delta,string $type,User $u,string $notes,
-        ?string $referenceType=null,?int $referenceId=null,?int $expectedRevision=null,?string $unitCost=null): StockLedger
+        ?string $referenceType=null,?int $referenceId=null,?int $expectedRevision=null,?string $unitCost=null,?int $warehouseId=null,?int $originalWarehouseId=null): StockLedger
     {
         $this->assertTransaction($p,$u);
+        if($warehouseId!==null&&!$p->warehouse_tracking)throw new OrderException('Varian belum dilacak per lokasi.',409);
         if(!self::isVariant($p)||!$p->track_stock||(!self::enabled()&&$type!=='refund'))
             throw new OrderException('Mode stok varian tidak tersedia.',409);
         if(!in_array($type,['sale','refund','opname','in','out'],true))throw new OrderException('Jenis mutasi varian tidak valid.');
@@ -55,7 +56,7 @@ final class VariantStock
             'user_id'=>$u->id,'type'=>$type,'quantity'=>$delta,'quantity_before'=>$before,'quantity_after'=>$next['aggregate'],
             'variant_quantity_before'=>$variantBefore,'variant_quantity_after'=>$next['balance'],'variant_stock_revision'=>$next['revision'],
             'unit_cost'=>$unitCost,'notes'=>$notes,'reference_type'=>$referenceType,'reference_id'=>$referenceId]);
-        if($p->warehouse_tracking)app(WarehouseStock::class)->postDefault($p,$variantId,$ledger,$variantBefore);
+        if($p->warehouse_tracking)app(WarehouseStock::class)->postDefault($p,$variantId,$ledger,$variantBefore,$warehouseId,$originalWarehouseId);
         return $ledger;
     }
 

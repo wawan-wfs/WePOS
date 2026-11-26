@@ -32,7 +32,7 @@ const modules: Array<{ title: string; items: Record<string, string> }> = [
         title: 'Produk & kategori',
         items: { view_products: 'Melihat produk', create_products: 'Menambah produk', edit_products: 'Mengubah produk & modifier', delete_products: 'Menghapus produk', view_categories: 'Melihat kategori', manage_categories: 'Mengelola kategori' },
     },
-    { title: 'Inventori', items: { view_inventory: 'Melihat stok', manage_inventory: 'Supplier & purchase order', stock_adjustment: 'Menyesuaikan stok', stock_opname: 'Stock opname' } },
+    { title: 'Inventori', items: { view_inventory: 'Melihat stok', manage_inventory: 'Supplier & purchase order', approve_supplier_returns: 'Menyetujui / menolak retur supplier', stock_adjustment: 'Menyesuaikan stok', stock_opname: 'Stock opname' } },
     { title: 'Pesanan', items: { view_orders: 'Melihat riwayat pesanan', manage_orders: 'Mengelola pesanan', refund_orders: 'Refund pesanan selesai' } },
     { title: 'Shift & kas', items: { manage_shifts: 'Buka / tutup shift', view_all_shifts: 'Melihat shift semua kasir' } },
     { title: 'Pelanggan', items: { view_customers: 'Melihat pelanggan', manage_customers: 'Mengelola pelanggan & poin' } },
@@ -40,7 +40,7 @@ const modules: Array<{ title: string; items: Record<string, string> }> = [
     { title: 'Keuangan', items: { view_finance: 'Melihat keuangan', manage_expenses: 'Mengelola pengeluaran' } },
     { title: 'Pengaturan & tim', items: { manage_settings: 'Pengaturan toko, backup, log', manage_store: 'Profil toko', view_users: 'Melihat karyawan', manage_users: 'Mengelola karyawan', manage_roles: 'Mengelola peran' } },
 ];
-const PRIVILEGED = ['manage_users', 'manage_roles'];
+const PRIVILEGED = ['manage_users', 'manage_roles', 'approve_supplier_returns'];
 
 export default function RolesIndex({ roles, permissions, intent, editId, canGrantPrivileged,canManageGlobalRoles }: RolesIndexProps) {
     const confirm = useConfirm();
