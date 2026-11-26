@@ -11,7 +11,7 @@ final class VariantOpeningService
     public function migrate(Product $p,User $u,array $input): array
     {
         if(DB::transactionLevel()<1||(int)$p->store_id!==(int)$u->store_id)throw new \LogicException('Scoped locked transaction required');
-        if(!VariantStock::enabled()||!config('mobile_checkout.variant_opening_enabled')||VariantStock::isVariant($p)||
+        if($p->warehouse_tracking||!VariantStock::enabled()||!config('mobile_checkout.variant_opening_enabled')||VariantStock::isVariant($p)||
             !$p->track_stock||!$p->is_active||(int)$p->stock_quantity!==(int)$input['expected_stock']||
             OrderItem::where('product_id',$p->id)->exists()||PurchaseOrderItem::where('product_id',$p->id)->exists())
             throw new OrderException('Produk tidak memenuhi syarat migrasi stok.',409);

@@ -8,6 +8,7 @@ return [
     'catalog_admin_enabled' => env('WEPOS_MOBILE_CATALOG_ADMIN_ENABLED', false),
     'variant_stock_enabled' => env('WEPOS_VARIANT_STOCK_ENABLED', false),
     'variant_opening_enabled' => env('WEPOS_VARIANT_OPENING_ENABLED', false),
+    'warehouse_stock_enabled' => env('WEPOS_WAREHOUSE_STOCK_ENABLED', false),
     'partial_receipt_enabled' => env('WEPOS_PARTIAL_RECEIPT_ENABLED', false),
     'warehouse_registry_enabled' => env('WEPOS_WAREHOUSE_REGISTRY_ENABLED', false),
     // External generation, never restored from the sales database.

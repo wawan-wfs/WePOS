@@ -13,7 +13,7 @@ final class VariantStock
     public function activate(Product $p,User $u): void
     {
         $this->assertTransaction($p,$u);
-        if(!self::enabled()||self::isVariant($p)||!$p->track_stock||!$p->is_active||$p->stock_quantity!=0||
+        if(!self::enabled()||$p->warehouse_tracking||self::isVariant($p)||!$p->track_stock||!$p->is_active||$p->stock_quantity!=0||
             !$p->variants()->where('is_active',true)->exists()||
             $p->variants()->where('stock_quantity','!=',0)->exists()||
             OrderItem::where('product_id',$p->id)->exists()||
@@ -49,12 +49,14 @@ final class VariantStock
         $before=(int)$p->stock_quantity;$variantBefore=(int)$v->stock_quantity;
         try{$next=StockArithmetic::move($before,$variantBefore,$delta,(int)$v->stock_revision);}
         catch(\InvalidArgumentException $e){throw new OrderException('Kuantitas stok varian di luar batas.',409);}
-        $v->forceFill(['stock_quantity'=>$next['balance'],'stock_revision'=>$next['revision']])->save();
-        $p->forceFill(['stock_quantity'=>$next['aggregate']])->save();
-        return StockLedger::create(['store_id'=>$u->store_id,'product_id'=>$p->id,'variant_id'=>$v->id,
+        $v->saveStockBalance($next['balance'],$next['revision']);
+        $p->saveWarehouseAggregate($next['aggregate']);
+        $ledger=StockLedger::create(['store_id'=>$u->store_id,'product_id'=>$p->id,'variant_id'=>$v->id,
             'user_id'=>$u->id,'type'=>$type,'quantity'=>$delta,'quantity_before'=>$before,'quantity_after'=>$next['aggregate'],
             'variant_quantity_before'=>$variantBefore,'variant_quantity_after'=>$next['balance'],'variant_stock_revision'=>$next['revision'],
             'unit_cost'=>$unitCost,'notes'=>$notes,'reference_type'=>$referenceType,'reference_id'=>$referenceId]);
+        if($p->warehouse_tracking)app(WarehouseStock::class)->postDefault($p,$variantId,$ledger,$variantBefore);
+        return $ledger;
     }
 
     private function assertAggregate(Product $p,bool $lock): void
