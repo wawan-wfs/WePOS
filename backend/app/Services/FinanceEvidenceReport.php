@@ -55,7 +55,17 @@ final class FinanceEvidenceReport
                 }
             }catch(\InvalidArgumentException){$referencesComplete=false;}
         }
-        return ['basis'=>'prospective_internal_tender_v1_period_movements','currency'=>'IDR','journal_complete'=>!$limit&&$invalid===0,
+        $actual=DB::table('actual_cost_snapshots')->where('store_id',$u->store_id)
+            ->whereBetween('created_at',[$p->start,$p->end])->limit(10001)->get(['kind','method','cost_minor']);
+        $actualTotals=['sale'=>0,'reversal'=>0];$actualComplete=$actual->count()<=10000;$methods=[];
+        if($actualComplete)foreach($actual as $r){
+            if(!isset($actualTotals[$r->kind])||!in_array($r->method,['fifo','weighted_average'],true)||(int)$r->cost_minor<0||
+                (int)$r->cost_minor>AccountingPolicy::MAX-$actualTotals[$r->kind]){$actualComplete=false;break;}
+            $actualTotals[$r->kind]+=(int)$r->cost_minor;$methods[$r->method]=true;
+        }
+        return ['actual_cost'=>['complete'=>$actualComplete,'methods'=>array_keys($methods),'count'=>$actualComplete?$actual->count():null,
+            'sale_minor'=>$actualComplete?$actualTotals['sale']:null,'reversal_minor'=>$actualComplete?$actualTotals['reversal']:null,'gl_posted'=>false],
+            'basis'=>'prospective_internal_tender_v1_period_movements','currency'=>'IDR','journal_complete'=>!$limit&&$invalid===0,
             'limit_exceeded'=>$limit,'invalid_entries'=>$limit?null:$invalid,'entries'=>$limit?null:$entries->count(),
             'accounts'=>$limit?[]:array_values($accounts),'references_complete'=>$referencesComplete,
             'cost_sale_minor'=>$referencesComplete?$costTotals['sale']:null,'cost_reversal_minor'=>$referencesComplete?$costTotals['reversal']:null,

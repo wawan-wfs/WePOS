@@ -4,7 +4,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 
 type Daily = {day:string;transactions:number;billed:number;posted:number};
 type Mismatch = {id:number;order_number:string;billed:number|string;posted:number|string};
-type FinanceEvidence = {journal_complete:boolean;limit_exceeded:boolean;invalid_entries:number|null;entries:number|null;accounts:{account:string;debit:number;credit:number}[];references_complete:boolean;cost_sale_minor:number|null;cost_reversal_minor:number|null;approved_credit_minor:number|null};
+type FinanceEvidence = {actual_cost?:{complete:boolean;methods:string[];count:number|null;sale_minor:number|null;reversal_minor:number|null;gl_posted:boolean};journal_complete:boolean;limit_exceeded:boolean;invalid_entries:number|null;entries:number|null;accounts:{account:string;debit:number;credit:number}[];references_complete:boolean;cost_sale_minor:number|null;cost_reversal_minor:number|null;approved_credit_minor:number|null};
 type Report = {period:string;from:string;to:string;timezone:string;currency:string;as_of:string;
     summary:{transactions:number;billed:number;posted:number;difference:number;mismatches:number;refund_count:number;refund_amount:number};
     daily:Daily[];mismatches:Mismatch[];finance_evidence?:FinanceEvidence|null;procurement_reference?:{complete:boolean;limit_exceeded:boolean;invalid_rows:number|null;receipt_value:string|null;return_value:string|null;receipt_rows:number|null;return_rows:number|null}|null};
@@ -34,6 +34,12 @@ export default function Reconciliation({report}:{report:Report}) {
                 <p className="text-sm text-muted">Hanya periode terpilih dan transaksi yang diposting sejak pilot aktif. Bukan neraca saldo penuh; non-tunai memakai akun clearing.</p>
                 {!finance.journal_complete&&<p role="status">{finance.limit_exceeded?'Batas jurnal terlampaui.':'Jurnal tidak valid: '+finance.invalid_entries+'. Hanya subset valid.'}</p>}
                 {!finance.limit_exceeded&&<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th scope="col">Akun</th><th scope="col">Debit</th><th scope="col">Kredit</th></tr></thead><tbody>{finance.accounts.map(a=><tr key={a.account} className="border-t"><td className="p-2">{a.account}</td><td className="p-2 text-right">{money(a.debit/100)}</td><td className="p-2 text-right">{money(a.credit/100)}</td></tr>)}</tbody></table></div>}
+                {finance.actual_cost&&<section className="border rounded-xl p-4 space-y-2">
+                    <h4 className="font-semibold">COGS berdasarkan replay biaya akuisisi</h4>
+                    <p className="text-sm text-muted">Store-wide per produk/varian, hanya snapshot yang tercatat. Belum diposting ke general ledger.</p>
+                    {finance.actual_cost.complete?<><p className="text-sm">{finance.actual_cost.count} mutasi · {finance.actual_cost.methods.join(', ')||'belum ada metode'}</p>
+                    <div className="grid sm:grid-cols-2 gap-2"><div>Biaya penjualan: <strong>{money(Number(finance.actual_cost.sale_minor)/100)}</strong></div><div>Reversal: <strong>{money(Number(finance.actual_cost.reversal_minor)/100)}</strong></div></div></>:<p role="status">Bukti tidak lengkap atau melebihi batas.</p>}
+                </section>}
                 <h4 className="font-medium">Referensi non-posting</h4>
                 {finance.references_complete?<div className="grid sm:grid-cols-3 gap-2">{[['Standar biaya penjualan',finance.cost_sale_minor],['Standar biaya reversal',finance.cost_reversal_minor],['Dokumen kredit supplier',finance.approved_credit_minor]].map(([label,value])=><div key={String(label)} className="border rounded-xl p-3"><p className="text-sm">{label}</p><strong>{money(Number(value)/100)}</strong></div>)}</div>:<p role="status">Referensi tidak lengkap atau melampaui batas.</p>}
             </section>}

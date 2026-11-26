@@ -57,6 +57,12 @@ jobs:
           flutter-version: '3.38.5'
           cache: true
 
+      - name: JVM authenticated journal codec regression
+        run: |
+          mkdir -p "$RUNNER_TEMP/journal-codec"
+          javac -d "$RUNNER_TEMP/journal-codec" android/app/src/main/java/com/wepos/wepos_mobile/JournalAead.java tools/JournalAeadCheck.java
+          java -cp "$RUNNER_TEMP/journal-codec" com.wepos.wepos_mobile.JournalAeadCheck
+
       - name: Resolve dependencies
         run: |
           flutter pub get --enforce-lockfile
