@@ -127,6 +127,12 @@ class _InsightsScreenState extends State<InsightsScreen> {
               if(data['finance_evidence']['journal_complete']!=true)const Text('Bukti jurnal tidak lengkap atau melampaui batas.'),
               for(final a in data['finance_evidence']['accounts'] as List)ListTile(title:Text(a['account'].toString()),
                 subtitle:Text('Debit '+_money((a['debit'] as num)/100)+' · Kredit '+_money((a['credit'] as num)/100))),
+              if(data['finance_evidence']['payable'] is Map)...[
+                const Text('Mutasi payable pilot · bukan saldo utang lengkap'),
+                if(data['finance_evidence']['payable']['complete']==true)...[
+                  for(final key in ['invoice_minor','credit_minor','reversal_minor','movement_minor'])ListTile(title:Text(key),trailing:Text(_money((data['finance_evidence']['payable'][key] as num)/100))),
+                ]else const Text('Bukti payable tidak lengkap.'),
+              ],
               if(data['finance_evidence']['actual_cost'] is Map)...[
                 const Text('COGS replay biaya akuisisi · belum posting GL'),
                 if(data['finance_evidence']['actual_cost']['complete']==true)...[

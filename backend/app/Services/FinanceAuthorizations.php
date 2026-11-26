@@ -18,7 +18,8 @@ final class FinanceAuthorizations
     private function flag(string $kind): bool
     {
         return match($kind){'standard_cost'=>(bool)config('mobile_checkout.standard_cost_enabled'),
-            'supplier_credit'=>(bool)config('mobile_checkout.supplier_credit_enabled'),default=>false};
+            'supplier_credit'=>(bool)config('mobile_checkout.supplier_credit_enabled'),
+            'supplier_invoice'=>(bool)config('mobile_checkout.supplier_payable_enabled'),default=>false};
     }
 
     public function draft(User $u,array $input): array
@@ -58,6 +59,10 @@ final class FinanceAuthorizations
             }
             DB::table('finance_authorizations')->where('id',$id)->where('state','pending')->update([
                 'state'=>$state,'decided_by'=>$u->id,'decided_at'=>now(),'decision_reason'=>trim($reason)]);
+            if($state==='approved'&&$r->kind==='supplier_invoice'){
+                $approved=DB::table('finance_authorizations')->where('id',$id)->first();
+                app(ProcurementAccounts::class)->invoice($u,$approved,app(ReceiptEvidence::class)->batch((int)$u->store_id,(int)$r->subject_id));
+            }
             $this->audit($u,$id,$state);
             return $this->project(DB::table('finance_authorizations')->where('id',$id)->first());
         },3);
@@ -81,6 +86,17 @@ final class FinanceAuthorizations
             if(!$product->is_active||!$product->track_stock||(VariantStock::isVariant($product)?(!$v||!$product->variants()->whereKey($v)->where('is_active',true)->exists()):$v!==0))
                 throw new OrderException('Scope standar biaya tidak valid.',409);
             return null;
+        }
+        if($p['kind']==='supplier_invoice'){
+            if((int)$p['variant_key']!==0)throw new OrderException('Invoice harus merujuk batch penerimaan.',422);
+            $receipt=app(ReceiptEvidence::class)->batch((int)$u->store_id,(int)$p['subject_id']);
+            try{ProcurementPostingPolicy::invoice($receipt['total_minor'],(int)$p['amount_minor']);}
+            catch(\InvalidArgumentException){throw new OrderException('Invoice harus sama dengan nilai batch penerimaan.',409);}
+            if(DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('kind','supplier_invoice')->whereIn('state',['pending','approved'])
+                ->when($except!==null,fn($q)=>$q->where('id','!=',$except))
+                ->where(fn($q)=>$q->where('subject_id',$p['subject_id'])->orWhere(fn($x)=>$x->where('supplier_id',$receipt['supplier_id'])->where('document_ref',$p['document_ref'])))->exists())
+                throw new OrderException('Invoice atau batch sudah dipakai.',409);
+            return $receipt['supplier_id'];
         }
         if($p['kind']!=='supplier_credit'||(int)$p['variant_key']!==0)throw new OrderException('Jenis dokumen tidak valid.',422);
         $r=DB::table('supplier_return_batches')->where('store_id',$u->store_id)->where('id',$p['subject_id'])->where('state','approved')->lockForUpdate()->first();
@@ -109,6 +125,12 @@ final class FinanceAuthorizations
         return (int)$r->supplier_id;
     }
 
+    public function verifyApproved(User $u,object $r): void
+    {
+        if(DB::transactionLevel()<1||$r->state!=='approved'||(int)$r->store_id!==(int)$u->store_id||
+            $this->validate($u,(array)$r,(int)$r->id)!=(int)$r->supplier_id)throw new OrderException('Bukti persetujuan berubah.',409);
+    }
+
     private function audit(User $u,int $id,string $action): void
     {
         if(!ActivityLogger::log('finance','authorization_'.$action,'Bukti finansial '.$action,null,['authorization_id'=>$id],$u))
@@ -117,7 +139,7 @@ final class FinanceAuthorizations
     private function project(object $r): array
     {
         $out=(array)$r;unset($out['request_hash'],$out['request_key']);
-        return $out+['financial_posting'=>false,'settlement_verified'=>false];
+        return $out+['financial_posting'=>$r->kind==='supplier_invoice'&&$r->state==='approved','settlement_verified'=>false];
     }
 
     public function listing(User $u,?int $before): array
@@ -128,6 +150,7 @@ final class FinanceAuthorizations
         $more=$rows->count()>50;$rows=$rows->take(50);
         return ['data'=>$rows->map(fn($r)=>$this->project($r))->values()->all(),'next_before'=>$more?(int)$rows->last()->id:null,
             'can_draft'=>self::canDraft($u),'can_approve'=>self::canDraft($u)&&$u->hasRole('owner'),'actor_id'=>(int)$u->id,
-            'standard_cost_enabled'=>$this->flag('standard_cost'),'supplier_credit_enabled'=>$this->flag('supplier_credit')];
+            'standard_cost_enabled'=>$this->flag('standard_cost'),'supplier_credit_enabled'=>$this->flag('supplier_credit'),'supplier_payable_enabled'=>$this->flag('supplier_invoice'),
+            'payable'=>app(ProcurementAccounts::class)->listing($u)];
     }
 }
