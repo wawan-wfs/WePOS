@@ -29,6 +29,7 @@ final class RestoreSnapshotGuard
         self::verifyPurchaseBatches($current,$candidate);
         self::verifySupplierReturns($current,$candidate);
         self::verifyWarehouseEvidence($current,$candidate);
+        self::verifyOrderRoutes($current,$candidate);
 
         $table = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mobile_checkout_receipts'";
         if (!$current->query($table)->fetchColumn()) {
@@ -188,6 +189,20 @@ final class RestoreSnapshotGuard
                     PurchaseAmounts::minor((string)$l['unit_cost'])!==PurchaseAmounts::minor($line['unit_cost']))
                     throw new RuntimeException('Ledger retur supplier berbeda.');
             }
+        }
+        $rows->closeCursor();
+    }
+
+    private static function verifyOrderRoutes(PDO $current,PDO $candidate): void
+    {
+        $has=fn(PDO $db)=>in_array('warehouse_id',array_column($db->query('PRAGMA table_info(orders)')->fetchAll(PDO::FETCH_ASSOC),'name'),true);
+        if(!$has($current))return;
+        $rows=$current->query('SELECT id,store_id,warehouse_id FROM orders WHERE warehouse_id IS NOT NULL');
+        $lookup=$has($candidate)?$candidate->prepare('SELECT id,store_id,warehouse_id FROM orders WHERE id=?'):null;
+        while($row=$rows->fetch(PDO::FETCH_ASSOC)){
+            if(!$lookup)throw new RuntimeException('Snapshot kehilangan lokasi order.');
+            $lookup->execute([$row['id']]);$saved=$lookup->fetch(PDO::FETCH_ASSOC);$lookup->closeCursor();
+            if($saved!==$row)throw new RuntimeException('Lokasi order snapshot berbeda.');
         }
         $rows->closeCursor();
     }

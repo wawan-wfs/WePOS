@@ -27,7 +27,7 @@ class MobileCheckout
         $store = $user->store;
         $priced = $this->price($user, $store, $data, false);
 
-        return $this->totals($priced) + ['shift_id' => $shift->id];
+        return $this->totals($priced) + ['shift_id' => $shift->id] + (isset($data['warehouse_id'])?['warehouse_id'=>(int)$data['warehouse_id']]:[]);
     }
 
     public function checkout(User $user, array $data): array
@@ -89,6 +89,7 @@ class MobileCheckout
             // Do not pass the legacy globally unique web idempotency key.
             $order = $this->orders->create($user, $shift, [
                 'items' => $data['items'],
+                'warehouse_id' => $data['warehouse_id']??null,
                 'order_type' => $data['order_type'] ?? 'takeaway',
                 'table_number' => $data['table_number'] ?? null,
                 'discount_id' => $data['discount_id'] ?? null,
@@ -118,6 +119,7 @@ class MobileCheckout
             ];
             if (($data['contract_version'] ?? 1) === 2) {
                 $receipt['contract_version'] = 2;
+                if(isset($data['warehouse_id']))$receipt['warehouse_id']=(int)$order->warehouse_id;
             }
             DB::table('mobile_checkout_receipts')->where('id', $entry->id)->update([
                 'order_id' => $order->id,
@@ -234,7 +236,9 @@ class MobileCheckout
                     throw new OrderException('Varian wajib dipilih untuk '.$line['product']->name.'.');
                 }
             }
-            $this->orders->assertStock($priced['lines'],$lock);
+            $warehouse=isset($data['warehouse_id'])?(int)$data['warehouse_id']:null;
+            $this->orders->validateRoute((int)$store->id,$warehouse,$lock);
+            $this->orders->assertStock($priced['lines'],$lock,$warehouse);
             return $priced;
         }
         $ids = collect($data['items'])->pluck('product_id')->unique()->sort()->values();

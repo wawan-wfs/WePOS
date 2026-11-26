@@ -38,9 +38,22 @@ final class WarehouseStock
      * and receipts use the immutable default location; no implicit cross-location sale. */
     public function postDefault(Product $p,int $variant,StockLedger $ledger,int $before,?int $explicitLocation=null,?int $originalLocation=null): void
     {
+        if($ledger->reference_type==='order'&&in_array($ledger->type,['sale','refund'],true)){
+            if($explicitLocation!==null||$originalLocation!==null)throw new OrderException('Override lokasi order ditolak.',409);
+            $order=\App\Models\Order::withTrashed()->where('store_id',$p->store_id)->whereKey($ledger->reference_id)->lockForUpdate()->first();
+            if(!$order)throw new OrderException('Order mutasi stok tidak ditemukan.',409);
+            if($ledger->type==='sale'){
+                try{$routed=WarehouseSalePolicy::sale($order->warehouse_id,(bool)config('mobile_checkout.warehouse_sale_routing_enabled'),(bool)$p->track_stock,(bool)$p->warehouse_tracking);}
+                catch(\InvalidArgumentException){throw new OrderException('Rute penjualan tidak valid.',409);}
+                if((int)$ledger->quantity>=0)throw new OrderException('Mutasi penjualan tidak valid.',409);
+            }else{
+                $routed=$this->originalSaleLocation($p,$variant,(int)$order->id,(int)$ledger->quantity,$order->warehouse_id);
+            }
+        }else{
         try{$routed=ProcurementPolicy::location((bool)$p->warehouse_tracking,(bool)config('mobile_checkout.warehouse_receipt_routing_enabled'),
             $explicitLocation,$originalLocation,(string)$ledger->reference_type,$ledger->type,(int)$ledger->quantity);}
         catch(\InvalidArgumentException){throw new OrderException('Rute mutasi stok tidak valid.',409);}
+        }
         if(!$p->warehouse_tracking)return;
         $this->transaction($p,(int)$ledger->user_id);
         if(!self::enabled()&&$ledger->type!=='refund')throw new OrderException('Pilot stok lokasi nonaktif.',409);
@@ -98,13 +111,13 @@ final class WarehouseStock
         return ['movement_id'=>$move,'product_id'=>$p->id,'variant_id'=>$variant?:null,'aggregate'=>$expected]+$next;
     }
 
-    public function assertDefaultAvailable(Product $p,array $variants,bool $lock): void
+    public function assertDefaultAvailable(Product $p,array $variants,bool $lock,?int $warehouseId=null): void
     {
         if(!$p->warehouse_tracking)return;
         if(!self::enabled())throw new OrderException('Pilot stok lokasi nonaktif.',409);
         $profile=DB::table('warehouse_stock_profiles')->where('store_id',$p->store_id)->where('product_id',$p->id)->when($lock,fn($q)=>$q->lockForUpdate())->first();
         if(!$profile)throw new OrderException('Profil lokasi hilang.',409);
-        $location=(int)$profile->default_warehouse_id;
+        $location=$warehouseId??(int)$profile->default_warehouse_id;
         if(!Warehouse::where('store_id',$p->store_id)->whereKey($location)->where('is_active',true)->exists())throw new OrderException('Lokasi penjualan tidak aktif.',409);
         $needed=VariantStock::isVariant($p)?$variants:[0=>array_sum($variants)];
         foreach($needed as $variant=>$qty){
@@ -112,6 +125,23 @@ final class WarehouseStock
                 ->where('variant_key',$variant)->where('warehouse_id',$location)->when($lock,fn($q)=>$q->lockForUpdate())->first();
             if(!$row||$row->quantity<$qty)throw new OrderException('Stok lokasi penjualan tidak mencukupi.',422);
         }
+    }
+
+    /** The original sale ledger is authoritative, even after routing is disabled. */
+    private function originalSaleLocation(Product $p,int $variant,int $orderId,int $quantity,?int $route): int
+    {
+        $rows=StockLedger::query()->from('stock_ledgers as s')
+            ->leftJoin(self::MOVEMENTS.' as m',function($join){
+                $join->on('m.stock_ledger_id','=','s.id')->on('m.store_id','=','s.store_id')->on('m.product_id','=','s.product_id');
+            })
+            ->where('s.store_id',$p->store_id)->where('s.product_id',$p->id)
+            ->where('s.reference_type','order')->where('s.reference_id',$orderId)->where('s.type','sale')
+            ->when($variant===0,fn($q)=>$q->whereNull('s.variant_id'),fn($q)=>$q->where('s.variant_id',$variant))
+            ->limit(2)->get(['s.quantity as sale_quantity','m.source_id','m.destination_id','m.kind','m.quantity','m.variant_key']);
+        if($rows->contains(fn($r)=>$r->variant_key===null||(int)$r->variant_key!==$variant))
+            throw new OrderException('Varian bukti lokasi penjualan tidak valid.',409);
+        try{return WarehouseSalePolicy::reversal($rows->map(fn($r)=>$r->getAttributes())->all(),$quantity,$route);}
+        catch(\InvalidArgumentException){throw new OrderException('Bukti lokasi penjualan tidak konsisten; rekonsiliasi diperlukan.',409);}
     }
 
     public function aggregate(Product $p,int $variant): int

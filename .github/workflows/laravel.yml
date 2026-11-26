@@ -90,6 +90,7 @@ jobs:
         php scripts/check-integrated-contracts.php
         php scripts/check-supplier-return-plan.php
         php scripts/check-procurement-policy.php
+        php scripts/check-warehouse-sale-policy.php
         python3 -W error::ResourceWarning scripts/check-recovery-history-sql.py
         python3 -W error::ResourceWarning scripts/check-warehouse-queries.py
         python3 -W error::ResourceWarning scripts/test-verify-backup.py

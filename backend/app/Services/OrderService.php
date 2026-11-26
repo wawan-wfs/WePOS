@@ -186,7 +186,7 @@ class OrderService
      *
      * @param  array<int, array<string, mixed>>  $lines
      */
-    public function assertStock(array $lines, bool $lock = false): void
+    public function assertStock(array $lines, bool $lock = false, ?int $warehouseId = null): void
     {
         try{$needed=StockArithmetic::grouped(array_map(fn($line)=>['product_id'=>$line['product']->id,
             'variant_id'=>$line['variant_id']??null,'quantity'=>$line['quantity']],$lines));}
@@ -195,7 +195,9 @@ class OrderService
         foreach($needed as $productId=>$variants){
             $product=Product::query()->when($lock,fn($q)=>$q->lockForUpdate())->find($productId);
             if(!$product)throw new OrderException('Produk tidak tersedia.',409);
-            if($product->warehouse_tracking)app(WarehouseStock::class)->assertDefaultAvailable($product,$variants,$lock);
+            try{WarehouseSalePolicy::sale($warehouseId,(bool)config('mobile_checkout.warehouse_sale_routing_enabled'),(bool)$product->track_stock,(bool)$product->warehouse_tracking);}
+            catch(\InvalidArgumentException){throw new OrderException('Produk belum dialokasikan ke lokasi atau pilot nonaktif.',409);}
+            if($product->warehouse_tracking)app(WarehouseStock::class)->assertDefaultAvailable($product,$variants,$lock,$warehouseId);
             if(VariantStock::isVariant($product)){
                 app(VariantStock::class)->assertAvailable($product,$variants,$lock);
             }elseif($product->track_stock&&$product->stock_quantity<array_sum($variants)){
@@ -273,7 +275,10 @@ class OrderService
             }
 
             $priced = $this->price($store, $data['items'], $data['discount_id'] ?? null, $manual, true);
-            $this->assertStock($priced['lines'], true);
+            try{$warehouseId=WarehouseSalePolicy::requested($data['warehouse_id']??null);}
+            catch(\InvalidArgumentException){throw new OrderException('Lokasi penjualan tidak valid.',422);}
+            $this->validateRoute((int)$store->id,$warehouseId,true);
+            $this->assertStock($priced['lines'], true,$warehouseId);
 
             if ($priced['discount']) {
                 $reserved = Discount::where('store_id', $store->id)->whereKey($priced['discount']->id)
@@ -287,6 +292,7 @@ class OrderService
             $order = Order::create([
                 'store_id' => $store->id,
                 'shift_id' => $shift->id,
+                'warehouse_id' => $warehouseId,
                 'user_id' => $user->id,
                 'customer_id' => $data['customer_id'] ?? null,
                 'discount_id' => $priced['discount']?->id,
@@ -430,12 +436,13 @@ class OrderService
             $order->payment_status = 'paid';
             $order->save();
 
+            $this->validateRoute((int)$order->store_id,$order->warehouse_id,true);
             // Deduct stock now (re-checked under lock) — a paid order owns its stock.
             $order->load('items.product');
             if($order->items->contains(fn($i)=>!$i->product))throw new OrderException('Produk order sudah tidak tersedia.',409);
             $this->assertStock(
                 $order->items->map(fn ($i) => ['product' => $i->product, 'quantity' => $i->quantity,'variant_id'=>$i->variant_id])->all(),
-                lock: true
+                lock: true, warehouseId: $order->warehouse_id
             );
             $this->deductStock($order, $user);
 
@@ -466,7 +473,7 @@ class OrderService
     public function cancel(Order $order, User $user, ?string $reason = null): Order
     {
         return DB::transaction(function () use ($order, $user, $reason) {
-            $order = Order::lockForUpdate()->findOrFail($order->id);
+            $order = Order::where('store_id',$user->store_id)->lockForUpdate()->findOrFail($order->id);
 
             if ($order->status === 'cancelled') {
                 throw new OrderException('Order sudah dibatalkan.');
@@ -519,7 +526,7 @@ class OrderService
     public function refund(Order $order, User $user, string $reason): Order
     {
         return DB::transaction(function () use ($order, $user, $reason) {
-            $order = Order::lockForUpdate()->findOrFail($order->id);
+            $order = Order::where('store_id',$user->store_id)->lockForUpdate()->findOrFail($order->id);
 
             if ($order->payment_status !== 'paid') {
                 throw new OrderException('Hanya order yang sudah dibayar yang bisa direfund.');
@@ -565,6 +572,15 @@ class OrderService
     }
 
     /* ------------------------------------------------------------------ */
+
+    public function validateRoute(int $storeId,?int $warehouseId,bool $lock=false): void
+    {
+        if($warehouseId===null)return;
+        if(!WarehouseStock::enabled()||!config('mobile_checkout.warehouse_sale_routing_enabled')||
+            !\App\Models\Warehouse::where('store_id',$storeId)->whereKey($warehouseId)->where('is_active',true)
+                ->when($lock,fn($q)=>$q->lockForUpdate())->first())
+            throw new OrderException('Gudang penjualan tidak tersedia.',409);
+    }
 
     protected function deductStock(Order $order, User $user): void
     {
@@ -635,6 +651,7 @@ class OrderService
             $out[$item->product_id] = ($out[$item->product_id] ?? 0) + (int) $item->quantity;
         }
 
+        ksort($out,SORT_NUMERIC);
         return $out;
     }
 }

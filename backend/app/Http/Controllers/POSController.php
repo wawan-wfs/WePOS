@@ -83,7 +83,11 @@ class POSController extends Controller
             ->where(fn ($q) => $q->whereNull('usage_limit')->orWhereColumn('usage_count', '<', 'usage_limit'))
             ->get(['id', 'name', 'code', 'type', 'value', 'min_order as min_order_amount', 'max_discount']);
 
+        $locations=config('mobile_checkout.warehouse_sale_routing_enabled')&&\App\Services\WarehouseStock::enabled()
+            ?\App\Models\Warehouse::where('store_id',$storeId)->where('is_active',true)->orderBy('name')->limit(201)->get(['id','name']):collect();
+        if($locations->count()>200)$locations=collect();
         return Inertia::render('POS/Index', [
+            'warehouseOptions'=>$locations,
             'categories' => $categories,
             'products' => $products,
             'customers' => $customers,
@@ -116,6 +120,7 @@ class POSController extends Controller
             'discount_id' => ['nullable', 'exists:discounts,id'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'idempotency_key' => ['nullable', 'string', 'max:100'],
+            'warehouse_id'=>['nullable','integer','min:1'],
         ]);
 
         $user = $request->user();

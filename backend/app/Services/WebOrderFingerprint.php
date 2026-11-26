@@ -33,6 +33,8 @@ final class WebOrderFingerprint
             'discount_amount' => self::amount($data['discount_amount'] ?? 0),
             'notes' => $data['notes'] ?? null,
         ];
+        $warehouse=WarehouseSalePolicy::requested($data['warehouse_id']??null);
+        if($warehouse!==null)$intent['warehouse_id']=$warehouse;
         return hash('sha256', json_encode($intent, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
     }
 

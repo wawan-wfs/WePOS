@@ -14,6 +14,7 @@ class Order extends Model
 
     protected $fillable = [
         'store_id',
+        'warehouse_id',
         'shift_id',
         'user_id',
         'customer_id',
@@ -38,6 +39,7 @@ class Order extends Model
     ];
 
     protected $casts = [
+        'warehouse_id' => 'integer',
         'cancelled_at' => 'datetime',
         'completed_at' => 'datetime',
         'subtotal' => 'decimal:2',
@@ -48,6 +50,13 @@ class Order extends Model
         'paid_amount' => 'decimal:2',
         'change_amount' => 'decimal:2',
     ];
+
+    protected static function booted(): void
+    {
+        static::updating(function(self $order){
+            if($order->isDirty('warehouse_id'))throw new \App\Services\OrderException('Lokasi order tidak dapat diubah.',409);
+        });
+    }
 
     protected $appends = ['formatted_total', 'status_label', 'payment_status_label'];
 

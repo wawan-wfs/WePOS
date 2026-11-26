@@ -41,7 +41,7 @@ final class ExpandedCheckoutIntent
         if ($discount < 0 || ($voucher !== null && $discount > 0)) {
             throw new InvalidArgumentException('Conflicting discount');
         }
-        return [
+        $intent=[
             'contract_version'=>2,
             'epoch'=>$data['epoch'],
             'request_key'=>strtolower($data['request_key']),
@@ -56,5 +56,8 @@ final class ExpandedCheckoutIntent
             'expected_total'=>(int)$data['expected_total'],
             'cash_tendered'=>(int)$data['cash_tendered'],
         ];
+        $warehouse=WarehouseSalePolicy::requested($data['warehouse_id']??null);
+        if($warehouse!==null)$intent['warehouse_id']=$warehouse;
+        return $intent;
     }
 }

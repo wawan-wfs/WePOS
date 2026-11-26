@@ -17,7 +17,10 @@ class CheckoutController
 
     public function capabilities(Request $request): JsonResponse
     {
-        return $this->json(['checkout_enabled' => $this->enabled($request),
+        $routing=$this->enabled($request)&&config('mobile_checkout.expanded_enabled')&&config('mobile_checkout.warehouse_sale_routing_enabled')&&\App\Services\WarehouseStock::enabled();
+        $warehouses=$routing?\App\Models\Warehouse::where('store_id',$request->user()->store_id)->where('is_active',true)->orderBy('id')->limit(201)->get(['id','name']):collect();
+        if($warehouses->count()>200){$routing=false;$warehouses=collect();}
+        return $this->json(['warehouse_routing_enabled'=>(bool)$routing,'warehouses'=>$warehouses,'checkout_enabled' => $this->enabled($request),
             'epoch' => CheckoutResolution::validEpoch(config('mobile_checkout.epoch')) ? config('mobile_checkout.epoch') : null,
             'expanded_checkout_enabled' => $this->enabled($request) && (bool)config('mobile_checkout.expanded_enabled'),
             'cash_only' => true, 'offline_finalization' => false]);
@@ -102,11 +105,12 @@ class CheckoutController
             return $base + [
                 'contract_version'=>['sometimes','integer','in:1'],
                 'discount_id'=>['prohibited'], 'order_type'=>['prohibited'],
-                'table_number'=>['prohibited'],'notes'=>['prohibited'],
+                'table_number'=>['prohibited'],'notes'=>['prohibited'],'warehouse_id'=>['prohibited'],
             ];
         }
         return array_replace($base, [
             'contract_version'=>['required','integer','in:2'],
+            'warehouse_id'=>['nullable','integer','min:1'],
             'items.*'=>['required','array:product_id,variant_id,quantity,modifiers,notes'],
             'items.*.product_id'=>['required','integer','min:1'],
             'items.*.variant_id'=>['nullable','integer','min:1'],
