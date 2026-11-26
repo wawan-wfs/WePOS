@@ -1,6 +1,7 @@
 # WePOS changelog
 
 ## Phase 11 — internal double-entry and approved finance evidence (CI deferred)
+- Opt-in historical warehouse opening for verified adjustment-only product balance: complete bounded ledger chain, expected history digest, counted multi-location allocation conserving aggregate, durable opening evidence and mobile journal. No inferred legacy order/PO location.
 - Variant modifier groups can inherit product groups or explicitly allow a subset/none, with revision check, tenant-scoped editor, shared pricing enforcement, Flutter draft projection, and web cart variant selection/persistence. Existing configured restrictions remain enforced if editing pilot is disabled.
 - Default-off transactional internal tender journal with exact minor-unit debit/credit rows, tax and service separation, explicit noncash clearing and original-entry reversal for refund/void even with posting disabled.
 - Forward-only approved standard-cost snapshots at stock sale and matching reversal. No historical backfill or automatic COGS. Two-person approval register with document reference and SHA-256 attestation, supplier-credit evidence bounded by verified physical-return ledger, no implied payable or external settlement.

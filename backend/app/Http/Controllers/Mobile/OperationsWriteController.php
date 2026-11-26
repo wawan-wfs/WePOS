@@ -35,6 +35,7 @@ final class OperationsWriteController
             'stock_count'=>$enabled && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory'),
             'variant_opening'=>$enabled && VariantStock::enabled() && config('mobile_checkout.variant_opening_enabled') && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory') && $this->allows($user,'manage_inventory'),
             'variant_stock'=>$enabled && VariantStock::enabled() && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory') && $this->allows($user,'manage_inventory'),
+            'warehouse_opening'=>$enabled && config('mobile_checkout.warehouse_opening_enabled') && \App\Services\WarehouseStock::enabled() && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory') && $this->allows($user,'stock_opname'),
             'warehouse_stock'=>$enabled && \App\Services\WarehouseStock::enabled() && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
             'supplier_return_approve'=>$enabled && config('mobile_checkout.supplier_return_enabled') && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory') && $this->allows($user,'approve_supplier_returns'),
             'warehouse_receipt_routing'=>$enabled && config('mobile_checkout.warehouse_receipt_routing_enabled') && config('mobile_checkout.partial_receipt_enabled') && \App\Services\WarehouseStock::enabled() && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
@@ -222,6 +223,35 @@ final class OperationsWriteController
             'default_warehouse_id'=>$profile?->default_warehouse_id,'stock_mode'=>$p->stock_mode,
             'variants'=>$variants->where('is_active',true)->values(),'variant_id'=>$variant?:null,'locations'=>$rows,
             'preview_only'=>true]);
+    }
+
+    public function warehouseOpeningPreview(Request $request,int $id,\App\Services\WarehouseStock $stock): JsonResponse
+    {
+        $u=$request->user();
+        abort_unless($this->enabled()&&$this->allows($u,'view_inventory')&&$this->allows($u,'manage_inventory')&&$this->allows($u,'stock_opname'),403);
+        try{return $this->json(DB::transaction(function()use($u,$id,$stock){
+            $p=Product::where('store_id',$u->store_id)->whereKey($id)->lockForUpdate()->firstOrFail();
+            $plan=$stock->openingPreview($p,$u);
+            $locations=\App\Models\Warehouse::where('store_id',$u->store_id)->where('is_active',true)->orderBy('id')->limit(201)->get(['id','name']);
+            if($locations->count()>200)throw new OrderException('Terlalu banyak lokasi.',409);
+            return $plan+['locations'=>$locations,'name'=>$p->name,'tracking'=>false];
+        }));}catch(OrderException $e){return $this->json(['message'=>$e->getMessage()],$e->status);}
+    }
+    public function warehouseOpening(Request $request,int $id,\App\Services\WarehouseStock $stock): JsonResponse
+    {
+        $d=$request->validate(['expected_stock'=>['required','integer','min:1','max:2147483647'],
+            'history_digest'=>['required','regex:/\A[a-f0-9]{64}\z/'],'default_warehouse_id'=>['required','integer','min:1'],
+            'allocations'=>['required','array','list','min:1','max:100'],'allocations.*'=>['required','array:warehouse_id,quantity'],
+            'allocations.*.warehouse_id'=>['required','integer','min:1','distinct'],'allocations.*.quantity'=>['required','integer','min:1','max:2147483647'],
+            'reason'=>['required','string','max:255'],'confirm_count'=>['required','accepted']]);
+        $rows=array_map(fn($r)=>['warehouse_id'=>(int)$r['warehouse_id'],'quantity'=>(int)$r['quantity']],$d['allocations']);
+        usort($rows,fn($a,$b)=>$a['warehouse_id']<=>$b['warehouse_id']);
+        $input=['product_id'=>$id,'expected_stock'=>(int)$d['expected_stock'],'history_digest'=>$d['history_digest'],
+            'default_warehouse_id'=>(int)$d['default_warehouse_id'],'allocations'=>$rows,'reason'=>trim($d['reason']),'confirm_count'=>true];
+        return $this->write($request,['view_inventory','manage_inventory','stock_opname'],'warehouse_opening',$input,function(User $u)use($id,$input,$stock){
+            $p=Product::where('store_id',$u->store_id)->whereKey($id)->lockForUpdate()->firstOrFail();
+            return $stock->opening($p,$u,$input);
+        });
     }
 
     public function warehouseActivate(Request $request,int $id,\App\Services\WarehouseStock $stock): JsonResponse

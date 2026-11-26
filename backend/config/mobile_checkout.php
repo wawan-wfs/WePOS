@@ -9,6 +9,7 @@ return [
     'variant_modifier_enabled'=>env('WEPOS_VARIANT_MODIFIER_ENABLED',false),
     'variant_stock_enabled' => env('WEPOS_VARIANT_STOCK_ENABLED', false),
     'variant_opening_enabled' => env('WEPOS_VARIANT_OPENING_ENABLED', false),
+    'warehouse_opening_enabled'=>env('WEPOS_WAREHOUSE_OPENING_ENABLED',false),
     'warehouse_stock_enabled' => env('WEPOS_WAREHOUSE_STOCK_ENABLED', false),
     'warehouse_sale_routing_enabled' => env('WEPOS_WAREHOUSE_SALE_ROUTING_ENABLED', false),
     'warehouse_receipt_routing_enabled' => env('WEPOS_WAREHOUSE_RECEIPT_ROUTING_ENABLED', false),

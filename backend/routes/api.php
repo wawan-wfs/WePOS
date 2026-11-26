@@ -40,6 +40,8 @@ Route::prefix('v1')->name('mobile.')->group(function () {
             Route::post('stock/count',[OperationsWriteController::class,'countStock']);
             Route::post('purchases',[OperationsWriteController::class,'createPurchase']);
             Route::get('warehouse/{id}/plan',[OperationsWriteController::class,'warehousePlan'])->whereNumber('id');
+            Route::get('warehouse/{id}/opening',[OperationsWriteController::class,'warehouseOpeningPreview'])->whereNumber('id');
+            Route::post('warehouse/{id}/opening',[OperationsWriteController::class,'warehouseOpening'])->whereNumber('id');
             Route::post('warehouse/{id}/activate',[OperationsWriteController::class,'warehouseActivate'])->whereNumber('id');
             Route::post('warehouse/{id}/transfer',[OperationsWriteController::class,'warehouseTransfer'])->whereNumber('id');
             Route::get('purchases/{id}/partial-receive',[OperationsWriteController::class,'previewPartialReceipt'])->whereNumber('id');

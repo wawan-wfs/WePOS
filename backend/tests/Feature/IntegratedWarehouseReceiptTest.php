@@ -111,6 +111,25 @@ final class IntegratedWarehouseReceiptTest extends TestCase
         $this->assertDatabaseMissing('warehouse_stock_balances',['product_id'=>$p->id,'warehouse_id'=>$a->id]);
     }
 
+    public function test_historical_opening_conserves_stock_and_rejects_stale_digest(): void
+    {
+        $p=$this->productFixture();$a=$this->location('OPEN-A');$b=$this->location('OPEN-B');
+        $p->adjustStock(10,'in','Counted legacy stock',$this->owner->id);
+        config(['mobile_checkout.warehouse_opening_enabled'=>true]);
+        $path='warehouse/'.$p->id.'/opening';
+        $preview=$this->api('GET',$path)->assertOk()->json();
+        $d=['expected_stock'=>10,'history_digest'=>$preview['history_digest'],'default_warehouse_id'=>$a->id,
+            'allocations'=>[['warehouse_id'=>$a->id,'quantity'=>4],['warehouse_id'=>$b->id,'quantity'=>6]],
+            'reason'=>'Physical count','confirm_count'=>true,'request_key'=>(string)Str::uuid()];
+        $this->api('POST',$path,array_replace($d,['history_digest'=>str_repeat('a',64)]))->assertConflict();
+        $this->api('POST',$path,$d)->assertOk()->assertJsonPath('stock',10);
+        $this->api('POST',$path,$d)->assertOk()->assertJsonPath('receipt.replayed',true);
+        $this->assertEquals(10,$p->fresh()->stock_quantity);
+        $this->assertDatabaseHas('warehouse_stock_balances',['product_id'=>$p->id,'warehouse_id'=>$a->id,'quantity'=>4]);
+        $this->assertDatabaseHas('warehouse_stock_balances',['product_id'=>$p->id,'warehouse_id'=>$b->id,'quantity'=>6]);
+        $this->assertDatabaseCount('warehouse_opening_evidence',1);
+    }
+
     public function test_activation_default_off_and_nonzero_legacy_stock_rejected(): void
     {
         $p=$this->productFixture();$w=$this->location('LOC-C');

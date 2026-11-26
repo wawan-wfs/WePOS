@@ -78,6 +78,27 @@ final class SupplierReturnPilotTest extends TestCase
         $this->api($this->owner,'GET',$path)->assertOk()->assertJsonPath('lines.0.returned',2);
     }
 
+    public function test_credit_document_register_does_not_mutate_stock_or_post_settlement(): void
+    {
+        [$p,$po,$item,$batch]=$this->fixture();
+        $return=$this->api($this->owner,'POST','supplier-returns/receipt/'.$batch,$this->requestData($item))->assertOk()->json('return_id');
+        $this->api($this->manager,'POST','supplier-returns/'.$return.'/approve',['confirm_dispatched'=>true])->assertOk();
+        $this->manager->givePermissionTo(['view_finance','manage_expenses']);
+        config(['mobile_checkout.supplier_credit_enabled'=>true]);
+        $path='/operations/finance-evidence';
+        $data=['request_key'=>(string)Str::uuid(),'kind'=>'supplier_credit','subject_id'=>$return,'variant_key'=>0,
+            'amount'=>'201.00','document_ref'=>'CN-1','document_sha256'=>str_repeat('b',64),'reason'=>'Supplier credit document'];
+        $this->actingAs($this->manager)->postJson($path,$data)->assertConflict();
+        $data['amount']='150.00';
+        $id=$this->actingAs($this->manager)->postJson($path,$data)->assertOk()->json('id');
+        $this->actingAs($this->manager)->postJson($path,$data)->assertOk()->assertJsonPath('id',$id);
+        $this->actingAs($this->owner)->postJson($path.'/'.$id.'/decision',['decision'=>'approve','reason'=>'Reviewed document'])
+            ->assertOk()->assertJsonPath('financial_posting',false)->assertJsonPath('settlement_verified',false);
+        $this->actingAs($this->manager)->postJson($path,array_replace($data,['request_key'=>(string)Str::uuid()]))->assertConflict();
+        $this->assertEquals(4,$p->fresh()->stock_quantity);
+        $this->assertDatabaseCount('accounting_entries',0);
+    }
+
     public function test_competing_draft_and_overreturn_rejected_without_double_stock(): void
     {
         [$p,$po,$item,$batch]=$this->fixture(true);

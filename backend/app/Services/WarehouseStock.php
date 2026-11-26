@@ -34,6 +34,58 @@ final class WarehouseStock
         return ['product_id'=>$p->id,'default_warehouse_id'=>$location,'warehouse_tracking'=>true];
     }
 
+    public function openingPreview(Product $p,User $u): array
+    {
+        $this->transaction($p,$u->id);
+        if(!self::enabled()||!config('mobile_checkout.warehouse_opening_enabled')||$p->warehouse_tracking||
+            !$p->is_active||!$p->track_stock||$p->stock_mode!=='product'||
+            OrderItem::where('product_id',$p->id)->exists()||PurchaseOrderItem::where('product_id',$p->id)->exists()||
+            $p->variants()->where('stock_quantity','!=',0)->exists()||
+            DB::table('warehouse_stock_profiles')->where('product_id',$p->id)->exists()||
+            DB::table(self::BALANCES)->where('product_id',$p->id)->exists()||
+            DB::table(self::MOVEMENTS)->where('product_id',$p->id)->exists())
+            throw new OrderException('Alokasi historis hanya untuk stok biasa dengan ledger penyesuaian lengkap tanpa histori order/PO.',409);
+        $rows=StockLedger::where('product_id',$p->id)->orderBy('id')->limit(10001)->lockForUpdate()->get();
+        if($rows->contains(fn($r)=>(int)$r->store_id!==(int)$p->store_id||$r->reference_id!==null))
+            throw new OrderException('Scope atau referensi ledger tidak valid.',409);
+        $history=$rows->map(fn($r)=>['id'=>(int)$r->id,'before'=>(int)$r->quantity_before,'delta'=>(int)$r->quantity,
+            'after'=>(int)$r->quantity_after,'type'=>$r->type,'reference'=>$r->reference_type,'variant'=>$r->variant_id])->all();
+        try{$digest=WarehouseOpeningPolicy::history($history,(int)$p->stock_quantity);}
+        catch(\InvalidArgumentException){throw new OrderException('Rantai saldo historis tidak terbukti.',409);}
+        return ['product_id'=>(int)$p->id,'stock'=>(int)$p->stock_quantity,'history_digest'=>$digest,
+            'last_ledger_id'=>(int)$rows->last()->id,'preview_only'=>true];
+    }
+
+    public function opening(Product $p,User $u,array $data): array
+    {
+        $plan=$this->openingPreview($p,$u);
+        if($plan['stock']!==$data['expected_stock']||!hash_equals($plan['history_digest'],$data['history_digest'])||trim($data['reason'])==='')
+            throw new OrderException('Bukti historis berubah. Muat ulang dan hitung fisik.',409);
+        try{$allocation=WarehouseOpeningPolicy::allocation($plan['stock'],$data['default_warehouse_id'],$data['allocations']);}
+        catch(\InvalidArgumentException){throw new OrderException('Jumlah alokasi tidak sama dengan stok sumber.',409);}
+        $locations=array_unique([...array_keys($allocation),$data['default_warehouse_id']]);sort($locations,SORT_NUMERIC);
+        foreach($locations as $id)$this->location($p,(int)$id);
+        DB::table('warehouse_stock_profiles')->insert(['product_id'=>$p->id,'store_id'=>$p->store_id,
+            'default_warehouse_id'=>$data['default_warehouse_id'],'user_id'=>$u->id,'created_at'=>now()]);
+        $p->enableWarehouseTracking();
+        $evidence=[];
+        foreach($allocation as $id=>$qty){
+            $row=$this->balance($p,0,$id);
+            $next=WarehouseStockMath::change(0,$qty,0);$this->updateBalance($row,$next);
+            $movement=DB::table(self::MOVEMENTS)->insertGetId(['store_id'=>$p->store_id,'product_id'=>$p->id,'variant_key'=>0,
+                'user_id'=>$u->id,'kind'=>'opening','quantity'=>$qty,'source_id'=>null,'destination_id'=>$id,
+                'destination_before'=>0,'destination_after'=>$qty,'destination_revision'=>1,'stock_ledger_id'=>null,
+                'reason'=>'Alokasi pembukaan historis','created_at'=>now()]);
+            $evidence[]=['warehouse_id'=>$id,'quantity'=>$qty,'movement_id'=>$movement];
+        }
+        $this->assertSum($p,0,$plan['stock']);
+        $id=DB::table('warehouse_opening_evidence')->insertGetId(['store_id'=>$p->store_id,'product_id'=>$p->id,'user_id'=>$u->id,
+            'default_warehouse_id'=>$data['default_warehouse_id'],'stock'=>$plan['stock'],'history_digest'=>$plan['history_digest'],
+            'last_ledger_id'=>$plan['last_ledger_id'],'allocation'=>json_encode($evidence,JSON_THROW_ON_ERROR),'reason'=>$data['reason'],'created_at'=>now()]);
+        if(!ActivityLogger::log('warehouse','historical_opening','Alokasi saldo lama',$p,['opening_id'=>$id],$u))throw new OrderException('Audit gagal.',503);
+        return ['opening_id'=>$id,'product_id'=>$p->id,'stock'=>$plan['stock'],'allocations'=>$evidence,'warehouse_tracking'=>true];
+    }
+
     /** Called after aggregate ledger insert, in the same transaction. Existing POS
      * and receipts use the immutable default location; no implicit cross-location sale. */
     public function postDefault(Product $p,int $variant,StockLedger $ledger,int $before,?int $explicitLocation=null,?int $originalLocation=null): void

@@ -21,7 +21,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
   bool _busy=false,_uncertain=false;
   Map<String,dynamic>? _result,_pending;
   final _journal=OperationJournal.instance;
-  static const _operations={'open':'shift_open','close':'shift_close','refund':'cash_refund','stock':'stock_count','receive':'purchase_receive','partialReceive':'purchase_partial_receive','returnDraft':'supplier_return_draft','returnApprove':'supplier_return_approve','returnCancel':'supplier_return_decision','returnReject':'supplier_return_decision','warehouseActivate':'warehouse_activate','warehouseTransfer':'warehouse_transfer','purchase':'purchase_create','variantActivate':'variant_activate','variantCount':'variant_count','variantOpening':'variant_opening'};
+  static const _operations={'open':'shift_open','close':'shift_close','refund':'cash_refund','stock':'stock_count','receive':'purchase_receive','partialReceive':'purchase_partial_receive','returnDraft':'supplier_return_draft','returnApprove':'supplier_return_approve','returnCancel':'supplier_return_decision','returnReject':'supplier_return_decision','warehouseActivate':'warehouse_activate','warehouseOpening':'warehouse_opening','warehouseTransfer':'warehouse_transfer','purchase':'purchase_create','variantActivate':'variant_activate','variantCount':'variant_count','variantOpening':'variant_opening'};
   Map<String,dynamic>? _selectedVariant,_purchaseVariant,_opening;
   final _allocation=<int,TextEditingController>{};
   final _receiptInputs=<int,TextEditingController>{};
@@ -49,9 +49,10 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
     if(_caps['supplier_return']==true)...['returnDraft','returnCancel'],
     if(_caps['supplier_return_approve']==true)...['returnApprove','returnReject'],
     if(_caps['warehouse_stock']==true)...['warehouseActivate','warehouseTransfer'],
+    if(_caps['warehouse_opening']==true)'warehouseOpening',
   ];
   static const _labels={'open':'Buka shift','close':'Tutup shift','refund':'Catat refund tunai',
-    'stock':'Stock opname','receive':'Terima purchase order penuh','partialReceive':'Penerimaan PO per baris','returnDraft':'Ajukan retur supplier','returnApprove':'Konfirmasi retur fisik','returnCancel':'Batalkan pengajuan retur','returnReject':'Tolak retur supplier','warehouseActivate':'Aktivasi stok lokasi','warehouseTransfer':'Transfer antar-gudang','purchase':'Buat purchase order','variantActivate':'Aktifkan stok varian','variantCount':'Opname varian','variantOpening':'Alokasi stok lama'};
+    'stock':'Stock opname','receive':'Terima purchase order penuh','partialReceive':'Penerimaan PO per baris','returnDraft':'Ajukan retur supplier','returnApprove':'Konfirmasi retur fisik','returnCancel':'Batalkan pengajuan retur','returnReject':'Tolak retur supplier','warehouseActivate':'Aktivasi stok lokasi','warehouseOpening':'Alokasi saldo gudang lama','warehouseTransfer':'Transfer antar-gudang','purchase':'Buat purchase order','variantActivate':'Aktifkan stok varian','variantCount':'Opname varian','variantOpening':'Alokasi stok lama'};
   Future<void> _refresh()async{
     if(_busy||!_valid)return;
     setState((){_busy=true;_caps={};_message=null;});
@@ -94,7 +95,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
       target.text=row['id'].toString();
       if(_action=='variantOpening')_clearOpening();
       if(_action=='partialReceive')_clearReceiptPlan();
-      if(_action=='warehouseActivate'||_action=='warehouseTransfer')_clearWarehouse();
+      if(_action=='warehouseActivate'||_action=='warehouseTransfer'||_action=='warehouseOpening')_clearWarehouse();
       if(kind=='products')_expected.text=row['stock'].toString();
       if(kind=='refunds')_amount.text=(num.tryParse(row['amount'].toString())?.toStringAsFixed(0)??'');
       if(kind=='variants'){_selectedVariant=row;_amount.text=row['stock'].toString();}
@@ -160,17 +161,19 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
   }
   void _clearWarehouse(){
     _warehousePlan=null;_warehouseFrom=null;_warehouseTo=null;_warehouseVariant=null;
+    if(_action=='warehouseOpening')_clearOpening();
   }
   Future<void> _previewWarehouse({int? variant})async{
     if(!_valid||_busy||_uncertain)return;
     final id=int.tryParse(_id.text);if(id==null)return;
-    setState((){_busy=true;_warehousePlan=null;_warehouseFrom=null;_warehouseTo=null;_warehouseVariant=variant;_message=null;});
+    setState((){_busy=true;if(_action=='warehouseOpening')_clearOpening();_warehousePlan=null;_warehouseFrom=null;_warehouseTo=null;_warehouseVariant=variant;_message=null;});
     try{
-      final raw=await _request('GET','/operations/warehouse/'+id.toString()+'/plan',
+      final raw=await _request('GET','/operations/warehouse/'+id.toString()+(_action=='warehouseOpening'?'/opening':'/plan'),
         query:variant==null?null:{'variant_id':variant}) as Map;
       if(!_valid)return;
       if(raw['product_id']!=id||raw['preview_only']!=true)throw const FormatException('Invalid warehouse plan');
       _warehousePlan=Map<String,dynamic>.from(raw);
+      if(_action=='warehouseOpening'){_clearOpening();for(final w in raw['locations'] as List){_allocation[w['id'] as int]=TextEditingController(text:'0');}}
     }catch(_){if(_valid)_message='Saldo lokasi tidak tersedia. Muat ulang.';}
     finally{if(mounted)setState(()=>_busy=false);}
   }
@@ -231,6 +234,14 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
           if(_warehousePlan==null||_warehousePlan!['product_id']!=id||_warehousePlan!['tracking']==true||_location(_warehouseTo)==null)
             throw const FormatException('Pilih produk baru dan lokasi default.');
           path='/operations/warehouse/'+id.toString()+'/activate';data['warehouse_id']=_warehouseTo;data['confirm_empty_product']=true;break;
+        case 'warehouseOpening':
+          final id=_number(_id,min:1),plan=_warehousePlan;
+          if(plan==null||plan['product_id']!=id||plan['history_digest']==null||_warehouseTo==null||_reason.text.trim().isEmpty)throw const FormatException('Muat bukti dan pilih gudang default.');
+          final rows=<Map<String,int>>[];
+          for(final entry in _allocation.entries){final qty=_number(entry.value,max:2147483647);if(qty>0)rows.add({'warehouse_id':entry.key,'quantity':qty});}
+          if(rows.length>100||rows.fold<int>(0,(s,r)=>s+r['quantity']!)!=plan['stock'])throw const FormatException('Jumlah alokasi harus sama dengan saldo historis.');
+          path='/operations/warehouse/'+id.toString()+'/opening';
+          data.addAll({'expected_stock':plan['stock'],'history_digest':plan['history_digest'],'default_warehouse_id':_warehouseTo,'allocations':rows,'reason':_reason.text.trim(),'confirm_count':true});break;
         case 'warehouseTransfer':
           final id=_number(_id,min:1),plan=_warehousePlan;
           final from=_location(_warehouseFrom),to=_location(_warehouseTo);
@@ -289,7 +300,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
     }on FormatException catch(e){setState(()=>_message=e.message);return;}
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:Text(_labels[action]!),
-      content:Text(action=='returnApprove'?'Konfirmasi hanya barang yang benar-benar dikirim kembali. Ini bukan pembayaran atau kredit supplier. Jangan mengulang pengiriman jika respons hilang.':action=='refund'?'Catat hanya jika uang fisik sudah dikembalikan tepat satu kali. Jangan mengulang pengembalian jika respons hilang.':
+      content:Text(action=='warehouseOpening'?'Pastikan hitungan fisik benar. Alokasi saldo historis tidak menambah stok dan tidak dapat dibatalkan otomatis.':action=='returnApprove'?'Konfirmasi hanya barang yang benar-benar dikirim kembali. Ini bukan pembayaran atau kredit supplier. Jangan mengulang pengiriman jika respons hilang.':action=='refund'?'Catat hanya jika uang fisik sudah dikembalikan tepat satu kali. Jangan mengulang pengembalian jika respons hilang.':
         action=='variantOpening'?'Pastikan stok fisik masing-masing varian sudah dihitung. Alokasi tidak menambah saldo agregat dan tidak dapat dibatalkan otomatis.':'Konfirmasi data fisik dan catatan terbaru sebelum memproses operasi ini.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Batal')),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Konfirmasi'))]));
@@ -370,8 +381,8 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
       if(_action=='refund')_picker('refunds',_id,'Order tunai yang memenuhi syarat',allowed),
       if(_action=='stock')_picker('products',_id,'Produk stok biasa',allowed),
       if(_action=='receive')_picker('purchases',_id,'PO terbuka',allowed),
-      if(_action=='warehouseActivate'||_action=='warehouseTransfer')...[
-        const Text('Aktivasi hanya untuk produk baru bersaldo nol. Penjualan dan penerimaan biasa memakai lokasi default yang dipilih; transfer tidak mengubah saldo toko.'),
+      if(_action=='warehouseActivate'||_action=='warehouseTransfer'||_action=='warehouseOpening')...[
+        Text(_action=='warehouseOpening'?'Hitung saldo fisik semua gudang. Hanya ledger penyesuaian lengkap tanpa order/PO; tidak menambah stok toko.':'Aktivasi hanya untuk produk baru bersaldo nol. Penjualan dan penerimaan biasa memakai lokasi default yang dipilih; transfer tidak mengubah saldo toko.'),
         _picker('warehouse-products',_id,'Produk',allowed),
         OutlinedButton(onPressed:allowed?_previewWarehouse:null,child:const Text('Muat saldo lokasi')),
         if(_warehousePlan!=null)...[
@@ -381,7 +392,12 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
               decoration:const InputDecoration(labelText:'Varian'),
               items:(_warehousePlan!['variants'] as List).map((v)=>DropdownMenuItem<int>(value:v['id'] as int,child:Text(v['name'].toString()))).toList(),
               onChanged:allowed?(v)=>_previewWarehouse(variant:v):null),
-          if(_action=='warehouseActivate')_locationPicker('Lokasi default permanen',_warehouseTo,allowed,(v)=>setState(()=>_warehouseTo=v)),
+          if(_action=='warehouseActivate'||_action=='warehouseOpening')_locationPicker('Lokasi default permanen',_warehouseTo,allowed,(v)=>setState(()=>_warehouseTo=v)),
+          if(_action=='warehouseOpening')...[
+            Text('Saldo sumber '+_warehousePlan!['stock'].toString()+' · ledger #'+_warehousePlan!['last_ledger_id'].toString()),
+            for(final w in _warehousePlan!['locations'] as List)if(_allocation.containsKey(w['id']))TextField(controller:_allocation[w['id']],enabled:allowed,keyboardType:TextInputType.number,
+              decoration:InputDecoration(labelText:w['name'].toString()+' — jumlah fisik')),
+          ],
           if(_action=='warehouseTransfer'&&_warehousePlan!['tracking']==true)...[
             _locationPicker('Asal',_warehouseFrom,allowed,(v)=>setState(()=>_warehouseFrom=v)),
             _locationPicker('Tujuan',_warehouseTo,allowed,(v)=>setState(()=>_warehouseTo=v)),
@@ -475,7 +491,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
           trailing:IconButton(onPressed:allowed?()=>setState(()=>_purchase.removeAt(i)):null,icon:const Icon(Icons.delete_outline))),
         Text('Total perkiraan Rp '+_purchase.fold<int>(0,(s,p)=>s+p['quantity']!*p['unit_price']!).toString()),
       ],
-      if(['close','refund','stock','purchase','variantCount','warehouseTransfer'].contains(_action))TextField(controller:_reason,enabled:allowed,maxLength:255,
+      if(['close','refund','stock','purchase','variantCount','warehouseTransfer','warehouseOpening'].contains(_action))TextField(controller:_reason,enabled:allowed,maxLength:255,
         decoration:const InputDecoration(labelText:'Alasan / catatan')),
       if(_actions.isNotEmpty)FilledButton(onPressed:allowed?_submit:null,child:const Text('Tinjau dan konfirmasi')),
       if(_result!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,

@@ -211,7 +211,7 @@ final class RestoreSnapshotGuard
 
     private static function verifyFinanceEvidence(PDO $current,PDO $candidate): void
     {
-        foreach(['accounting_entries','accounting_lines','finance_authorizations','standard_cost_snapshots'] as $table){
+        foreach(['accounting_entries','accounting_lines','finance_authorizations','standard_cost_snapshots','warehouse_opening_evidence'] as $table){
             $exists="SELECT 1 FROM sqlite_master WHERE type='table' AND name='".$table."'";
             if(!$current->query($exists)->fetchColumn())continue;
             $rows=$current->query("SELECT * FROM $table");
