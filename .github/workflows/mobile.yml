@@ -1,6 +1,9 @@
 name: WePOS Mobile CI
 
 on:
+  push:
+    branches:
+      - dev/phase3-transaction-integrity
   workflow_dispatch:
     inputs:
       verify_android:
@@ -10,6 +13,11 @@ on:
 
 permissions:
   contents: read
+
+# Serialize each workflow on its own branch; never cancel a running acceptance.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   mobile-acceptance:
@@ -99,18 +107,18 @@ jobs:
           PY
 
       - name: Set up JDK for Android
-        if: inputs.verify_android
+        if: github.event_name == 'push' || inputs.verify_android
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Build Android debug APK
-        if: inputs.verify_android
+        if: github.event_name == 'push' || inputs.verify_android
         run: flutter build apk --debug --dart-define=WEPOS_CHECKOUT_PILOT=true
 
       - name: Upload Android debug APK
-        if: inputs.verify_android
+        if: github.event_name == 'push' || inputs.verify_android
         uses: actions/upload-artifact@v4
         with:
           name: wepos-mobile-debug
@@ -119,7 +127,7 @@ jobs:
           retention-days: 7
 
   android-emulator-smoke:
-    if: inputs.verify_android
+    if: github.event_name == 'push' || inputs.verify_android
     needs: mobile-acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -1,6 +1,9 @@
 name: Laravel CI/CD
 
 on:
+  push:
+    branches:
+      - dev/phase3-transaction-integrity
   workflow_dispatch:
     inputs:
       build_package:
@@ -11,6 +14,11 @@ on:
 permissions:
   contents: read
 
+# Serialize each workflow on its own branch; never cancel a running acceptance.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 defaults:
   run:
     working-directory: backend
@@ -18,6 +26,7 @@ defaults:
 jobs:
   laravel-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
     - uses: actions/checkout@v4
@@ -86,7 +95,8 @@ jobs:
   package-production:
     needs: laravel-tests
     runs-on: ubuntu-latest
-    if: inputs.build_package
+    timeout-minutes: 25
+    if: github.event_name == 'push' || inputs.build_package
 
     steps:
     - uses: actions/checkout@v4
