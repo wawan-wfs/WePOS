@@ -265,10 +265,15 @@ final class OperationsWriteController
             $v=$p&&$i->variant_id?$p->variants()->whereKey($i->variant_id)->first():null;
             return ['id'=>$i->id,'name'=>$p?->name??'Produk tidak valid','variant'=>$v?->name,
                 'quantity'=>(int)$i->quantity,'received_quantity'=>(int)$i->received_quantity,
-                'eligible'=>$p&&$p->is_active&&$p->track_stock&&
+                'warehouse_tracking'=>(bool)$p?->warehouse_tracking,'eligible'=>$p&&$p->is_active&&$p->track_stock&&
                     (($p->stock_mode==='product'&&!$i->variant_id)||($p->stock_mode==='variant'&&VariantStock::enabled()&&$v&&$v->is_active))];
         });
-        return $this->json(['purchase_id'=>$id,'number'=>$po->po_number,'items'=>$rows,'preview_only'=>true]);
+        $locations=[];
+        if(config('mobile_checkout.warehouse_receipt_routing_enabled')&&\App\Services\WarehouseStock::enabled()){
+            $locations=\App\Models\Warehouse::where('store_id',$u->store_id)->where('is_active',true)->orderBy('id')->limit(201)->get(['id','name']);
+            if($locations->count()>200)$locations=[];
+        }
+        return $this->json(['purchase_id'=>$id,'number'=>$po->po_number,'items'=>$rows,'locations'=>$locations,'preview_only'=>true]);
     }
 
     public function partialReceipt(Request $request,int $id,\App\Services\PurchasePartialReceipt $service): JsonResponse
@@ -300,6 +305,17 @@ final class OperationsWriteController
         $rows=$q->get($receipt?['id','purchase_order_id','created_at']:['id','purchase_order_id','receipt_batch_id','state','requested_by','reason','created_at']);
         $more=$rows->count()>50;$rows=$rows->take(50)->values();
         return $this->json(['data'=>$rows,'next_before'=>$more?(int)$rows->last()->id:null,'preview_only'=>true]);
+    }
+
+    public function supplierReturnDetail(Request $request,int $id): JsonResponse
+    {
+        $u=$request->user();
+        abort_unless($this->enabled()&&config('mobile_checkout.supplier_return_enabled')&&$this->allows($u,'manage_inventory')&&$this->allows($u,'view_inventory'),403);
+        $r=DB::table('supplier_return_batches')->where('store_id',$u->store_id)->where('id',$id)->first();
+        abort_unless($r,404);
+        return $this->json(['return_id'=>(int)$r->id,'state'=>$r->state,'requested_by'=>(int)$r->requested_by,
+            'reason'=>$r->reason,'plan'=>json_decode($r->plan,true,512,JSON_THROW_ON_ERROR),
+            'evidence'=>$r->evidence?json_decode($r->evidence,true,512,JSON_THROW_ON_ERROR):null,'preview_only'=>true]);
     }
 
     public function supplierReturnDecision(Request $request,int $id,\App\Services\SupplierReturns $returns): JsonResponse

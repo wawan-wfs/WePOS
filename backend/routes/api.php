@@ -45,6 +45,7 @@ Route::prefix('v1')->name('mobile.')->group(function () {
             Route::get('purchases/{id}/partial-receive',[OperationsWriteController::class,'previewPartialReceipt'])->whereNumber('id');
             Route::post('purchases/{id}/partial-receive',[OperationsWriteController::class,'partialReceipt'])->whereNumber('id');
             Route::get('supplier-returns',[OperationsWriteController::class,'supplierReturnIndex']);
+            Route::get('supplier-returns/{id}',[OperationsWriteController::class,'supplierReturnDetail'])->whereNumber('id');
             Route::post('supplier-returns/{id}/decision',[OperationsWriteController::class,'supplierReturnDecision'])->whereNumber('id');
             Route::get('supplier-returns/receipt/{id}',[OperationsWriteController::class,'supplierReturnPreview'])->whereNumber('id');
             Route::post('supplier-returns/receipt/{id}',[OperationsWriteController::class,'supplierReturnDraft'])->whereNumber('id');

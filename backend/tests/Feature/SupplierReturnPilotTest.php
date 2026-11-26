@@ -92,6 +92,42 @@ final class SupplierReturnPilotTest extends TestCase
         $this->assertDatabaseHas('supplier_return_batches',['id'=>$b,'state'=>'pending']);
     }
 
+    public function test_routed_receipt_returns_to_original_nondefault_location(): void
+    {
+        $p=Product::create(['store_id'=>$this->store->id,'name'=>'Routed fixture','price'=>10000,'stock_quantity'=>0,'track_stock'=>true,'is_active'=>true]);
+        $a=new Warehouse(['name'=>'Default','code'=>'RET-DEF','is_active'=>true]);$a->store_id=$this->store->id;$a->is_default=false;$a->save();
+        $b=new Warehouse(['name'=>'Destination','code'=>'RET-DEST','is_active'=>true]);$b->store_id=$this->store->id;$b->is_default=false;$b->save();
+        $this->api($this->owner,'POST','warehouse/'.$p->id.'/activate',['warehouse_id'=>$a->id,'confirm_empty_product'=>true])->assertOk();
+        $s=Supplier::create(['store_id'=>$this->store->id,'name'=>'Routed supplier','status'=>'active']);
+        $po=app(PurchaseDraftService::class)->create($this->owner,['supplier_id'=>$s->id,'expected_date'=>today()->addDays(10)->toDateString(),
+            'items'=>[['product_id'=>$p->id,'quantity'=>5,'unit_price'=>'100.00']]]);
+        $item=$po->items()->firstOrFail();
+        $path='purchases/'.$po->id.'/partial-receive';
+        $data=['warehouse_id'=>$b->id,'confirm_received'=>true,'items'=>[['item_id'=>$item->id,'quantity'=>5,'expected_received'=>0]]];
+        $this->api($this->owner,'POST',$path,$data)->assertConflict();
+        config(['mobile_checkout.warehouse_receipt_routing_enabled'=>true]);
+        $batch=$this->api($this->owner,'POST',$path,$data)->assertOk()->assertJsonPath('lines.0.warehouse_id',$b->id)->json('batch_id');
+        $ret=$this->api($this->owner,'POST','supplier-returns/receipt/'.$batch,$this->requestData($item))->assertOk()->json('return_id');
+        config(['mobile_checkout.warehouse_receipt_routing_enabled'=>false]);
+        $this->api($this->manager,'POST','supplier-returns/'.$ret.'/approve',['confirm_dispatched'=>true])->assertOk()->assertJsonPath('lines.0.warehouse_id',$b->id);
+        $this->assertDatabaseHas('warehouse_stock_balances',['product_id'=>$p->id,'warehouse_id'=>$b->id,'quantity'=>3]);
+        $this->assertEquals(3,$p->fresh()->stock_quantity);
+    }
+
+    public function test_decision_permissions_and_cancellation_do_not_move_stock(): void
+    {
+        [$p,$po,$item,$batch]=$this->fixture();
+        $path='supplier-returns/receipt/'.$batch;
+        $id=$this->api($this->owner,'POST',$path,$this->requestData($item))->assertOk()->json('return_id');
+        $this->manager->revokePermissionTo('approve_supplier_returns');
+        $this->api($this->manager,'POST','supplier-returns/'.$id.'/approve',['confirm_dispatched'=>true])->assertForbidden();
+        $this->api($this->manager,'POST','supplier-returns/'.$id.'/decision',['decision'=>'cancel','reason'=>'Other operator'])->assertConflict();
+        $this->api($this->owner,'POST','supplier-returns/'.$id.'/decision',['decision'=>'cancel','reason'=>'Count corrected'])->assertOk()->assertJsonPath('state','cancelled');
+        $this->assertEquals(6,$p->fresh()->stock_quantity);
+        $this->api($this->owner,'GET','supplier-returns/'.$id)->assertOk()->assertJsonPath('state','cancelled');
+        $this->api($this->owner,'GET','supplier-returns?kind=receipts')->assertOk();
+    }
+
     public function test_disabled_and_unauthorized_actor_cannot_create_return(): void
     {
         [$p,$po,$item,$batch]=$this->fixture();

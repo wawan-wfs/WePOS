@@ -1,5 +1,11 @@
 # WePOS changelog
 
+## Phase 11 — routed procurement and return lifecycle (CI deferred)
+- Added separate return approval permission without automatic production role grants; cancellation by requester and rejection by distinct authorized operator. Terminal decisions retained without changing stock. Scoped cursor-based evidence discovery and detail API.
+- Default-off explicit destination for partial receipt with product/variant aggregate linkage; physical return uses original receipt location even when the receipt-routing flag is disabled. Existing default routing and idempotency payload remain compatible.
+- Mobile operation forms for receipt destination, return discovery, draft, approval, cancellation and rejection through existing durable journal. Web permission matrix labels the privileged approval permission. No financial settlement posted.
+- 16 standalone policy checks including 1,000 routing cases passed; framework integration and UI tests authored/not executed.
+
 ## Phase 11 — supplier-return pilot (development, CI deferred)
 - Receipt-linked physical return planner, bounded exact reference value, separate operator approval, transactional idempotent mobile API, product/variant stock movement and default receipt warehouse check, rollback on ledger or audit failure, and restore guard. No supplier settlement, historical COGS or cross-location return. Flag defaults false. Integration tests authored but not executed.
 

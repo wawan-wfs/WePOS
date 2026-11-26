@@ -37,6 +37,11 @@ final class SupplierReturns
                 (int)$ledger->quantity!==(int)$line['quantity']||
                 PurchaseAmounts::minor($ledger->unit_cost)!==PurchaseAmounts::minor($line['unit_cost']))
                 throw new OrderException('Ledger penerimaan tidak cocok.',409);
+            if(isset($line['warehouse_id'])){
+                $movement=DB::table('warehouse_stock_movements')->where('store_id',$u->store_id)->where('stock_ledger_id',$ledger->id)->first();
+                if(!$movement||(int)$movement->destination_id!==(int)$line['warehouse_id']||(int)$movement->quantity!==(int)$line['quantity'])
+                    throw new OrderException('Bukti gudang penerimaan tidak cocok.',409);
+            }
         }
         $rows=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('receipt_batch_id',$batchId)
             ->where('state','approved')->orderBy('id')->limit(1001)->lockForUpdate()->get();
@@ -129,7 +134,8 @@ final class SupplierReturns
                 $original=DB::table('warehouse_stock_movements')->where('store_id',$u->store_id)->where('product_id',$p->id)
                     ->where('stock_ledger_id',$line['receipt_ledger_id'])->where('variant_key',$variant??0)->where('kind','aggregate')->first();
                 if(!$profile||!$original||$original->source_id!==null||(int)$original->quantity!==$line['received']||
-                    (int)$original->destination_id<1)
+                    (int)$original->destination_id<1||
+                    (isset($line['warehouse_id'])&&(int)$line['warehouse_id']!==(int)$original->destination_id))
                     throw new OrderException('Lokasi penerimaan asli tidak cocok.',409);
                 $location=(int)$original->destination_id;
             }

@@ -21,12 +21,13 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
   bool _busy=false,_uncertain=false;
   Map<String,dynamic>? _result,_pending;
   final _journal=OperationJournal.instance;
-  static const _operations={'open':'shift_open','close':'shift_close','refund':'cash_refund','stock':'stock_count','receive':'purchase_receive','partialReceive':'purchase_partial_receive','warehouseActivate':'warehouse_activate','warehouseTransfer':'warehouse_transfer','purchase':'purchase_create','variantActivate':'variant_activate','variantCount':'variant_count','variantOpening':'variant_opening'};
+  static const _operations={'open':'shift_open','close':'shift_close','refund':'cash_refund','stock':'stock_count','receive':'purchase_receive','partialReceive':'purchase_partial_receive','returnDraft':'supplier_return_draft','returnApprove':'supplier_return_approve','returnCancel':'supplier_return_decision','returnReject':'supplier_return_decision','warehouseActivate':'warehouse_activate','warehouseTransfer':'warehouse_transfer','purchase':'purchase_create','variantActivate':'variant_activate','variantCount':'variant_count','variantOpening':'variant_opening'};
   Map<String,dynamic>? _selectedVariant,_purchaseVariant,_opening;
   final _allocation=<int,TextEditingController>{};
   final _receiptInputs=<int,TextEditingController>{};
   Map<String,dynamic>? _receiptPlan,_warehousePlan;
-  int? _warehouseFrom,_warehouseTo,_warehouseVariant;
+  int? _warehouseFrom,_warehouseTo,_warehouseVariant,_receiptWarehouse;
+  Map<String,dynamic>? _returnDetail;
   final _stock=<Map<String,int>>[];
   final _purchase=<Map<String,int>>[];
   final _supplier=TextEditingController(),_date=TextEditingController(),_cost=TextEditingController();
@@ -45,10 +46,12 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
     if(_caps['variant_opening']==true)'variantOpening',
     if(_caps['receive_purchase']==true)...['purchase','receive'],
     if(_caps['partial_receive']==true)'partialReceive',
+    if(_caps['supplier_return']==true)...['returnDraft','returnCancel'],
+    if(_caps['supplier_return_approve']==true)...['returnApprove','returnReject'],
     if(_caps['warehouse_stock']==true)...['warehouseActivate','warehouseTransfer'],
   ];
   static const _labels={'open':'Buka shift','close':'Tutup shift','refund':'Catat refund tunai',
-    'stock':'Stock opname','receive':'Terima purchase order penuh','partialReceive':'Penerimaan PO per baris','warehouseActivate':'Aktivasi stok lokasi','warehouseTransfer':'Transfer antar-gudang','purchase':'Buat purchase order','variantActivate':'Aktifkan stok varian','variantCount':'Opname varian','variantOpening':'Alokasi stok lama'};
+    'stock':'Stock opname','receive':'Terima purchase order penuh','partialReceive':'Penerimaan PO per baris','returnDraft':'Ajukan retur supplier','returnApprove':'Konfirmasi retur fisik','returnCancel':'Batalkan pengajuan retur','returnReject':'Tolak retur supplier','warehouseActivate':'Aktivasi stok lokasi','warehouseTransfer':'Transfer antar-gudang','purchase':'Buat purchase order','variantActivate':'Aktifkan stok varian','variantCount':'Opname varian','variantOpening':'Alokasi stok lama'};
   Future<void> _refresh()async{
     if(_busy||!_valid)return;
     setState((){_busy=true;_caps={};_message=null;});
@@ -114,7 +117,29 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
   }
   void _clearReceiptPlan(){
     for(final c in _receiptInputs.values)c.dispose();
-    _receiptInputs.clear();_receiptPlan=null;
+    _receiptInputs.clear();_receiptPlan=null;_receiptWarehouse=null;_returnDetail=null;
+  }
+  Future<void> _pickReturn()async{
+    if(!_valid||_busy||_uncertain)return;
+    final draft=_action=='returnDraft';
+    final selected=await showModalBottomSheet<Map<String,dynamic>>(context:context,isScrollControlled:true,
+      builder:(ctx)=>_ReturnEvidencePicker(fetch:(before)async=>await _request('GET','/operations/supplier-returns',
+        query:{'kind':draft?'receipts':'returns',if(before!=null)'before':before}) as Map));
+    if(!_valid||selected==null)return;
+    setState((){_busy=true;_clearReceiptPlan();_id.text=selected['id'].toString();_message=null;});
+    try{
+      final path='/operations/supplier-returns/'+(draft?'receipt/':'')+_id.text;
+      final raw=await _request('GET',path) as Map;
+      if(!_valid)return;
+      if(raw['preview_only']!=true||(draft?raw['receipt_batch_id']:raw['return_id'])!=selected['id'])throw const FormatException('Invalid return evidence');
+      if(draft){
+        _receiptPlan=Map<String,dynamic>.from(raw);
+        for(final row in raw['lines'] as List){
+          if((row['quantity'] as int)>(row['returned'] as int))_receiptInputs[row['item_id'] as int]=TextEditingController(text:'0');
+        }
+      }else{_returnDetail=Map<String,dynamic>.from(raw);}
+    }catch(_){if(_valid)_message='Bukti retur belum dapat dimuat.';}
+    finally{if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _previewReceipt()async{
     if(!_valid||_busy||_uncertain)return;
@@ -224,11 +249,37 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
             final c=_receiptInputs[row['id']];if(c==null)continue;
             final remaining=(row['quantity'] as int)-(row['received_quantity'] as int);
             final count=_number(c,max:remaining);
-            if(count>0)rows.add({'item_id':row['id'] as int,'quantity':count,'expected_received':row['received_quantity'] as int});
+            if(count>0){if(_receiptWarehouse!=null&&row['warehouse_tracking']!=true)throw const FormatException('Produk belum dilacak per lokasi.');rows.add({'item_id':row['id'] as int,'quantity':count,'expected_received':row['received_quantity'] as int});}
           }
           if(rows.isEmpty||rows.length>100)throw const FormatException('Pilih 1 sampai 100 baris penerimaan.');
           path='/operations/purchases/'+id.toString()+'/partial-receive';
-          data['items']=rows;data['confirm_received']=true;break;
+          data['items']=rows;data['confirm_received']=true;
+          if(_receiptWarehouse!=null)data['warehouse_id']=_receiptWarehouse;
+          break;
+        case 'returnDraft':
+          final plan=_receiptPlan,id=_number(_id,min:1);
+          if(plan==null||plan['receipt_batch_id']!=id)throw const FormatException('Pilih bukti penerimaan dahulu.');
+          final lines=<Map<String,int>>[];
+          for(final row in plan['lines'] as List){
+            final c=_receiptInputs[row['item_id']];if(c==null)continue;
+            final qty=_number(c,max:(row['quantity'] as int)-(row['returned'] as int));
+            if(qty>0)lines.add({'item_id':row['item_id'] as int,'quantity':qty,'expected_returned':row['returned'] as int});
+          }
+          if(lines.isEmpty||_reason.text.trim().isEmpty)throw const FormatException('Kuantitas dan alasan wajib.');
+          path='/operations/supplier-returns/receipt/'+id.toString();
+          data.addAll({'items':lines,'reason':_reason.text.trim()});break;
+        case 'returnApprove':
+        case 'returnCancel':
+        case 'returnReject':
+          final id=_number(_id,min:1);
+          if(_returnDetail?['return_id']!=id||_returnDetail?['state']!='pending')throw const FormatException('Pilih pengajuan tertunda.');
+          path='/operations/supplier-returns/'+id.toString();
+          if(action=='returnApprove'){path+='/approve';data['confirm_dispatched']=true;}
+          else{
+            if(_reason.text.trim().isEmpty)throw const FormatException('Alasan keputusan wajib.');
+            path+='/decision';data.addAll({'decision':action=='returnCancel'?'cancel':'reject','reason':_reason.text.trim()});
+          }
+          break;
         case 'receive':
           path='/operations/purchases/'+_number(_id,min:1).toString()+'/receive';
           data['confirm_received']=true;break;
@@ -238,7 +289,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
     }on FormatException catch(e){setState(()=>_message=e.message);return;}
     final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:Text(_labels[action]!),
-      content:Text(action=='refund'?'Catat hanya jika uang fisik sudah dikembalikan tepat satu kali. Jangan mengulang pengembalian jika respons hilang.':
+      content:Text(action=='returnApprove'?'Konfirmasi hanya barang yang benar-benar dikirim kembali. Ini bukan pembayaran atau kredit supplier. Jangan mengulang pengiriman jika respons hilang.':action=='refund'?'Catat hanya jika uang fisik sudah dikembalikan tepat satu kali. Jangan mengulang pengembalian jika respons hilang.':
         action=='variantOpening'?'Pastikan stok fisik masing-masing varian sudah dihitung. Alokasi tidak menambah saldo agregat dan tidak dapat dibatalkan otomatis.':'Konfirmasi data fisik dan catatan terbaru sebelum memproses operasi ini.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Batal')),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Konfirmasi'))]));
@@ -344,6 +395,13 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
         OutlinedButton.icon(onPressed:allowed?_previewReceipt:null,icon:const Icon(Icons.inventory_2_outlined),label:const Text('Muat sisa penerimaan')),
         if(_receiptPlan!=null)...[
           Text(_receiptPlan!['number'].toString(),style:Theme.of(context).textTheme.titleLarge),
+          if(_caps['warehouse_receipt_routing']==true)DropdownButtonFormField<int>(
+            key:ValueKey('receipt-location-'+_id.text),initialValue:_receiptWarehouse??0,isExpanded:true,
+            decoration:const InputDecoration(labelText:'Gudang tujuan penerimaan'),
+            items:[const DropdownMenuItem(value:0,child:Text('Default masing-masing produk')),
+              for(final w in (_receiptPlan!['locations'] as List? ?? []))
+                DropdownMenuItem(value:w['id'] as int,child:Text(w['name'].toString(),overflow:TextOverflow.ellipsis))],
+            onChanged:allowed?(v)=>setState(()=>_receiptWarehouse=v==0?null:v):null),
           for(final row in _receiptPlan!['items'] as List)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(
             crossAxisAlignment:CrossAxisAlignment.start,children:[
               Text(row['name'].toString()+(row['variant']==null?'':' / '+row['variant'].toString()),style:Theme.of(context).textTheme.titleMedium),
@@ -353,6 +411,29 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
               else const Text('Baris selesai atau tidak memenuhi syarat.'),
             ]))),
         ],
+      ],
+      if(['returnDraft','returnApprove','returnCancel','returnReject'].contains(_action))...[
+        Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('Retur supplier',style:Theme.of(context).textTheme.titleLarge),
+          const Text('Retur fisik terhubung ke penerimaan. Nilai referensi bukan kredit, pembayaran, atau COGS.'),
+          OutlinedButton.icon(onPressed:allowed?_pickReturn:null,icon:const Icon(Icons.receipt_long_outlined),label:Text(_action=='returnDraft'?'Pilih penerimaan':'Pilih pengajuan')),
+          if(_id.text.isNotEmpty)Text('Bukti #'+_id.text),
+        ]))),
+        if(_action=='returnDraft'&&_receiptPlan!=null)
+          for(final row in _receiptPlan!['lines'] as List)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(
+            crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text('Produk #'+row['product_id'].toString()+(row['variant_id']==null?'':' / varian #'+row['variant_id'].toString()),style:Theme.of(context).textTheme.titleMedium),
+              Text('Diterima '+row['quantity'].toString()+' · diretur '+row['returned'].toString()+' · Rp '+row['unit_cost'].toString()+'/unit'),
+              if(_receiptInputs.containsKey(row['item_id']))TextField(controller:_receiptInputs[row['item_id']],enabled:allowed,keyboardType:TextInputType.number,
+                decoration:const InputDecoration(labelText:'Jumlah retur')),
+            ]))),
+        if(_returnDetail!=null)...[
+          Text('Status: '+_returnDetail!['state'].toString()+' · Pengaju #'+_returnDetail!['requested_by'].toString()),
+          Text(_returnDetail!['reason'].toString()),
+          for(final row in _returnDetail!['plan']['lines'] as List)ListTile(title:Text('Produk #'+row['product_id'].toString()),subtitle:Text('Kuantitas '+row['quantity'].toString()+' · Rp '+row['reference_value'].toString())),
+          Text('Total referensi Rp '+_returnDetail!['plan']['reference_value'].toString()),
+        ],
+        if(_action!='returnApprove')TextField(controller:_reason,enabled:allowed,maxLength:255,decoration:const InputDecoration(labelText:'Alasan')),
       ],
       if(_action=='variantActivate')_picker('variant-products',_id,'Produk baru untuk aktivasi varian',allowed),
       if(_action=='variantActivate')const Text('Hanya produk baru dengan stok nol dan tanpa histori transaksi. Aktivasi tidak dapat dibatalkan otomatis.'),
@@ -401,4 +482,44 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
         children:[const Text('Konfirmasi server'),for(final entry in _result!.entries)SelectableText(entry.key+': '+entry.value.toString())]))),
     ]))));
   }
+}
+
+
+/// Bounded, cursor-paginated server evidence selector.
+class _ReturnEvidencePicker extends StatefulWidget {
+  const _ReturnEvidencePicker({required this.fetch});
+  final Future<Map> Function(int?) fetch;
+  @override
+  State<_ReturnEvidencePicker> createState()=>_ReturnEvidencePickerState();
+}
+class _ReturnEvidencePickerState extends State<_ReturnEvidencePicker>{
+  List<Map<String,dynamic>> _rows=[];
+  int? _before;
+  bool _busy=false,_failed=false;
+  @override
+  void initState(){super.initState();_load();}
+  Future<void> _load({bool more=false})async{
+    if(_busy)return;
+    setState((){_busy=true;_failed=false;});
+    try{
+      final raw=await widget.fetch(more?_before:null);
+      if(!mounted)return;
+      final rows=(raw['data'] as List).map((r)=>Map<String,dynamic>.from(r as Map)).toList();
+      setState((){_rows=more?[..._rows,...rows]:rows;_before=raw['next_before'] as int?;});
+    }catch(_){if(mounted)setState(()=>_failed=true);}
+    finally{if(mounted)setState(()=>_busy=false);}
+  }
+  @override
+  Widget build(BuildContext context)=>SafeArea(child:FractionallySizedBox(heightFactor:.85,child:Column(children:[
+    Padding(padding:const EdgeInsets.all(16),child:Text('Pilih bukti server',style:Theme.of(context).textTheme.headlineSmall)),
+    if(_busy)const LinearProgressIndicator(),
+    if(_failed)TextButton(onPressed:_busy?null:()=>_load(),child:const Text('Gagal memuat · Coba lagi')),
+    Expanded(child:ListView.builder(itemCount:_rows.length,itemBuilder:(ctx,i){
+      final row=_rows[i];return ListTile(title:Text('Bukti #'+row['id'].toString()+' · PO #'+row['purchase_order_id'].toString()),
+        subtitle:Text([row['state'],row['reason'],row['created_at']].where((x)=>x!=null).join(' · ')),
+        onTap:_busy?null:()=>Navigator.pop(context,row));
+    })),
+    if(!_busy&&_rows.isEmpty&&!_failed)const Text('Tidak ada bukti.'),
+    if(_before!=null)TextButton(onPressed:_busy?null:()=>_load(more:true),child:const Text('Muat berikutnya')),
+  ])));
 }
