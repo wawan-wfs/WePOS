@@ -35,6 +35,7 @@ class PurchaseOrderController extends Controller
                 'supplier_phone' => $po->supplier?->phone,
                 'created_by' => $po->user?->name,
                 'status' => $po->status,
+                'has_receipt_batches'=>DB::table('purchase_receipt_batches')->where('store_id',$po->store_id)->where('purchase_order_id',$po->id)->exists(),
                 'total' => (float) $po->total,
                 'items_count' => $po->items_count,
                 'order_date' => $po->order_date?->format('Y-m-d'),
@@ -98,6 +99,7 @@ class PurchaseOrderController extends Controller
             'products' => $products,
             'lowStock' => $lowStock,
             'stats' => $stats,
+            'partial_receipt_enabled'=>(bool)config('mobile_checkout.partial_receipt_enabled'),
         ]);
     }
 

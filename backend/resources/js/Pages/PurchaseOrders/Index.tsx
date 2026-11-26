@@ -24,6 +24,7 @@ interface PurchaseOrder {
     supplier_phone?: string | null;
     created_by?: string | null;
     status: string;
+    has_receipt_batches:boolean;
     total: number;
     items_count: number;
     order_date: string;
@@ -58,6 +59,7 @@ interface PurchaseOrdersIndexProps {
     suppliers: Array<{ id: number; name: string }>;
     products: ProductOption[];
     lowStock: LowStock[];
+    partial_receipt_enabled:boolean;
     stats: { pending: number; ordered: number; received: number; overdue: number; total_value: number; open_value: number };
 }
 
@@ -285,7 +287,7 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
                 footer={
                     selected && ['pending', 'ordered', 'partial'].includes(selected.status) ? (
                         <>
-                            <Button variant="ghost" leftIcon={<XCircle size={16} />} onClick={() => cancel(selected)}>
+                            <Button disabled={selected.status==='partial'||selected.items.some(l=>l.received_quantity>0)} variant="ghost" leftIcon={<XCircle size={16} />} onClick={() => cancel(selected)}>
                                 Batalkan
                             </Button>
                             {selected.status === 'pending' && (
@@ -293,7 +295,7 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
                                     Tandai dipesan
                                 </Button>
                             )}
-                            <Button leftIcon={<PackageCheck size={16} />} onClick={() => receive(selected)}>
+                            <Button disabled={selected.has_receipt_batches} leftIcon={<PackageCheck size={16} />} onClick={() => receive(selected)}>
                                 Terima barang
                             </Button>
                         </>
@@ -354,6 +356,8 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
                         </dl>
 
                         <h4 className="po-section">Item ({selected.items.length})</h4>
+                        {selected.has_receipt_batches&&<p className="recon-note">PO ini memiliki bukti penerimaan per baris. Lanjutkan melalui operasi mobile yang sama; jangan terima penuh atau batalkan melalui jalur lama.</p>}
+                        <p className="text-sm text-muted">Sisa unit tercatat: {selected.items.reduce((sum,l)=>sum+Math.max(0,l.quantity-l.received_quantity),0)}</p>
                         <ul className="po-lines">
                             {selected.items.map((l) => (
                                 <li key={l.id}>

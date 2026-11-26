@@ -144,7 +144,7 @@ final class RestoreSnapshotGuard
         if(!$current->query($table)->fetchColumn())return;
         $rows=$current->query('SELECT * FROM purchase_receipt_batches');
         $find=$candidate->query($table)->fetchColumn()?$candidate->prepare('SELECT * FROM purchase_receipt_batches WHERE id=?'):null;
-        $ledger=$candidate->prepare("SELECT store_id,product_id,variant_id,quantity,reference_id,reference_type,unit_cost FROM stock_ledgers WHERE id=?");
+        $ledger=null;
         while($row=$rows->fetch(PDO::FETCH_ASSOC)){
             if(!$find)throw new RuntimeException('Snapshot kehilangan bukti penerimaan.');
             $find->execute([$row['id']]);$saved=$find->fetch(PDO::FETCH_ASSOC);$find->closeCursor();
@@ -152,6 +152,7 @@ final class RestoreSnapshotGuard
             $evidence=json_decode($row['evidence'],true,512,JSON_THROW_ON_ERROR);
             if(empty($evidence['lines']))throw new RuntimeException('Bukti penerimaan kosong.');
             foreach($evidence['lines'] as $line){
+                $ledger??=$candidate->prepare("SELECT store_id,product_id,variant_id,quantity,reference_id,reference_type,unit_cost FROM stock_ledgers WHERE id=?");
                 $ledger->execute([$line['ledger_id']]);$l=$ledger->fetch(PDO::FETCH_ASSOC);$ledger->closeCursor();
                 if(!$l||(int)$l['store_id']!==(int)$row['store_id']||(int)$l['product_id']!==(int)$line['product_id']||
                     (int)$l['variant_id']!==(int)$line['variant_id']||(int)$l['quantity']!==(int)$line['quantity']||
