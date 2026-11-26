@@ -32,6 +32,9 @@ def call(method, route, body=None):
             result = json.loads(raw)
         except ValueError:
             result = {"non_json_error": True}
+        if exc.code >= 500:
+            kind = result.get('exception', 'unknown') if isinstance(result, dict) else 'unknown'
+            print('HTTP server error:', exc.code, 'exception:', kind if isinstance(kind, str) and len(kind) < 160 and all(c.isalnum() or c in '\\_.' for c in kind) else 'unknown', flush=True)
         return exc.code, result
 
 def get(route):
@@ -125,8 +128,14 @@ try:
     print("PASS concurrent checkout versus abandon: only one terminal outcome")
 
     remaining = initial - sold
-    responses = race([payload(remaining), payload(remaining)])
+    competing = [payload(remaining), payload(remaining)]
+    responses = race(competing)
     assert sorted(code for code, _ in responses) == [200, 422], [code for code, _ in responses]
+    winner, loser = [(p, r) for p, r in zip(competing, responses) if r[0] == 200][0], [(p, r) for p, r in zip(competing, responses) if r[0] == 422][0]
+    assert get("/checkout/" + winner[0]["request_key"])["receipt"] == winner[1][1]["receipt"]
+    assert call("GET", "/checkout/" + loser[0]["request_key"])[0] == 404
+    code, replay = call("POST", "/checkout", winner[0])
+    assert code == 200 and replay["replayed"] is True and replay["receipt"] == winner[1][1]["receipt"]
     assert product()["stock"] == 0
     assert shift()["transactions"] == before_shift["transactions"] + sold + 1
     assert shift()["sales"] == before_shift["sales"] + initial * 10000

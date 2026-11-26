@@ -277,4 +277,19 @@ class MobileCheckoutTest extends TestCase
         $this->assertNoSale();
         $this->assertEquals(0,$voucher->fresh()->usage_count);
     }
+
+    public function test_checkout_rejects_discount_without_web_permission_even_with_pos_access(): void
+    {
+        $restricted = User::factory()->create(['store_id' => $this->store->id]);
+        foreach (['access_pos', 'create_order'] as $name) {
+            $restricted->givePermissionTo(\Spatie\Permission\Models\Permission::findByName($name, 'web'));
+        }
+        $shift = $this->openShift($restricted);
+        $token = app(MobileTokens::class)->issue($restricted);
+        $payload = $this->payload(['shift_id' => $shift->id, 'discount_amount' => 1000, 'expected_total' => 19000]);
+        $this->api('POST', '/checkout/quote', $payload, $token)->assertForbidden();
+        $this->api('POST', '/checkout', $payload, $token)->assertForbidden();
+        $this->assertNoSale();
+    }
+
 }
