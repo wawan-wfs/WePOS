@@ -36,7 +36,7 @@ import { useHotkeys, useLocalStorage, useOnlineStatus } from '@/hooks/useUtility
 import { apiRequest } from '@/lib/api';
 import { computeTotals, type PricedModifier } from '@/lib/pricing';
 import { formatCurrency } from '@/lib/format';
-import type { Category, Shift, Store } from '@/types';
+import type { Category, Shift, Store,ProductVariant } from '@/types';
 
 interface POSProps {
     categories: Category[];
@@ -182,8 +182,8 @@ export default function POSIndex({ categories = [], products = [], customers = [
 
     /* ---------- cart actions ---------- */
     const addProduct = useCallback(
-        (product: PosProduct, origin: HTMLElement | null, modifiers: PricedModifier[] = [], quantity = 1, notes?: string) => {
-            const result = cart.add(product, modifiers, quantity, notes);
+        (product: PosProduct, origin: HTMLElement | null, modifiers: PricedModifier[] = [], quantity = 1, notes?: string,variant?:ProductVariant) => {
+            const result = cart.add(product, modifiers, quantity, notes,variant);
             if (!result.ok) {
                 toast.warning(result.reason);
                 tick(220);
@@ -198,7 +198,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
 
     const handleSelect = useCallback(
         (product: PosProduct, origin: HTMLElement) => {
-            if ((product.modifiers?.length ?? 0) > 0) {
+            if ((product.modifiers?.length ?? 0) > 0||(product.variants?.length??0)>0) {
                 setModifierProduct(product);
                 return;
             }
@@ -213,7 +213,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
         const exact = products.find((p) => p.is_active && ((p.barcode ?? '').toLowerCase() === q || (p.sku ?? '').toLowerCase() === q));
         const target = exact ?? (filtered.length === 1 ? filtered[0] : undefined);
         if (!target) return;
-        if ((target.modifiers?.length ?? 0) > 0) setModifierProduct(target);
+        if ((target.modifiers?.length ?? 0) > 0||(target.variants?.length??0)>0) setModifierProduct(target);
         else addProduct(target, searchRef.current);
         setQuery('');
     };
@@ -260,6 +260,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
     const orderPayload = () => ({
         items: cart.lines.map((l) => ({
             product_id: l.product.id,
+            ...(l.variant_id?{variant_id:l.variant_id}:{}),
             quantity: l.quantity,
             notes: l.notes ?? null,
             modifiers: l.modifiers.map((m) => ({ modifier_option_id: m.modifier_option_id })),
@@ -607,8 +608,8 @@ export default function POSIndex({ categories = [], products = [], customers = [
             <ModifierModal
                 product={modifierProduct}
                 onClose={() => setModifierProduct(null)}
-                onConfirm={(product, mods, qty, notes) => {
-                    if (addProduct(product, null, mods, qty, notes)) {
+                onConfirm={(product, mods, qty, notes,variant) => {
+                    if (addProduct(product, null, mods, qty, notes,variant)) {
                         setModifierProduct(null);
                         // no origin element → pulse the cart icon instead
                         cartIconRef.current?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.4)' }, { transform: 'scale(1)' }], { duration: 350 });

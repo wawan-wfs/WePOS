@@ -8,7 +8,7 @@
 | Actual historical COGS/FIFO/average | Pending | No inferred history |
 | General ledger/AP/AR | Partial | Internal tender only |
 | Warehouse opening | Pending | Prior routing retained |
-| Variant modifier | Pending | Prior product policy retained |
+| Variant modifier | Implemented at group level, acceptance pending | Inheritance/subset/empty, web editor/POS and mobile draft; option-level override pending |
 | Finance web/mobile | Partial | Web register, both report views |
 | Offline encryption/printer | Pending | Prior journal/printer preserved |
 | Full UI/UX redesign | Pending | New finance pages only |

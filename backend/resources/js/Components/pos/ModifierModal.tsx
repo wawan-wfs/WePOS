@@ -4,16 +4,18 @@ import { Modal, Button, AnimatedNumber, cn } from '@/Components/ui';
 import { ProductImage } from '@/Components/ProductImage';
 import { formatCurrency } from '@/lib/format';
 import type { PricedModifier } from '@/lib/pricing';
+import type { ProductVariant } from '@/types';
 import type { PosProduct } from './types';
 
 interface ModifierModalProps {
     product: PosProduct | null;
     onClose: () => void;
-    onConfirm: (product: PosProduct, modifiers: PricedModifier[], quantity: number, notes?: string) => void;
+    onConfirm: (product: PosProduct, modifiers: PricedModifier[], quantity: number, notes?: string,variant?:ProductVariant) => void;
 }
 
 /** Choose options for a product (required/min/max enforced) + quantity + note. */
 export const ModifierModal: React.FC<ModifierModalProps> = ({ product, onClose, onConfirm }) => {
+    const [variantId,setVariantId]=useState<number|null>(null);
     const [selected, setSelected] = useState<Record<number, number[]>>({});
     const [quantity, setQuantity] = useState(1);
     const [notes, setNotes] = useState('');
@@ -28,12 +30,15 @@ export const ModifierModal: React.FC<ModifierModalProps> = ({ product, onClose, 
             if (picks.length) defaults[m.id] = picks.slice(0, Math.max(1, m.max_selections || 1));
         });
         setSelected(defaults);
+        setVariantId(null);
         setQuantity(1);
         setNotes('');
         setTouched(false);
     }, [product]);
 
-    const modifiers = product?.modifiers ?? [];
+    const variants=product?.variants??[];
+    const variant=variants.find(v=>v.id===variantId);
+    const modifiers=(product?.modifiers??[]).filter(m=>variant?.modifier_group_ids==null||variant.modifier_group_ids.includes(m.id));
 
     const toggle = (modifierId: number, optionId: number, max: number) => {
         setSelected((prev) => {
@@ -66,16 +71,16 @@ export const ModifierModal: React.FC<ModifierModalProps> = ({ product, onClose, 
         [modifiers, selected]
     );
 
-    const unit = (Number(product?.price) || 0) + picked.reduce((s, m) => s + m.price, 0);
+    const unit = (Number(variant?.price??product?.price) || 0) + picked.reduce((s, m) => s + m.price, 0);
     const hasProblems = Object.keys(problems).length > 0;
 
     const submit = () => {
         if (!product) return;
-        if (hasProblems) {
+        if (hasProblems||(variants.length>0&&!variant)) {
             setTouched(true);
             return;
         }
-        onConfirm(product, picked, quantity, notes.trim() || undefined);
+        onConfirm(product, picked, quantity, notes.trim() || undefined,variant);
     };
 
     return (
@@ -114,6 +119,7 @@ export const ModifierModal: React.FC<ModifierModalProps> = ({ product, onClose, 
                         </div>
                     </div>
 
+                    {variants.length>0&&<label>Varian<select className="input" value={variantId??0} onChange={e=>{setVariantId(Number(e.target.value)||null);setSelected({});setTouched(false);}}><option value={0}>Pilih varian</option>{variants.map(v=><option key={v.id} value={v.id}>{v.name} · {formatCurrency(v.price)}</option>)}</select>{touched&&!variant&&<p role="alert">Pilih varian.</p>}</label>}
                     {modifiers.map((modifier) => {
                         const max = modifier.max_selections || 1;
                         const error = touched ? problems[modifier.id] : undefined;

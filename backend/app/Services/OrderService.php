@@ -77,7 +77,7 @@ class OrderService
 
             // Modifiers: validated against what is actually attached to the product
             $allowedModifiers = $product->modifiers->filter(fn ($m) => $m->is_active && (int) $m->store_id === (int) $store->id)->keyBy('id');
-            if(!$variant&&$product->variants()->where('is_active',true)->whereNotNull('modifier_group_ids')->exists())throw new OrderException('Varian wajib untuk kebijakan modifier.',409);
+            if(!$variant&&$product->has_variants&&$product->variants()->where('is_active',true)->whereNotNull('modifier_group_ids')->exists())throw new OrderException('Varian wajib untuk kebijakan modifier.',409);
             if($variant?->modifier_group_ids!==null){
                 try{$ids=VariantModifierPolicy::resolve($allowedModifiers->keys()->map(fn($id)=>(int)$id)->all(),$variant->modifier_group_ids);}
                 catch(\InvalidArgumentException){throw new OrderException('Kebijakan modifier varian perlu ditinjau.',409);}

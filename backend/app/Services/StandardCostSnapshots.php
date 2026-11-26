@@ -11,6 +11,7 @@ final class StandardCostSnapshots
     {
         if(!config('mobile_checkout.standard_cost_enabled'))return;
         $this->scope($o);
+        if($o->store->currency!=='IDR')throw new OrderException('Standar biaya pilot hanya untuk IDR.',409);
         $moves=$this->moves($o,'sale');
         foreach($moves as $m){
             $basis=DB::table('finance_authorizations')->where('store_id',$o->store_id)->where('kind','standard_cost')

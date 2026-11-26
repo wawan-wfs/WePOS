@@ -143,7 +143,7 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                                             <ProductImage src={line.product.image} name={line.product.name} size="sm" />
                                         </div>
                                         <div className="pos-line-info">
-                                            <h4>{line.product.name}</h4>
+                                            <h4>{line.product.name}{line.variant_name?' / '+line.variant_name:''}</h4>
                                             <p>
                                                 {formatCurrency(unit)} <span>× {line.quantity}</span>
                                             </p>

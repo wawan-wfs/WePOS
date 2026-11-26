@@ -40,7 +40,7 @@ class POSController extends Controller
 
         $products = Product::where('store_id', $storeId)
             ->active()
-            ->with(['category:id,name', 'modifiers' => fn ($q) => $q->active(), 'modifiers.options' => fn ($q) => $q->where('is_active', true)])
+            ->with(['category:id,name','variants'=>fn($q)=>$q->where('is_active',true), 'modifiers' => fn ($q) => $q->active(), 'modifiers.options' => fn ($q) => $q->where('is_active', true)])
             ->orderBy('name')
             ->get();
 

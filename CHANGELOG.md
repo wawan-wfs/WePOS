@@ -1,6 +1,7 @@
 # WePOS changelog
 
 ## Phase 11 — internal double-entry and approved finance evidence (CI deferred)
+- Variant modifier groups can inherit product groups or explicitly allow a subset/none, with revision check, tenant-scoped editor, shared pricing enforcement, Flutter draft projection, and web cart variant selection/persistence. Existing configured restrictions remain enforced if editing pilot is disabled.
 - Default-off transactional internal tender journal with exact minor-unit debit/credit rows, tax and service separation, explicit noncash clearing and original-entry reversal for refund/void even with posting disabled.
 - Forward-only approved standard-cost snapshots at stock sale and matching reversal. No historical backfill or automatic COGS. Two-person approval register with document reference and SHA-256 attestation, supplier-credit evidence bounded by verified physical-return ledger, no implied payable or external settlement.
 - Scoped finance register, web approval UI, period movement and reference reports on web/mobile, restore evidence preservation, regression scripts and feature tests. 20 local policy checks, including 2,000 reversal cases; framework/device tests pending.
