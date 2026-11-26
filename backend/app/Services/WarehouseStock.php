@@ -146,7 +146,7 @@ final class WarehouseStock
         if(DB::transactionLevel()<1||$actor<1)throw new \LogicException('Warehouse stock requires locked transaction');
         // Caller locks product; check persisted scope and stock mode.
         $fresh=Product::where('store_id',$p->store_id)->whereKey($p->id)->lockForUpdate()->first();
-        if(!$fresh||$fresh->stock_mode!==$p->stock_mode||!User::where('store_id',$p->store_id)->whereKey($actor)->exists())
+        if(!$fresh||$fresh->stock_mode!==$p->stock_mode||(bool)$fresh->warehouse_tracking!==(bool)$p->warehouse_tracking||!User::where('store_id',$p->store_id)->whereKey($actor)->where('is_active',true)->exists())
             throw new OrderException('Scope stok lokasi berubah.',409);
     }
 }

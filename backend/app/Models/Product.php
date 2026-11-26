@@ -69,11 +69,14 @@ class Product extends Model
         parent::boot();
 
         static::updating(function($product){
+            if(!$product->isDirty(['store_id','stock_mode','track_stock','warehouse_tracking','stock_quantity']))return;
+            $current=static::withTrashed()->whereKey($product->id)->first(['warehouse_tracking']);
+            if($current?->warehouse_tracking&&!$product->getOriginal('warehouse_tracking'))throw new \App\Services\OrderException('Profil lokasi berubah. Muat ulang.',409);
             if($product->getOriginal('warehouse_tracking') && ($product->isDirty(['store_id','stock_mode','track_stock','warehouse_tracking'])||($product->isDirty('stock_quantity')&&!$product->warehouseWrite)))
                 throw new \App\Services\OrderException('Perubahan stok lokasi harus melalui ledger.',409);
             if($product->isDirty('warehouse_tracking')&&!$product->warehouseWrite)throw new \App\Services\OrderException('Aktivasi lokasi harus melalui service.',409);
         });
-        static::deleting(function($product){if($product->warehouse_tracking)throw new \App\Services\OrderException('Arsipkan produk lokasi; histori tidak boleh dihapus.',409);});
+        static::deleting(function($product){if(static::withTrashed()->whereKey($product->id)->where('warehouse_tracking',true)->exists())throw new \App\Services\OrderException('Arsipkan produk lokasi; histori tidak boleh dihapus.',409);});
         static::creating(function ($product) {
             if (empty($product->slug)) {
                 $product->slug = static::uniqueSlug((int) $product->store_id, $product->name);

@@ -35,6 +35,7 @@ final class OperationsWriteController
             'stock_count'=>$enabled && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory'),
             'variant_opening'=>$enabled && VariantStock::enabled() && config('mobile_checkout.variant_opening_enabled') && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory') && $this->allows($user,'manage_inventory'),
             'variant_stock'=>$enabled && VariantStock::enabled() && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory') && $this->allows($user,'manage_inventory'),
+            'warehouse_stock'=>$enabled && \App\Services\WarehouseStock::enabled() && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
             'partial_receive'=>$enabled && config('mobile_checkout.partial_receipt_enabled') && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
             'receive_purchase'=>$enabled && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
         ]);
@@ -196,6 +197,55 @@ final class OperationsWriteController
                 $p=Product::where('store_id',$u->store_id)->whereKey($id)->lockForUpdate()->firstOrFail();
                 return $service->migrate($p,$u,$data);
             });
+    }
+
+    public function warehousePlan(Request $request,int $id): JsonResponse
+    {
+        $u=$request->user();
+        abort_unless($this->enabled()&&\App\Services\WarehouseStock::enabled()&&$this->allows($u,'manage_inventory')&&$this->allows($u,'view_inventory'),403);
+        $p=Product::where('store_id',$u->store_id)->whereKey($id)->firstOrFail();
+        $locations=\App\Models\Warehouse::where('store_id',$u->store_id)->where('is_active',true)->orderBy('name')->orderBy('id')->limit(201)->get(['id','name']);
+        abort_if($locations->count()>200,409,'Lokasi melebihi batas pilot.');
+        $variants=$p->variants()->orderBy('id')->limit(501)->get(['id','name','stock_quantity','is_active']);
+        abort_if($variants->count()>500,409);
+        $profile=DB::table('warehouse_stock_profiles')->where('store_id',$u->store_id)->where('product_id',$id)->first();
+        $variant=(int)($request->validate(['variant_id'=>['nullable','integer','min:1']])['variant_id']??0);
+        if(VariantStock::isVariant($p)&&$variant&&!$variants->contains(fn($v)=>(int)$v->id===$variant&&$v->is_active))abort(404);
+        if(!VariantStock::isVariant($p)&&$variant)abort(422);
+        $balances=DB::table('warehouse_stock_balances')->where('store_id',$u->store_id)->where('product_id',$id)->where('variant_key',$variant)->get()->keyBy('warehouse_id');
+        $rows=$locations->map(fn($w)=>['id'=>$w->id,'name'=>$w->name,'quantity'=>(int)($balances[$w->id]->quantity??0),
+            'revision'=>(int)($balances[$w->id]->revision??0)]);
+        return $this->json(['product_id'=>$id,'name'=>$p->name,'tracking'=>(bool)$p->warehouse_tracking,
+            'default_warehouse_id'=>$profile?->default_warehouse_id,'stock_mode'=>$p->stock_mode,
+            'variants'=>$variants->where('is_active',true)->values(),'variant_id'=>$variant?:null,'locations'=>$rows,
+            'preview_only'=>true]);
+    }
+
+    public function warehouseActivate(Request $request,int $id,\App\Services\WarehouseStock $stock): JsonResponse
+    {
+        $data=$request->validate(['warehouse_id'=>['required','integer','min:1'],'confirm_empty_product'=>['required','accepted']]);
+        return $this->write($request,['view_inventory','manage_inventory'],'warehouse_activate',
+            ['product_id'=>$id,'warehouse_id'=>(int)$data['warehouse_id'],'confirm_empty_product'=>true],
+            function(User $u)use($id,$data,$stock){
+                $p=Product::where('store_id',$u->store_id)->whereKey($id)->lockForUpdate()->firstOrFail();
+                return $stock->activate($p,$u,(int)$data['warehouse_id']);
+            });
+    }
+
+    public function warehouseTransfer(Request $request,int $id,\App\Services\WarehouseStock $stock): JsonResponse
+    {
+        $data=$request->validate(['variant_id'=>['nullable','integer','min:1'],'source_id'=>['required','integer','min:1'],
+            'destination_id'=>['required','integer','min:1','different:source_id'],'quantity'=>['required','integer','min:1','max:2147483647'],
+            'source_revision'=>['required','integer','min:0'],'destination_revision'=>['required','integer','min:0'],
+            'reason'=>['required','string','max:255'],'confirm_transfer'=>['required','accepted']]);
+        $input=['product_id'=>$id,'variant_id'=>isset($data['variant_id'])?(int)$data['variant_id']:null,
+            'source_id'=>(int)$data['source_id'],'destination_id'=>(int)$data['destination_id'],'quantity'=>(int)$data['quantity'],
+            'source_revision'=>(int)$data['source_revision'],'destination_revision'=>(int)$data['destination_revision'],
+            'reason'=>trim($data['reason']),'confirm_transfer'=>true];
+        return $this->write($request,['view_inventory','manage_inventory'],'warehouse_transfer',$input,function(User $u)use($id,$input,$stock){
+            $p=Product::where('store_id',$u->store_id)->whereKey($id)->lockForUpdate()->firstOrFail();
+            return $stock->transfer($p,$u,$input);
+        });
     }
 
     public function previewPartialReceipt(Request $request,int $id): JsonResponse

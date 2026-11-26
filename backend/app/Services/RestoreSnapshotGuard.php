@@ -27,6 +27,7 @@ final class RestoreSnapshotGuard
         self::verifyVariantStock($current,$candidate);
         self::verifyOpeningAllocations($current,$candidate);
         self::verifyPurchaseBatches($current,$candidate);
+        self::verifyWarehouseEvidence($current,$candidate);
 
         $table = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mobile_checkout_receipts'";
         if (!$current->query($table)->fetchColumn()) {
@@ -161,5 +162,33 @@ final class RestoreSnapshotGuard
             }
         }
         $rows->closeCursor();
+    }
+
+    private static function verifyWarehouseEvidence(PDO $current,PDO $candidate): void
+    {
+        foreach(['warehouse_stock_profiles'=>'product_id','warehouse_stock_movements'=>'id'] as $table=>$key){
+            $exists="SELECT 1 FROM sqlite_master WHERE type='table' AND name='".$table."'";
+            if(!$current->query($exists)->fetchColumn())continue;
+            $rows=$current->query("SELECT * FROM $table");
+            $lookup=$candidate->query($exists)->fetchColumn()?$candidate->prepare("SELECT * FROM $table WHERE $key=?"):null;
+            while($row=$rows->fetch(PDO::FETCH_ASSOC)){
+                if(!$lookup)throw new RuntimeException('Snapshot kehilangan ledger lokasi.');
+                $lookup->execute([$row[$key]]);$saved=$lookup->fetch(PDO::FETCH_ASSOC);$lookup->closeCursor();
+                if($saved!==$row)throw new RuntimeException('Bukti ledger lokasi berbeda.');
+            }
+            $rows->closeCursor();
+        }
+        $exists="SELECT 1 FROM sqlite_master WHERE type='table' AND name='warehouse_stock_profiles'";
+        if(!$current->query($exists)->fetchColumn()||!$current->query('SELECT 1 FROM warehouse_stock_profiles LIMIT 1')->fetchColumn())return;
+        // Do not allow a restore to erase profiles or silently replace current location balances.
+        $rows=$current->query('SELECT * FROM warehouse_stock_balances');
+        $lookup=$candidate->prepare('SELECT * FROM warehouse_stock_balances WHERE id=?');
+        while($row=$rows->fetch(PDO::FETCH_ASSOC)){
+            $lookup->execute([$row['id']]);$saved=$lookup->fetch(PDO::FETCH_ASSOC);$lookup->closeCursor();
+            if($saved!==$row)throw new RuntimeException('Saldo lokasi berbeda; rekonsiliasi offline diperlukan.');
+        }
+        $rows->closeCursor();
+        if((int)$current->query('SELECT COUNT(*) FROM warehouse_stock_balances')->fetchColumn()!==(int)$candidate->query('SELECT COUNT(*) FROM warehouse_stock_balances')->fetchColumn())
+            throw new RuntimeException('Jumlah baris saldo lokasi berbeda.');
     }
 }
