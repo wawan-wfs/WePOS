@@ -2,6 +2,7 @@
 
 ## Phase 11 — encrypted journal, actual costing and payable pilot (CI deferred)
 - Native AES-256-GCM journal envelope with Android Keystore/iOS Keychain and scoped authenticated metadata. Transactional v3 migration, legacy verification, cleanup and fail-closed key loss; no SQLCipher/full disk claim.
+- Read-only scoped actual-cost preview on product detail, before enabling posting or costing pilots.
 - Verified zero-origin FIFO/moving weighted-average replay from partial receipt, sale/refund and approved physical supplier-return evidence. Prospective actual COGS snapshots and original reversal; no GL COGS posting or inferred acquisition cost.
 - Exact receipt-batch invoice approval posts payable/clearing; approved supplier credit application and immutable original reversal, no bank settlement or full AP/AR claim.
 - Variant option allowlist with required-group feasibility, editor, pricing, web POS and Flutter catalog/draft. Bounded serialized Android printer transport, timeout/uncertain outcome and no automatic duplicate resend.

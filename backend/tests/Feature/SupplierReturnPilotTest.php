@@ -132,6 +132,7 @@ final class SupplierReturnPilotTest extends TestCase
     public function test_actual_cost_fifo_snapshot_and_refund(): void
     {
         [$p,$po,$item,$batch]=$this->fixture();
+        $this->actingAs($this->owner)->getJson('/products/'.$p->id.'/actual-cost-preview?method=fifo')->assertOk()->assertJsonPath('stock',6)->assertJsonPath('value_minor',60000)->assertJsonPath('preview_only',true);
         config(['mobile_checkout.actual_cost_enabled'=>true,'mobile_checkout.actual_cost_method'=>'fifo']);
         $this->openShift($this->cashier);
         $id=$this->sale($this->cashier,[$this->line($p,2)]);

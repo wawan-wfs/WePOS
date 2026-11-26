@@ -142,9 +142,10 @@ class MainActivity : FlutterActivity() {
                 val completed = AtomicBoolean(false)
                 val timeout = try {
                     watchdog.schedule({
+                        val timedOutSocket = bluetoothSocket
                         if (completed.compareAndSet(false, true)) {
                             printerStatus = "uncertain"
-                            try { bluetoothSocket?.close() } catch (_: Exception) {}
+                            try { timedOutSocket?.close() } catch (_: Exception) {}
                             runOnUiThread { result.error("TRANSPORT_TIMEOUT", "Hasil transport tidak pasti. Periksa printer sebelum mengulang.", null) }
                         }
                     }, 15, TimeUnit.SECONDS)

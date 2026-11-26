@@ -7,7 +7,7 @@ Baseline 3ab47018239107f7b289b5cb002ffe0b31e6c99d. PR #4 draft; manual CI deferr
 - Matched supplier invoice authorization with exact single receipt batch amount, distinct owner approval and atomic balanced payable/clearing posting. Approved credit application to matched receipt invoice, cap on unapplied balance, original reversal even when pilot off, idempotent event identity. No partial invoice line matching, tax/freight, payments, invoice cancellation, AR or full GL. Operator attestation not external verification.
 - Variant option allowlist in addition to group policy, required-group feasibility and revision protection; editor, shared price, web POS and mobile projection.
 - Android printer transport serialization, bounded queue/payload, paired device, timeout and no auto retry, outcome is transport only. No paper verification.
-- Web/mobile finance panels and restore guard extended. Existing branding maintained on changed surfaces.
+- Web/mobile finance panels, web read-only cost preview on product detail, and restore guard extended. Existing branding maintained on changed surfaces.
 
 ## Evidence
 Local JVM codec: 12 checks, 2,000 nonce/roundtrip cases. PHP replay: 17 checks, 4,000 conservation runs. PHP payable: 10 checks, 1,000 round trips. PHP modifier: 10 checks, 1,000 subsets. Total 49 named checks. Pure PHP syntax passes. Framework feature tests authored only. No Android/iOS/Flutter runtime, actual printer, database concurrency or screenshot acceptance. Local clone DNS blocked, Composer/Flutter/PDO SQLite unavailable. Full source available from GitHub candidate; no full local archive verification.

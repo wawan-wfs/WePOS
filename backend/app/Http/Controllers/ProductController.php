@@ -225,6 +225,7 @@ class ProductController extends Controller
             'product' => $product,
             'variantModifierEnabled'=>config('mobile_checkout.variant_modifier_enabled')&&$user->checkPermissionTo('edit_products','web'),
             'variantModifierRevisions'=>$product->variants->mapWithKeys(fn($v)=>[$v->id=>\App\Services\VariantOptionPolicy::revision($v->modifier_group_ids,$v->modifier_option_ids)]),
+            'actualCostPreviewAllowed'=>\App\Services\FinanceAuthorizations::canRead($user)&&$user->checkPermissionTo('view_inventory','web'),
             'stockMovements' => $stockMovements,
             'sales' => $sales,
         ]);
