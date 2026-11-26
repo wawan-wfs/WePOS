@@ -445,6 +445,8 @@ class OrderService
                 lock: true, warehouseId: $order->warehouse_id
             );
             $this->deductStock($order, $user);
+            app(StandardCostSnapshots::class)->sale($order);
+            app(AccountingJournal::class)->sale($order,$user);
 
             $kitchenEnabled = (bool) ($order->store->settings['kitchen_display_enabled'] ?? false);
             if ($kitchenEnabled && in_array($order->order_type, ['dine_in', 'takeaway'], true)) {
@@ -489,6 +491,8 @@ class OrderService
 
             if ($wasPaid) {
                 $this->restoreStock($order, $user, 'Void');
+                app(StandardCostSnapshots::class)->reversal($order);
+                app(AccountingJournal::class)->reversal($order,$user);
                 Refund::create([
                     'order_id' => $order->id,
                     'user_id' => $user->id,
@@ -536,6 +540,8 @@ class OrderService
             }
 
             $this->restoreStock($order, $user, 'Refund');
+            app(StandardCostSnapshots::class)->reversal($order);
+            app(AccountingJournal::class)->reversal($order,$user);
 
             if ($order->status === 'completed' && $order->customer) {
                 $order->customer->reversePurchase((float) $order->total, $order->store);

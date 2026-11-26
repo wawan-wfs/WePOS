@@ -1,0 +1,133 @@
+<?php
+namespace App\Services;
+
+use App\Models\{Product,Store,StockLedger,User};
+use Illuminate\Support\Facades\DB;
+
+/** Two-person authorization, effective on approval only. Credit is a document register, not payable settlement. */
+final class FinanceAuthorizations
+{
+    public static function canRead(User $u): bool
+    {
+        return $u->is_active&&$u->store?->is_active&&$u->checkPermissionTo('view_finance','web');
+    }
+    public static function canDraft(User $u): bool
+    {
+        return self::canRead($u)&&$u->checkPermissionTo('manage_expenses','web');
+    }
+    private function flag(string $kind): bool
+    {
+        return match($kind){'standard_cost'=>(bool)config('mobile_checkout.standard_cost_enabled'),
+            'supplier_credit'=>(bool)config('mobile_checkout.supplier_credit_enabled'),default=>false};
+    }
+
+    public function draft(User $u,array $input): array
+    {
+        return DB::transaction(function()use($u,$input){
+            $u=$this->lock($u);$kind=$input['kind'];$id=(int)$input['subject_id'];$v=(int)($input['variant_key']??0);
+            if(!$this->flag($kind))throw new OrderException('Pilot finansial nonaktif.',409);
+            $key=strtolower($input['request_key']);$ref=strtoupper(trim($input['document_ref']));$digest=strtolower($input['document_sha256']);
+            try{$amount=AccountingPolicy::minor($input['amount']);}
+            catch(\InvalidArgumentException){throw new OrderException('Nilai dokumen tidak valid.',422);}
+            $payload=['kind'=>$kind,'subject_id'=>$id,'variant_key'=>$v,'document_ref'=>$ref,'document_sha256'=>$digest,'amount_minor'=>$amount,'reason'=>trim($input['reason'])];
+            $hash=hash('sha256',json_encode($payload,JSON_THROW_ON_ERROR));
+            $old=DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('requested_by',$u->id)->where('request_key',$key)->first();
+            if($old){if(!hash_equals($old->request_hash,$hash))throw new OrderException('Kunci dokumen sudah dipakai.',409);return $this->project($old);}
+            $supplier=$this->validate($u,$payload);
+            $id=DB::table('finance_authorizations')->insertGetId($payload+['store_id'=>$u->store_id,'supplier_id'=>$supplier,
+                'requested_by'=>$u->id,'state'=>'pending','request_key'=>$key,'request_hash'=>$hash,'created_at'=>now()]);
+            $this->audit($u,$id,'requested');
+            return $this->project(DB::table('finance_authorizations')->where('id',$id)->first());
+        },3);
+    }
+
+    public function decide(User $u,int $id,string $decision,string $reason): array
+    {
+        return DB::transaction(function()use($u,$id,$decision,$reason){
+            $u=$this->lock($u);$r=DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('id',$id)->lockForUpdate()->first();
+            if(!$r)throw new OrderException('Dokumen tidak ditemukan.',404);
+            $own=(int)$r->requested_by===(int)$u->id;
+            $state=match($decision){'approve'=>'approved','reject'=>'rejected','cancel'=>'cancelled',default=>throw new OrderException('Keputusan tidak valid.',422)};
+            if(trim($reason)===''||($decision==='cancel'?!$own:($own||!$u->hasRole('owner'))))throw new OrderException('Keputusan memerlukan operator berwenang berbeda.',403);
+            if($r->state===$state&&(int)$r->decided_by===(int)$u->id&&$r->decision_reason===trim($reason))return $this->project($r);
+            if($r->state!=='pending')throw new OrderException('Dokumen sudah terminal.',409);
+            if($decision==='approve'){
+                if(!$this->flag($r->kind))throw new OrderException('Pilot finansial nonaktif.',409);
+                $supplier=$this->validate($u,(array)$r,$id);
+                if($supplier!=$r->supplier_id)throw new OrderException('Scope dokumen berubah.',409);
+            }
+            DB::table('finance_authorizations')->where('id',$id)->where('state','pending')->update([
+                'state'=>$state,'decided_by'=>$u->id,'decided_at'=>now(),'decision_reason'=>trim($reason)]);
+            $this->audit($u,$id,$state);
+            return $this->project(DB::table('finance_authorizations')->where('id',$id)->first());
+        },3);
+    }
+
+    private function lock(User $u): User
+    {
+        $u=PosWriteGuard::operator($u);
+        $s=Store::whereKey($u->store_id)->lockForUpdate()->firstOrFail();$u->setRelation('store',$s);
+        if(!self::canDraft($u)||$s->currency!=='IDR')throw new OrderException('Akses finansial tidak diizinkan.',403);
+        return $u;
+    }
+
+    private function validate(User $u,array $p,?int $except=null): ?int
+    {
+        if(trim($p['reason'])===''||!preg_match('/\A[A-Z0-9][A-Z0-9 ._\/-]{0,79}\z/',$p['document_ref'])||!preg_match('/\A[a-f0-9]{64}\z/',$p['document_sha256']))
+            throw new OrderException('Referensi dan SHA-256 dokumen wajib.',422);
+        if($p['kind']==='standard_cost'){
+            $product=Product::where('store_id',$u->store_id)->whereKey($p['subject_id'])->lockForUpdate()->firstOrFail();
+            $v=(int)$p['variant_key'];
+            if(!$product->is_active||!$product->track_stock||(VariantStock::isVariant($product)?(!$v||!$product->variants()->whereKey($v)->where('is_active',true)->exists()):$v!==0))
+                throw new OrderException('Scope standar biaya tidak valid.',409);
+            return null;
+        }
+        if($p['kind']!=='supplier_credit'||(int)$p['variant_key']!==0)throw new OrderException('Jenis dokumen tidak valid.',422);
+        $r=DB::table('supplier_return_batches')->where('store_id',$u->store_id)->where('id',$p['subject_id'])->where('state','approved')->lockForUpdate()->first();
+        if(!$r)throw new OrderException('Bukti retur disetujui wajib.',409);
+        $e=json_decode($r->evidence,true,512,JSON_THROW_ON_ERROR);$total=0;
+        try{
+            if(empty($e['lines'])||($e['settlement_recorded']??null)!==false)throw new \InvalidArgumentException('Missing return');
+            $seen=[];
+            foreach($e['lines'] as $l){
+                $id=(int)$l['return_ledger_id'];$qty=(int)$l['quantity'];
+                $m=StockLedger::where('store_id',$u->store_id)->whereKey($id)->first();
+                if(isset($seen[$id])||!$m||$m->type!=='out'||$m->reference_type!=='supplier_return_batch'||(int)$m->reference_id!==(int)$r->id||
+                    (int)$m->product_id!==(int)$l['product_id']||(int)$m->variant_id!==(int)$l['variant_id']||(int)$m->quantity!==-$qty||
+                    AccountingPolicy::minor($m->unit_cost)!==AccountingPolicy::minor($l['unit_cost']))throw new \InvalidArgumentException('Ledger mismatch');
+                $seen[$id]=true;$value=AccountingPolicy::extendedCost(AccountingPolicy::minor($l['unit_cost']),$qty);
+                if($value>AccountingPolicy::MAX-$total)throw new \InvalidArgumentException('Overflow');$total+=$value;
+            }
+            if($total!==AccountingPolicy::minor($e['reference_value']))throw new \InvalidArgumentException('Value mismatch');
+            AccountingPolicy::credit($total,(int)$p['amount_minor'],$p['document_ref'],$p['document_sha256']);
+        }catch(\InvalidArgumentException){throw new OrderException('Nilai atau bukti kredit supplier tidak valid.',409);}
+        // One pending/approved credit document per return; no partial-document accumulation yet.
+        if(DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('kind','supplier_credit')
+            ->whereIn('state',['pending','approved'])->when($except!==null,fn($q)=>$q->where('id','!=',$except))
+            ->where(fn($q)=>$q->where('subject_id',$r->id)->orWhere(fn($x)=>$x->where('supplier_id',$r->supplier_id)->where('document_ref',$p['document_ref'])))->exists())
+            throw new OrderException('Dokumen kredit atau retur sudah digunakan.',409);
+        return (int)$r->supplier_id;
+    }
+
+    private function audit(User $u,int $id,string $action): void
+    {
+        if(!ActivityLogger::log('finance','authorization_'.$action,'Bukti finansial '.$action,null,['authorization_id'=>$id],$u))
+            throw new OrderException('Audit finansial gagal.',503);
+    }
+    private function project(object $r): array
+    {
+        $out=(array)$r;unset($out['request_hash'],$out['request_key']);
+        return $out+['financial_posting'=>false,'settlement_verified'=>false];
+    }
+
+    public function listing(User $u,?int $before): array
+    {
+        if(!self::canRead($u))throw new OrderException('Akses finansial ditolak.',403);
+        $rows=DB::table('finance_authorizations')->where('store_id',$u->store_id)
+            ->when($before!==null,fn($q)=>$q->where('id','<',$before))->orderByDesc('id')->limit(51)->get();
+        $more=$rows->count()>50;$rows=$rows->take(50);
+        return ['data'=>$rows->map(fn($r)=>$this->project($r))->values()->all(),'next_before'=>$more?(int)$rows->last()->id:null,
+            'can_draft'=>self::canDraft($u),'can_approve'=>self::canDraft($u)&&$u->hasRole('owner'),'actor_id'=>(int)$u->id,
+            'standard_cost_enabled'=>$this->flag('standard_cost'),'supplier_credit_enabled'=>$this->flag('supplier_credit')];
+    }
+}
