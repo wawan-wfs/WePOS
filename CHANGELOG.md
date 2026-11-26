@@ -1,5 +1,12 @@
 # WePOS changelog
 
+## Phase 11 — integrated development checkpoint (CI deferred by request)
+- Phase 3 actual Laravel and Mobile CI, APK and Android smoke passed on 3d0e73e. Reconcile its ancestry into existing PR #4, preserve expanded checkout and recovery tests.
+- Default-off partial PO receiving: exact line snapshots, revision/remaining quantity validation, transactional per-batch evidence, unit cost and stock ledger, mobile operator form, legacy full receive/status guards, restore evidence protection.
+- Default-off actual warehouse balances for explicitly enrolled new empty products and variants, immutable default POS location, atomic revision-bound transfers, shared aggregate stock movement link, default-location stock availability check, mobile activation/transfer, web balance report.
+- Single-store compatibility guard for server-wide backup and global role mutations; multi-store actions denied pending independent server administration boundary. Avoid N+1 purchase receipt existence lookup.
+- Local pure PHP contracts and seeded transfer conservation pass; full integrated Laravel/Flutter CI deliberately deferred, not a release. No merge, deployment, automatic workflow trigger or new PR.
+
 ## Phase 11 — integrated checkpoint 7
 - Add offline read-only backup ZIP/SQLite structure verifier with SHA-256, CRC, bounded expansion, unsafe entry rejection and explicit no-restore result. Register 13 passing fixture regressions in manual Laravel CI.
 - Mark existing backup files present/unverified; add backup readiness panel and filters, reflect existing checkout generation restore blocker without claiming recovery.

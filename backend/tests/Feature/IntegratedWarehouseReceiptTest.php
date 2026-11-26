@@ -1,0 +1,106 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\{Product,StockLedger,Store,Supplier,Warehouse};
+use App\Services\{MobileTokens,OrderException,PurchaseDraftService,WarehouseStock};
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Concerns\PosFixtures;
+use Tests\TestCase;
+
+final class IntegratedWarehouseReceiptTest extends TestCase
+{
+    use PosFixtures,RefreshDatabase;
+    private const EPOCH='f0cc6a44-1273-4ae3-8caa-d92ac815b20a';
+
+    protected function setUp(): void
+    {
+        parent::setUp();$this->bootPos();
+        config(['mobile_checkout.enabled'=>true,'mobile_checkout.operations_enabled'=>true,
+            'mobile_checkout.epoch'=>self::EPOCH,'mobile_checkout.partial_receipt_enabled'=>true,
+            'mobile_checkout.warehouse_stock_enabled'=>true]);
+    }
+    private function api(string $method,string $path,array $data=[])
+    {
+        $this->app['auth']->forgetGuards();$this->app['auth']->shouldUse('web');
+        return $this->json($method,'/api/v1/operations/'.$path,$data+['epoch'=>self::EPOCH,'request_key'=>(string)Str::uuid()],
+            ['Authorization'=>'Bearer '.app(MobileTokens::class)->issue($this->owner)]);
+    }
+    private function productFixture(): Product
+    {
+        return Product::create(['store_id'=>$this->store->id,'name'=>'Warehouse integrated fixture','price'=>10000,
+            'stock_quantity'=>0,'track_stock'=>true,'is_active'=>true]);
+    }
+    private function location(string $code): Warehouse
+    {
+        $w=new Warehouse(['name'=>'Fixture '.$code,'code'=>$code,'is_active'=>true]);
+        $w->store_id=$this->store->id;$w->is_default=false;$w->save();return $w;
+    }
+    private function purchase(Product $p)
+    {
+        $supplier=Supplier::create(['store_id'=>$this->store->id,'name'=>'Warehouse supplier','status'=>'active']);
+        return app(PurchaseDraftService::class)->create($this->owner,['supplier_id'=>$supplier->id,
+            'expected_date'=>today()->addDays(10)->toDateString(),'items'=>[['product_id'=>$p->id,'quantity'=>10,'unit_price'=>'100.00']]]);
+    }
+    public function test_partial_receipts_bind_revisions_and_terminal_evidence(): void
+    {
+        $p=$this->productFixture();$po=$this->purchase($p);$line=$po->items()->firstOrFail();
+        $path='purchases/'.$po->id.'/partial-receive';
+        $payload=['request_key'=>(string)Str::uuid(),'confirm_received'=>true,'items'=>[
+            ['item_id'=>$line->id,'quantity'=>4,'expected_received'=>0]]];
+        $this->api('POST',$path,$payload)->assertOk()->assertJsonPath('remaining_units',6);
+        $this->api('POST',$path,$payload)->assertOk()->assertJsonPath('receipt.replayed',true);
+        $this->api('POST',$path,array_replace($payload,['request_key'=>(string)Str::uuid()]))->assertConflict();
+        $this->assertSame('partial',$po->fresh()->status);
+        $this->assertEquals(4,$p->fresh()->stock_quantity);
+        $this->assertDatabaseCount('purchase_receipt_batches',1);
+        try{$po->markReceived($this->owner->id);$this->fail('Legacy full receipt must not bypass batch evidence');}
+        catch(OrderException $e){$this->assertSame(409,$e->status);}
+        $this->api('POST',$path,['confirm_received'=>true,'items'=>[['item_id'=>$line->id,'quantity'=>6,'expected_received'=>4]]])
+            ->assertOk()->assertJsonPath('remaining_units',0)->assertJsonPath('status','received');
+        $this->assertEquals(10,$p->fresh()->stock_quantity);
+        $this->assertDatabaseCount('purchase_receipt_batches',2);
+    }
+    public function test_location_transfer_conserves_aggregate_and_default_sale_capacity(): void
+    {
+        $p=$this->productFixture();$a=$this->location('LOC-A');$b=$this->location('LOC-B');
+        $this->api('POST','warehouse/'.$p->id.'/activate',['warehouse_id'=>$a->id,'confirm_empty_product'=>true])->assertOk();
+        $po=$this->purchase($p);$line=$po->items()->firstOrFail();
+        $this->api('POST','purchases/'.$po->id.'/partial-receive',['confirm_received'=>true,
+            'items'=>[['item_id'=>$line->id,'quantity'=>10,'expected_received'=>0]]])->assertOk();
+        $path='warehouse/'.$p->id.'/transfer';
+        $data=['request_key'=>(string)Str::uuid(),'source_id'=>$a->id,'destination_id'=>$b->id,'quantity'=>6,
+            'source_revision'=>1,'destination_revision'=>0,'reason'=>'Counted transfer','confirm_transfer'=>true];
+        $this->api('POST',$path,$data)->assertOk()->assertJsonPath('aggregate',10);
+        $this->api('POST',$path,$data)->assertOk()->assertJsonPath('receipt.replayed',true);
+        $this->api('POST',$path,array_replace($data,['request_key'=>(string)Str::uuid()]))->assertConflict();
+        $this->assertDatabaseHas('warehouse_stock_balances',['product_id'=>$p->id,'warehouse_id'=>$a->id,'quantity'=>4,'revision'=>2]);
+        $this->assertDatabaseHas('warehouse_stock_balances',['product_id'=>$p->id,'warehouse_id'=>$b->id,'quantity'=>6,'revision'=>1]);
+        $this->assertEquals(10,$p->fresh()->stock_quantity);
+        $this->openShift($this->cashier);
+        $this->createOrder($this->cashier,[$this->line($p,5)])->assertUnprocessable();
+        $this->sale($this->cashier,[$this->line($p,2)]);
+        $this->assertEquals(8,$p->fresh()->stock_quantity);
+        $this->assertDatabaseHas('warehouse_stock_balances',['product_id'=>$p->id,'warehouse_id'=>$a->id,'quantity'=>2]);
+    }
+    public function test_activation_default_off_and_nonzero_legacy_stock_rejected(): void
+    {
+        $p=$this->productFixture();$w=$this->location('LOC-C');
+        config(['mobile_checkout.warehouse_stock_enabled'=>false]);
+        $this->api('POST','warehouse/'.$p->id.'/activate',['warehouse_id'=>$w->id,'confirm_empty_product'=>true])->assertConflict();
+        config(['mobile_checkout.warehouse_stock_enabled'=>true]);
+        $p->adjustStock(2,'in','Legacy stock',$this->owner->id);
+        $this->api('POST','warehouse/'.$p->id.'/activate',['warehouse_id'=>$w->id,'confirm_empty_product'=>true])->assertConflict();
+        $this->assertFalse($p->fresh()->warehouse_tracking);
+    }
+    public function test_multistore_global_backup_and_role_mutation_denied(): void
+    {
+        Store::create(['name'=>'Other tenant','slug'=>'integrated-other-tenant','is_active'=>false]);
+        $this->actingAs($this->owner)->get('/backup')->assertForbidden();
+        $this->actingAs($this->owner)->post('/backup/create')->assertForbidden();
+        $this->actingAs($this->owner)->get('/backup/nonexistent/download')->assertForbidden();
+        $this->actingAs($this->owner)->post('/roles',['name'=>'invalid global mutation','permissions'=>[]])->assertForbidden();
+    }
+}
