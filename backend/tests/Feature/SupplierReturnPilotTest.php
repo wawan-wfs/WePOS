@@ -99,6 +99,48 @@ final class SupplierReturnPilotTest extends TestCase
         $this->assertDatabaseCount('accounting_entries',0);
     }
 
+    public function test_matched_invoice_credit_and_original_reversal(): void
+    {
+        [$p,$po,$item,$batch]=$this->fixture();
+        $this->manager->givePermissionTo(['view_finance','manage_expenses']);
+        config(['mobile_checkout.supplier_payable_enabled'=>true,'mobile_checkout.supplier_credit_enabled'=>true]);
+        $path='/operations/finance-evidence';
+        $doc=['request_key'=>(string)Str::uuid(),'kind'=>'supplier_invoice','subject_id'=>$batch,'variant_key'=>0,
+            'amount'=>'599.00','document_ref'=>'INV-MATCH','document_sha256'=>str_repeat('a',64),'reason'=>'Match original invoice'];
+        $this->actingAs($this->manager)->postJson($path,$doc)->assertConflict();
+        $doc['amount']='600.00';
+        $invoice=$this->actingAs($this->manager)->postJson($path,$doc)->assertOk()->json('id');
+        $this->actingAs($this->owner)->postJson($path.'/'.$invoice.'/decision',['decision'=>'approve','reason'=>'Reviewed invoice'])->assertOk();
+        $this->assertDatabaseHas('supplier_payable_entries',['authorization_id'=>$invoice,'kind'=>'invoice','amount_minor'=>60000]);
+        $ret=$this->api($this->owner,'POST','supplier-returns/receipt/'.$batch,$this->requestData($item))->assertOk()->json('return_id');
+        $this->api($this->manager,'POST','supplier-returns/'.$ret.'/approve',['confirm_dispatched'=>true])->assertOk();
+        $credit=['request_key'=>(string)Str::uuid(),'kind'=>'supplier_credit','subject_id'=>$ret,'variant_key'=>0,
+            'amount'=>'200.00','document_ref'=>'CN-MATCH','document_sha256'=>str_repeat('b',64),'reason'=>'Original credit'];
+        $cid=$this->actingAs($this->manager)->postJson($path,$credit)->assertOk()->json('id');
+        $this->actingAs($this->owner)->postJson($path.'/'.$cid.'/decision',['decision'=>'approve','reason'=>'Reviewed credit'])->assertOk();
+        $apply=['action'=>'apply','reason'=>'Apply matched invoice','confirm'=>true];
+        $entry=$this->actingAs($this->owner)->postJson($path.'/'.$cid.'/credit',$apply)->assertOk()->json('id');
+        $this->actingAs($this->owner)->postJson($path.'/'.$cid.'/credit',$apply)->assertOk()->assertJsonPath('replayed',true);
+        config(['mobile_checkout.supplier_payable_enabled'=>false]);
+        $this->actingAs($this->owner)->postJson($path.'/'.$cid.'/credit',['action'=>'reverse','reason'=>'Original reversal','confirm'=>true])
+            ->assertOk()->assertJsonPath('reverses_id',$entry);
+        $this->assertDatabaseCount('supplier_payable_entries',3);
+        $this->assertEquals(4,$p->fresh()->stock_quantity);
+        $this->assertDatabaseCount('accounting_entries',0);
+    }
+
+    public function test_actual_cost_fifo_snapshot_and_refund(): void
+    {
+        [$p,$po,$item,$batch]=$this->fixture();
+        config(['mobile_checkout.actual_cost_enabled'=>true,'mobile_checkout.actual_cost_method'=>'fifo']);
+        $this->openShift($this->cashier);
+        $id=$this->sale($this->cashier,[$this->line($p,2)]);
+        $this->assertDatabaseHas('actual_cost_snapshots',['order_id'=>$id,'kind'=>'sale','method'=>'fifo','quantity'=>2,'cost_minor'=>20000]);
+        config(['mobile_checkout.actual_cost_enabled'=>false]);
+        $this->actingAs($this->owner)->postJson('/pos/orders/'.$id.'/refund',['reason'=>'Refund original'])->assertOk();
+        $this->assertDatabaseHas('actual_cost_snapshots',['order_id'=>$id,'kind'=>'reversal','quantity'=>2,'cost_minor'=>20000]);
+    }
+
     public function test_competing_draft_and_overreturn_rejected_without_double_stock(): void
     {
         [$p,$po,$item,$batch]=$this->fixture(true);

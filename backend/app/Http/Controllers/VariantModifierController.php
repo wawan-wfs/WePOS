@@ -12,7 +12,7 @@ final class VariantModifierController extends Controller
     {
         abort_unless(config('mobile_checkout.variant_modifier_enabled')&&$request->user()->checkPermissionTo('edit_products','web'),403);
         $d=$request->validate(['inherit'=>['required','boolean'],'group_ids'=>['present','array','list','max:100'],
-            'group_ids.*'=>['integer','min:1','distinct'],'inherit_options'=>['sometimes','boolean'],'option_ids'=>['required_with:inherit_options','array','list','max:1000'],'option_ids.*'=>['integer','min:1','distinct'],'revision'=>['required','regex:/\A[a-f0-9]{64}\z/']]);
+            'group_ids.*'=>['integer','min:1','distinct'],'inherit_options'=>['sometimes','boolean'],'option_ids'=>['present_with:inherit_options','array','list','max:1000'],'option_ids.*'=>['integer','min:1','distinct'],'revision'=>['required','regex:/\A[a-f0-9]{64}\z/']]);
         try{
             $result=DB::transaction(function()use($request,$id,$variant,$d){
                 $u=PosWriteGuard::operator($request->user());

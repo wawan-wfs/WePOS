@@ -1,5 +1,12 @@
 # WePOS changelog
 
+## Phase 11 — encrypted journal, actual costing and payable pilot (CI deferred)
+- Native AES-256-GCM journal envelope with Android Keystore/iOS Keychain and scoped authenticated metadata. Transactional v3 migration, legacy verification, cleanup and fail-closed key loss; no SQLCipher/full disk claim.
+- Verified zero-origin FIFO/moving weighted-average replay from partial receipt, sale/refund and approved physical supplier-return evidence. Prospective actual COGS snapshots and original reversal; no GL COGS posting or inferred acquisition cost.
+- Exact receipt-batch invoice approval posts payable/clearing; approved supplier credit application and immutable original reversal, no bank settlement or full AP/AR claim.
+- Variant option allowlist with required-group feasibility, editor, pricing, web POS and Flutter catalog/draft. Bounded serialized Android printer transport, timeout/uncertain outcome and no automatic duplicate resend.
+- Local JVM and PHP standalone checks: 49 named checks (2,000 AEAD round trips, 4,000 cost conservation runs, 1,000 payable round trips, 1,000 modifier subsets). Framework, native device and printer acceptance pending.
+
 ## Phase 11 — internal double-entry and approved finance evidence (CI deferred)
 - Opt-in historical warehouse opening for verified adjustment-only product balance: complete bounded ledger chain, expected history digest, counted multi-location allocation conserving aggregate, durable opening evidence and mobile journal. No inferred legacy order/PO location.
 - Variant modifier groups can inherit product groups or explicitly allow a subset/none, with revision check, tenant-scoped editor, shared pricing enforcement, Flutter draft projection, and web cart variant selection/persistence. Existing configured restrictions remain enforced if editing pilot is disabled.

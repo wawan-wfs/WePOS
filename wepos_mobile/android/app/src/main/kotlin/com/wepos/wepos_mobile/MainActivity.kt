@@ -14,15 +14,24 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.IOException
 import java.io.OutputStream
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL = "wepos/printer"
     private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
     
     private var bluetoothAdapter: BluetoothAdapter? = null
-    private var bluetoothSocket: BluetoothSocket? = null
-    private var outputStream: OutputStream? = null
-    private var connectedDevice: BluetoothDevice? = null
+    @Volatile private var bluetoothSocket: BluetoothSocket? = null
+    @Volatile private var outputStream: OutputStream? = null
+    @Volatile private var connectedDevice: BluetoothDevice? = null
+    @Volatile private var printerStatus = "disconnected"
+    private val printerQueue = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(4))
+    private val watchdog = Executors.newSingleThreadScheduledExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -45,8 +54,9 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "disconnect" -> {
-                    disconnect(result)
+                    submitPrinter(result, "disconnect") { closePrinter(); true }
                 }
+                "transportStatus" -> result.success(mapOf("state" to printerStatus, "queued" to printerQueue.queue.size, "connected" to (bluetoothSocket?.isConnected == true), "physicalPrintVerified" to false))
                 "isConnected" -> {
                     result.success(bluetoothSocket?.isConnected ?: false)
                 }
@@ -125,113 +135,103 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun connect(address: String, result: MethodChannel.Result) {
-        if (bluetoothAdapter == null) {
-            result.error("BLUETOOTH_NOT_AVAILABLE", "Bluetooth is not available", null)
-            return
-        }
-
-        if (!hasBluetoothPermissions()) {
-            result.error("PERMISSION_DENIED", "Bluetooth permissions not granted", null)
-            return
-        }
-
-        Thread {
-            try {
-                // Disconnect existing connection
-                disconnect(null)
-
-                val device = bluetoothAdapter!!.getRemoteDevice(address)
-                bluetoothSocket = device.createRfcommSocketToServiceRecord(SPP_UUID)
-                
-                // Cancel discovery as it slows down connection
-                bluetoothAdapter!!.cancelDiscovery()
-                
-                bluetoothSocket!!.connect()
-                outputStream = bluetoothSocket!!.outputStream
-                connectedDevice = device
-
-                runOnUiThread {
-                    result.success(true)
-                }
-            } catch (e: SecurityException) {
-                runOnUiThread {
-                    result.error("SECURITY_EXCEPTION", e.message, null)
-                }
-            } catch (e: IOException) {
-                runOnUiThread {
-                    result.error("CONNECTION_ERROR", "Failed to connect: ${e.message}", null)
+    /** Serialize transport writes; any timeout is uncertain, never auto-resend. */
+    private fun submitPrinter(result: MethodChannel.Result, operation: String, task: () -> Boolean) {
+        try {
+            printerQueue.execute {
+                val completed = AtomicBoolean(false)
+                val timeout = try {
+                    watchdog.schedule({
+                        if (completed.compareAndSet(false, true)) {
+                            printerStatus = "uncertain"
+                            try { bluetoothSocket?.close() } catch (_: Exception) {}
+                            runOnUiThread { result.error("TRANSPORT_TIMEOUT", "Hasil transport tidak pasti. Periksa printer sebelum mengulang.", null) }
+                        }
+                    }, 15, TimeUnit.SECONDS)
+                } catch (_: RejectedExecutionException) {
+                    runOnUiThread { result.error("PRINTER_CLOSED", "Printer transport closed", null) }
+                    return@execute
                 }
                 try {
-                    bluetoothSocket?.close()
-                } catch (closeException: IOException) {
-                    // Ignore
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    result.error("UNKNOWN_ERROR", e.message, null)
+                    val sent = task()
+                    if (completed.compareAndSet(false, true)) {
+                        printerStatus = when (operation) {
+                            "print" -> "sent_unverified"
+                            "connect" -> "connected"
+                            else -> "disconnected"
+                        }
+                        runOnUiThread { result.success(sent) }
+                    } else {
+                        closePrinter()
+                        printerStatus = "uncertain"
+                    }
+                } catch (_: Exception) {
+                    closePrinter()
+                    if (completed.compareAndSet(false, true)) {
+                        printerStatus = if (operation == "print") "uncertain" else "disconnected"
+                        runOnUiThread { result.error("TRANSPORT_ERROR", "Operasi printer gagal atau belum terkonfirmasi. Tidak ada retry otomatis.", null) }
+                    }
+                } finally {
+                    timeout.cancel(false)
                 }
             }
-        }.start()
+        } catch (_: RejectedExecutionException) {
+            result.error("PRINTER_BUSY", "Antrean printer penuh atau telah ditutup", null)
+        }
     }
 
-    private fun disconnect(result: MethodChannel.Result?) {
-        try {
-            outputStream?.close()
-            bluetoothSocket?.close()
-            outputStream = null
-            bluetoothSocket = null
-            connectedDevice = null
-            result?.success(true)
-        } catch (e: IOException) {
-            result?.error("DISCONNECT_ERROR", e.message, null)
+    private fun connect(address: String, result: MethodChannel.Result) {
+        if (bluetoothAdapter == null || !hasBluetoothPermissions() || !BluetoothAdapter.checkBluetoothAddress(address)) {
+            result.error("PRINTER_UNAVAILABLE", "Bluetooth, izin atau alamat tidak valid", null); return
         }
+        submitPrinter(result, "connect") {
+            closePrinter()
+            val adapter = bluetoothAdapter ?: throw IOException("Bluetooth unavailable")
+            val device = adapter.getRemoteDevice(address)
+            if (device.bondState != BluetoothDevice.BOND_BONDED) throw IOException("Device not paired")
+            val socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
+            bluetoothSocket = socket
+            adapter.cancelDiscovery()
+            socket.connect()
+            outputStream = socket.outputStream
+            connectedDevice = device
+            true
+        }
+    }
+
+    private fun closePrinter() {
+        val stream = outputStream
+        val socket = bluetoothSocket
+        outputStream = null; bluetoothSocket = null; connectedDevice = null
+        try { socket?.close() } catch (_: Exception) {}
+        try { stream?.close() } catch (_: Exception) {}
     }
 
     private fun printReceipt(content: String, result: MethodChannel.Result) {
-        if (outputStream == null || bluetoothSocket?.isConnected != true) {
-            result.error("NOT_CONNECTED", "Printer is not connected", null)
-            return
+        if (content.length > 16000) {
+            result.error("INVALID_ARGUMENT", "Receipt too large", null); return
         }
-
-        Thread {
-            try {
-                // Build ESC/POS commands
-                val bytes = buildEscPosBytes(content)
-                outputStream!!.write(bytes)
-                outputStream!!.flush()
-
-                runOnUiThread {
-                    result.success(true)
-                }
-            } catch (e: IOException) {
-                runOnUiThread {
-                    result.error("PRINT_ERROR", "Failed to print: ${e.message}", null)
-                }
-            }
-        }.start()
+        // Plain receipt text cannot inject raw printer control sequences.
+        val safe = content.replace(Regex("[\\x00-\\x08\\x0B-\\x1F\\x7F]"), " ")
+        printBytes(buildEscPosBytes(safe), result)
     }
 
     private fun printBytes(bytes: ByteArray, result: MethodChannel.Result) {
-        if (outputStream == null || bluetoothSocket?.isConnected != true) {
-            result.error("NOT_CONNECTED", "Printer is not connected", null)
-            return
+        if (bytes.isEmpty() || bytes.size > 65536) {
+            result.error("INVALID_ARGUMENT", "Invalid printer payload", null); return
         }
-
-        Thread {
-            try {
-                outputStream!!.write(bytes)
-                outputStream!!.flush()
-
-                runOnUiThread {
-                    result.success(true)
-                }
-            } catch (e: IOException) {
-                runOnUiThread {
-                    result.error("PRINT_ERROR", "Failed to print: ${e.message}", null)
-                }
-            }
-        }.start()
+        if (!hasBluetoothPermissions()) {
+            result.error("PERMISSION_DENIED", "Bluetooth permissions not granted", null); return
+        }
+        val payload = bytes.copyOf()
+        submitPrinter(result, "print") {
+            val stream = outputStream ?: throw IOException("Printer not connected")
+            if (bluetoothSocket?.isConnected != true) throw IOException("Printer not connected")
+            stream.write(payload)
+            stream.flush()
+            // Success only means bytes sent to transport, not paper output.
+            true
+        }
     }
 
     private fun buildEscPosBytes(text: String): ByteArray {
@@ -254,7 +254,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        disconnect(null)
+        printerQueue.shutdownNow()
+        watchdog.shutdownNow()
+        closePrinter()
         super.onDestroy()
     }
 }

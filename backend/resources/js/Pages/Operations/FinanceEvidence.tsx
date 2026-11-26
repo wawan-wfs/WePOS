@@ -30,7 +30,7 @@ export default function FinanceEvidence({register}:{register:Register}){
             key.current??=crypto.randomUUID();
             const result=await apiRequest(path,'POST',{...form,subject_id:Number(form.subject_id),variant_key:form.kind==='standard_cost'?Number(form.variant_key):0,request_key:key.current});
             if(!result.ok){setMessage(result.error??'Dokumen belum terkonfirmasi. Jangan ganti data sebelum rekonsiliasi.');return;}
-            key.current=null;setForm(initial);setMessage('Dokumen tersimpan. Persetujuan operator lain diperlukan.');router.reload({only:['register']});
+            key.current=null;setForm(initial);setMessage('Dokumen tersimpan. Persetujuan operator lain diperlukan; invoice yang cocok akan diposting ke subledger payable.');router.reload({only:['register']});
         }catch{setMessage('Respons tidak pasti. Ulangi dengan data dan kunci yang sama.');}
         finally{locked.current=false;setBusy(false);}
     }
