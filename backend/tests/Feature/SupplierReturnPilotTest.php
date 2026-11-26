@@ -1,0 +1,105 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\{Product,Supplier,User,Warehouse};
+use App\Services\{MobileTokens,PurchaseDraftService};
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Concerns\PosFixtures;
+use Tests\TestCase;
+
+final class SupplierReturnPilotTest extends TestCase
+{
+    use PosFixtures,RefreshDatabase;
+    private const EPOCH='f0cc6a44-1273-4ae3-8caa-d92ac815b20a';
+
+    protected function setUp(): void
+    {
+        parent::setUp();$this->bootPos();
+        config(['mobile_checkout.enabled'=>true,'mobile_checkout.operations_enabled'=>true,
+            'mobile_checkout.epoch'=>self::EPOCH,'mobile_checkout.partial_receipt_enabled'=>true,
+            'mobile_checkout.supplier_return_enabled'=>true,'mobile_checkout.warehouse_stock_enabled'=>true]);
+    }
+
+    private function api(User $user,string $method,string $path,array $data=[])
+    {
+        $this->app['auth']->forgetGuards();$this->app['auth']->shouldUse('web');
+        return $this->json($method,'/api/v1/operations/'.$path,$data+['epoch'=>self::EPOCH,'request_key'=>(string)Str::uuid()],
+            ['Authorization'=>'Bearer '.app(MobileTokens::class)->issue($user)]);
+    }
+
+    private function fixture(bool $tracked=false): array
+    {
+        $p=Product::create(['store_id'=>$this->store->id,'name'=>'Supplier return fixture','price'=>10000,
+            'stock_quantity'=>0,'track_stock'=>true,'is_active'=>true]);
+        $w=null;
+        if($tracked){
+            $w=new Warehouse(['name'=>'Return warehouse','code'=>'RETURN-A','is_active'=>true]);
+            $w->store_id=$this->store->id;$w->is_default=false;$w->save();
+            $this->api($this->owner,'POST','warehouse/'.$p->id.'/activate',
+                ['warehouse_id'=>$w->id,'confirm_empty_product'=>true])->assertOk();
+        }
+        $s=Supplier::create(['store_id'=>$this->store->id,'name'=>'Return supplier','status'=>'active']);
+        $po=app(PurchaseDraftService::class)->create($this->owner,['supplier_id'=>$s->id,
+            'expected_date'=>today()->addDays(10)->toDateString(),'items'=>[['product_id'=>$p->id,'quantity'=>10,'unit_price'=>'100.00']]]);
+        $item=$po->items()->firstOrFail();
+        $r=$this->api($this->owner,'POST','purchases/'.$po->id.'/partial-receive',['confirm_received'=>true,
+            'items'=>[['item_id'=>$item->id,'quantity'=>6,'expected_received'=>0]]])->assertOk();
+        return [$p,$po,$item,(int)$r->json('batch_id'),$w];
+    }
+
+    private function requestData($item,int $qty=2,int $returned=0): array
+    {
+        return ['reason'=>'Damaged stock','items'=>[['item_id'=>$item->id,'quantity'=>$qty,'expected_returned'=>$returned]]];
+    }
+
+    public function test_return_approval_is_distinct_replay_safe_and_not_settlement(): void
+    {
+        [$p,$po,$item,$batch]=$this->fixture();
+        $path='supplier-returns/receipt/'.$batch;
+        $data=$this->requestData($item)+['request_key'=>(string)Str::uuid()];
+        $r=$this->api($this->owner,'POST',$path,$data)->assertOk()->assertJsonPath('reference_value','200.00');
+        $id=$r->json('return_id');
+        $this->api($this->owner,'POST',$path,$data)->assertOk()->assertJsonPath('receipt.replayed',true);
+        $this->assertEquals(6,$p->fresh()->stock_quantity);
+        $approve='supplier-returns/'.$id.'/approve';
+        $this->api($this->owner,'POST',$approve,['confirm_dispatched'=>true])->assertConflict();
+        $key=['confirm_dispatched'=>true,'request_key'=>(string)Str::uuid()];
+        $this->api($this->manager,'POST',$approve,$key)->assertOk()->assertJsonPath('settlement_recorded',false);
+        $this->api($this->manager,'POST',$approve,$key)->assertOk()->assertJsonPath('receipt.replayed',true);
+        $this->assertEquals(4,$p->fresh()->stock_quantity);
+        $this->assertEquals(6,$item->fresh()->received_quantity);
+        $this->assertSame('partial',$po->fresh()->status);
+        $this->assertDatabaseHas('stock_ledgers',['reference_type'=>'supplier_return_batch','reference_id'=>$id,'quantity'=>-2,'type'=>'out']);
+        $this->assertDatabaseCount('supplier_return_batches',1);
+        $this->api($this->owner,'GET',$path)->assertOk()->assertJsonPath('lines.0.returned',2);
+    }
+
+    public function test_competing_draft_and_overreturn_rejected_without_double_stock(): void
+    {
+        [$p,$po,$item,$batch]=$this->fixture(true);
+        $path='supplier-returns/receipt/'.$batch;
+        $a=$this->api($this->owner,'POST',$path,$this->requestData($item,4))->assertOk()->json('return_id');
+        $b=$this->api($this->owner,'POST',$path,$this->requestData($item,3))->assertOk()->json('return_id');
+        $this->api($this->manager,'POST','supplier-returns/'.$a.'/approve',['confirm_dispatched'=>true])->assertOk();
+        $this->api($this->manager,'POST','supplier-returns/'.$b.'/approve',['confirm_dispatched'=>true])->assertConflict();
+        $this->api($this->owner,'POST',$path,$this->requestData($item,3,4))->assertConflict();
+        $this->assertEquals(2,$p->fresh()->stock_quantity);
+        $this->assertDatabaseHas('warehouse_stock_balances',['product_id'=>$p->id,'quantity'=>2]);
+        $this->assertDatabaseHas('supplier_return_batches',['id'=>$b,'state'=>'pending']);
+    }
+
+    public function test_disabled_and_unauthorized_actor_cannot_create_return(): void
+    {
+        [$p,$po,$item,$batch]=$this->fixture();
+        $path='supplier-returns/receipt/'.$batch;
+        config(['mobile_checkout.supplier_return_enabled'=>false]);
+        $this->api($this->owner,'POST',$path,$this->requestData($item))->assertConflict();
+        config(['mobile_checkout.supplier_return_enabled'=>true]);
+        $this->api($this->cashier,'POST',$path,$this->requestData($item))->assertForbidden();
+        $this->assertDatabaseCount('supplier_return_batches',0);
+        $this->assertEquals(6,$p->fresh()->stock_quantity);
+    }
+}

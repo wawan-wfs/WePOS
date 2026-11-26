@@ -36,6 +36,7 @@ final class OperationsWriteController
             'variant_opening'=>$enabled && VariantStock::enabled() && config('mobile_checkout.variant_opening_enabled') && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory') && $this->allows($user,'manage_inventory'),
             'variant_stock'=>$enabled && VariantStock::enabled() && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory') && $this->allows($user,'manage_inventory'),
             'warehouse_stock'=>$enabled && \App\Services\WarehouseStock::enabled() && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
+            'supplier_return'=>$enabled && config('mobile_checkout.supplier_return_enabled') && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
             'partial_receive'=>$enabled && config('mobile_checkout.partial_receipt_enabled') && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
             'receive_purchase'=>$enabled && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
         ]);
@@ -280,6 +281,36 @@ final class OperationsWriteController
         usort($rows,fn($a,$b)=>$a['item_id']<=>$b['item_id']);
         return $this->write($request,['view_inventory','manage_inventory'],'purchase_partial_receive',
             ['purchase_id'=>$id,'items'=>$rows,'confirm_received'=>true],fn(User $u)=>$service->receive($u,$id,$rows));
+    }
+
+    public function supplierReturnPreview(Request $request,int $id,\App\Services\SupplierReturns $returns): JsonResponse
+    {
+        $u=$request->user();
+        abort_unless($this->enabled()&&$this->allows($u,'manage_inventory')&&$this->allows($u,'view_inventory'),403);
+        try{return $this->json(DB::transaction(fn()=>$returns->preview($u,$id)));}
+        catch(OrderException $e){return $this->json(['message'=>$e->getMessage()],$e->status);}
+    }
+
+    public function supplierReturnDraft(Request $request,int $id,\App\Services\SupplierReturns $returns): JsonResponse
+    {
+        $data=$request->validate(['reason'=>['required','string','max:255'],
+            'items'=>['required','array','list','min:1','max:100'],
+            'items.*'=>['required','array:item_id,quantity,expected_returned'],
+            'items.*.item_id'=>['required','integer','min:1','distinct'],
+            'items.*.quantity'=>['required','integer','min:1','max:2147483647'],
+            'items.*.expected_returned'=>['required','integer','min:0','max:2147483647']]);
+        $rows=array_map(fn($i)=>['item_id'=>(int)$i['item_id'],'quantity'=>(int)$i['quantity'],'expected_returned'=>(int)$i['expected_returned']],$data['items']);
+        usort($rows,fn($a,$b)=>$a['item_id']<=>$b['item_id']);
+        $reason=trim($data['reason']);
+        return $this->write($request,['view_inventory','manage_inventory'],'supplier_return_draft',
+            ['receipt_batch_id'=>$id,'items'=>$rows,'reason'=>$reason],fn(User $u)=>$returns->draft($u,$id,$rows,$reason));
+    }
+
+    public function supplierReturnApprove(Request $request,int $id,\App\Services\SupplierReturns $returns): JsonResponse
+    {
+        $request->validate(['confirm_dispatched'=>['required','accepted']]);
+        return $this->write($request,['view_inventory','manage_inventory'],'supplier_return_approve',
+            ['return_id'=>$id,'confirm_dispatched'=>true],fn(User $u)=>$returns->approve($u,$id));
     }
 
     public function receivePurchase(Request $request,int $id): JsonResponse

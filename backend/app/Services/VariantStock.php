@@ -40,7 +40,7 @@ final class VariantStock
         $this->assertTransaction($p,$u);
         if(!self::isVariant($p)||!$p->track_stock||(!self::enabled()&&$type!=='refund'))
             throw new OrderException('Mode stok varian tidak tersedia.',409);
-        if(!in_array($type,['sale','refund','opname','in'],true))throw new OrderException('Jenis mutasi varian tidak valid.');
+        if(!in_array($type,['sale','refund','opname','in','out'],true))throw new OrderException('Jenis mutasi varian tidak valid.');
         $this->assertAggregate($p,true);
         $v=$p->variants()->whereKey($variantId)->lockForUpdate()->first();
         if(!$v||(!$v->is_active&&$type!=='refund'))throw new OrderException('Varian tidak aktif atau tidak valid.',409);

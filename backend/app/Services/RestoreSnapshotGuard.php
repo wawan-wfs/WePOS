@@ -27,6 +27,7 @@ final class RestoreSnapshotGuard
         self::verifyVariantStock($current,$candidate);
         self::verifyOpeningAllocations($current,$candidate);
         self::verifyPurchaseBatches($current,$candidate);
+        self::verifySupplierReturns($current,$candidate);
         self::verifyWarehouseEvidence($current,$candidate);
 
         $table = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mobile_checkout_receipts'";
@@ -159,6 +160,33 @@ final class RestoreSnapshotGuard
                     (int)$l['variant_id']!==(int)$line['variant_id']||(int)$l['quantity']!==(int)$line['quantity']||
                     (int)$l['reference_id']!==(int)$row['id']||$l['reference_type']!=='purchase_receipt_batch'||
                     (float)$l['unit_cost']!==(float)$line['unit_cost'])throw new RuntimeException('Ledger penerimaan hilang atau berbeda.');
+            }
+        }
+        $rows->closeCursor();
+    }
+
+    private static function verifySupplierReturns(PDO $current,PDO $candidate): void
+    {
+        $table="SELECT 1 FROM sqlite_master WHERE type='table' AND name='supplier_return_batches'";
+        if(!$current->query($table)->fetchColumn())return;
+        $rows=$current->query('SELECT * FROM supplier_return_batches');
+        $lookup=$candidate->query($table)->fetchColumn()?$candidate->prepare('SELECT * FROM supplier_return_batches WHERE id=?'):null;
+        $ledger=null;
+        while($row=$rows->fetch(PDO::FETCH_ASSOC)){
+            if(!$lookup)throw new RuntimeException('Snapshot kehilangan bukti retur supplier.');
+            $lookup->execute([$row['id']]);$saved=$lookup->fetch(PDO::FETCH_ASSOC);$lookup->closeCursor();
+            if($row!==$saved)throw new RuntimeException('Bukti retur supplier berbeda.');
+            if($row['state']!=='approved')continue;
+            $e=json_decode($row['evidence'],true,512,JSON_THROW_ON_ERROR);
+            if(empty($e['lines'])||($e['settlement_recorded']??null)!==false)throw new RuntimeException('Bukti retur tidak valid.');
+            foreach($e['lines'] as $line){
+                $ledger??=$candidate->prepare('SELECT store_id,product_id,variant_id,type,quantity,reference_type,reference_id,unit_cost FROM stock_ledgers WHERE id=?');
+                $ledger->execute([$line['return_ledger_id']]);$l=$ledger->fetch(PDO::FETCH_ASSOC);$ledger->closeCursor();
+                if(!$l||(int)$l['store_id']!==(int)$row['store_id']||(int)$l['product_id']!==(int)$line['product_id']||
+                    (int)$l['variant_id']!==(int)$line['variant_id']||$l['type']!=='out'||(int)$l['quantity']!==-(int)$line['quantity']||
+                    $l['reference_type']!=='supplier_return_batch'||(int)$l['reference_id']!==(int)$row['id']||
+                    PurchaseAmounts::minor((string)$l['unit_cost'])!==PurchaseAmounts::minor($line['unit_cost']))
+                    throw new RuntimeException('Ledger retur supplier berbeda.');
             }
         }
         $rows->closeCursor();

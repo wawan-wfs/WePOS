@@ -1,5 +1,8 @@
 # WePOS changelog
 
+## Phase 11 — supplier-return pilot (development, CI deferred)
+- Receipt-linked physical return planner, bounded exact reference value, separate operator approval, transactional idempotent mobile API, product/variant stock movement and default receipt warehouse check, rollback on ledger or audit failure, and restore guard. No supplier settlement, historical COGS or cross-location return. Flag defaults false. Integration tests authored but not executed.
+
 ## Phase 11 — integrated development checkpoint (CI deferred by request)
 - Phase 3 actual Laravel and Mobile CI, APK and Android smoke passed on 3d0e73e. Reconcile its ancestry into existing PR #4, preserve expanded checkout and recovery tests.
 - Default-off partial PO receiving: exact line snapshots, revision/remaining quantity validation, transactional per-batch evidence, unit cost and stock ledger, mobile operator form, legacy full receive/status guards, restore evidence protection.

@@ -88,6 +88,7 @@ jobs:
         php scripts/check-batch4-contracts.php
         php scripts/check-batch5-contracts.php
         php scripts/check-integrated-contracts.php
+        php scripts/check-supplier-return-plan.php
         python3 -W error::ResourceWarning scripts/check-recovery-history-sql.py
         python3 -W error::ResourceWarning scripts/check-warehouse-queries.py
         python3 -W error::ResourceWarning scripts/test-verify-backup.py
