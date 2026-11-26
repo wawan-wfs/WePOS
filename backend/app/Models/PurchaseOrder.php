@@ -65,6 +65,11 @@ class PurchaseOrder extends Model
         return $this->hasMany(PurchaseOrderItem::class);
     }
 
+    public function receiptBatches(): HasMany
+    {
+        return $this->hasMany(PurchaseReceiptBatch::class);
+    }
+
     /**
      * Generate PO number
      */

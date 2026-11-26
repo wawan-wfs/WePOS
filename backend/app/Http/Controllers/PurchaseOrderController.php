@@ -25,6 +25,7 @@ class PurchaseOrderController extends Controller
         $purchaseOrders = PurchaseOrder::where('store_id', $user->store_id)
             ->with(['supplier:id,name,phone', 'user:id,name', 'items.product:id,name,unit','items.variant:id,name'])
             ->withCount('items')
+            ->withExists(['receiptBatches'=>fn($q)=>$q->where('store_id',$user->store_id)])
             ->orderBy('created_at', 'desc')
             ->get()
             ->map(fn ($po) => [
@@ -35,7 +36,7 @@ class PurchaseOrderController extends Controller
                 'supplier_phone' => $po->supplier?->phone,
                 'created_by' => $po->user?->name,
                 'status' => $po->status,
-                'has_receipt_batches'=>DB::table('purchase_receipt_batches')->where('store_id',$po->store_id)->where('purchase_order_id',$po->id)->exists(),
+                'has_receipt_batches'=>(bool)$po->receipt_batches_exists,
                 'total' => (float) $po->total,
                 'items_count' => $po->items_count,
                 'order_date' => $po->order_date?->format('Y-m-d'),
@@ -133,7 +134,7 @@ class PurchaseOrderController extends Controller
 
         $changed = PurchaseOrder::whereKey($po->id)->where('store_id',$request->user()->store_id)
             ->whereIn('status',['pending','ordered'])->whereDoesntHave('items',fn($q)=>$q->where('received_quantity','>',0))->update(['status'=>$validated['status']]);
-        if (!$changed && in_array($po->fresh()?->status,['received','cancelled','partial'],true)) {
+        if (!$changed && (in_array($po->fresh()?->status,['received','cancelled','partial'],true)||$po->items()->where('received_quantity','>',0)->exists())) {
             return back()->with('error','PO sudah mencapai status terminal; status tidak dapat diubah.');
         }
 

@@ -18,6 +18,7 @@ interface RolesIndexProps {
     intent: 'new' | null;
     editId: number | null;
     canGrantPrivileged: boolean;
+    canManageGlobalRoles:boolean;
 }
 
 const roleLabel: Record<string, string> = { owner: 'Pemilik', manager: 'Manajer', cashier: 'Kasir', inventory: 'Inventori', finance: 'Keuangan', viewer: 'Pengamat' };
@@ -41,7 +42,7 @@ const modules: Array<{ title: string; items: Record<string, string> }> = [
 ];
 const PRIVILEGED = ['manage_users', 'manage_roles'];
 
-export default function RolesIndex({ roles, permissions, intent, editId, canGrantPrivileged }: RolesIndexProps) {
+export default function RolesIndex({ roles, permissions, intent, editId, canGrantPrivileged,canManageGlobalRoles }: RolesIndexProps) {
     const confirm = useConfirm();
     const [modalOpen, setModalOpen] = useState(false);
     const [left,setLeft]=useState(roles[0]?.id??0);
@@ -74,6 +75,7 @@ export default function RolesIndex({ roles, permissions, intent, editId, canGran
     };
 
     useEffect(() => {
+        if(!canManageGlobalRoles)return;
         if (intent === 'new') openCreate();
         else if (editId) {
             const target = roles.find((r) => r.id === editId);
@@ -112,12 +114,13 @@ export default function RolesIndex({ roles, permissions, intent, editId, canGran
             subtitle="Tentukan apa yang boleh dilakukan tiap peran"
             icon={<Shield size={24} />}
             actions={
-                <Button leftIcon={<Plus size={18} />} onClick={() => openCreate()}>
+                <Button disabled={!canManageGlobalRoles} leftIcon={<Plus size={18} />} onClick={() => openCreate()}>
                     Peran baru
                 </Button>
             }
         >
             <Head title="Peran & izin" />
+            {!canManageGlobalRoles&&<p role="status" className="border rounded-xl p-4 text-sm">Definisi role global hanya dapat dilihat pada instalasi multi-toko. Administrasi server harus dilakukan di luar akun tenant.</p>}
             <Card><CardBody>
                 <h2 className="text-lg font-semibold">Pembanding izin peran</h2>
                 <p className="text-sm text-muted mt-1">Bandingkan izin yang tercatat pada dua definisi role. Jumlah pengguna pada kartu adalah cakupan toko ini. Definisi role tetap global; izin langsung per akun tidak termasuk.</p>
@@ -151,7 +154,7 @@ export default function RolesIndex({ roles, permissions, intent, editId, canGran
                                         </small>
                                     </div>
                                     {r.system && <Badge variant="neutral">Bawaan</Badge>}
-                                    {!isOwner && (
+                                    {canManageGlobalRoles&&!isOwner && (
                                         <Dropdown
                                             trigger={
                                                 <span className="icon-btn" style={{ width: 34, height: 34 }} aria-label={`Menu ${r.name}`}>

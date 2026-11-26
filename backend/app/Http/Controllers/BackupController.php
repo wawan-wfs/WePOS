@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\ActivityLogger;
 use App\Services\BackupService;
+use App\Services\ServerScopePolicy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
 use Inertia\Inertia;
@@ -15,8 +16,9 @@ class BackupController extends Controller
     {
     }
 
-    public function index(): Response
+    public function index(Request $request): Response
     {
+        ServerScopePolicy::require($request->user());
         $backups = $this->backups->list();
         $next = today()->setTime(2, 0);
         if ($next->isPast()) {
@@ -40,6 +42,7 @@ class BackupController extends Controller
 
     public function create(Request $request)
     {
+        ServerScopePolicy::require($request->user());
         try {
             $filename = $this->backups->create();
         } catch (\Throwable $e) {
@@ -51,18 +54,20 @@ class BackupController extends Controller
         return back()->with('success', "Backup berhasil dibuat: {$filename}");
     }
 
-    public function download(string $id)
+    public function download(Request $request,string $id)
     {
+        ServerScopePolicy::require($request->user());
         $backup = $this->backups->find($id);
         if (!$backup || !File::exists($this->backups->path($backup))) {
             return back()->with('error', 'Backup tidak ditemukan.');
         }
 
-        return response()->download($this->backups->path($backup));
+        return response()->download($this->backups->path($backup),null,['Cache-Control'=>'no-store, private']);
     }
 
     public function destroy(Request $request, string $id)
     {
+        ServerScopePolicy::require($request->user());
         $backup = $this->backups->find($id);
         if (!$backup) {
             return back()->with('error', 'Backup tidak ditemukan.');
@@ -76,6 +81,7 @@ class BackupController extends Controller
 
     public function restore(Request $request, string $id)
     {
+        ServerScopePolicy::require($request->user());
         $backup = $this->backups->find($id);
         if (!$backup) {
             return back()->with('error', 'Backup tidak ditemukan.');
