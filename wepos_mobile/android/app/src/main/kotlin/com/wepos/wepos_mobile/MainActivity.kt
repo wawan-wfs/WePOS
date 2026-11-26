@@ -26,6 +26,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        JournalKeyChannel.register(flutterEngine.dartExecutor.binaryMessenger)
         
         bluetoothAdapter = BluetoothAdapter.getDefaultAdapter()
         

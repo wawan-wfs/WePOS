@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 import 'financial_journal_db.dart';
+import 'journal_codec.dart';
 
 /// No migration from the legacy unscoped offline_orders table.
 class CheckoutScope {
@@ -52,7 +53,7 @@ class CheckoutOutbox {
     final rows = await db.query('checkout_outbox',
         where: "$_scope AND state = 'pending'", whereArgs: scope.args,
         orderBy: 'created_at', limit: 1);
-    return rows.isEmpty ? null : _decode(rows.first['payload']);
+    return rows.isEmpty ? null : _decode((await JournalCodec.openRow('checkout_outbox',rows.first))['payload']);
   }
 
   /// Commit to disk BEFORE the network request. Never overwrite a pending sale.
@@ -103,14 +104,14 @@ class CheckoutOutbox {
     final db=await _database;
     final rows=await db.query('checkout_outbox',
       where:"$_scope AND request_key=? AND state='confirmed'",whereArgs:[...scope.args,key],limit:1);
-    return rows.isEmpty?null:_decode(rows.first['receipt']);
+    return rows.isEmpty?null:_decode((await JournalCodec.openRow('checkout_outbox',rows.first))['receipt']);
   }
 
   Future<void> _persist(CheckoutScope scope,Map<String,dynamic> payload) async {
     final db = await _database;
     await db.transaction((tx) async {
       await FinancialJournalDb.assertFree(tx,scope.args);
-      await tx.insert('checkout_outbox', {
+      await tx.insert('checkout_outbox', await JournalCodec.sealRow('checkout_outbox', {
         'request_key': payload['request_key'],
         'origin': scope.origin.toString(),
         'store_id': scope.storeId,
@@ -118,7 +119,7 @@ class CheckoutOutbox {
         'payload': jsonEncode(payload),
         'state': 'pending',
         'created_at': DateTime.now().toUtc().toIso8601String(),
-      });
+      }));
     });
   }
 
@@ -130,12 +131,14 @@ class CheckoutOutbox {
       final args = [...scope.args, payload['request_key']];
       final rows = await tx.query('checkout_outbox',
           where: '$_scope AND request_key = ?', whereArgs: args, limit: 1);
-      if (rows.isEmpty || (!scope.accepts(receipt, _decode(rows.first['payload'])) &&
-          !scope.acceptsAbandoned(receipt, _decode(rows.first['payload'])))) {
+      if(rows.isEmpty)throw StateError('Transaksi lokal tidak ditemukan.');
+      final row=await JournalCodec.openRow('checkout_outbox',rows.first);
+      if (!scope.accepts(receipt, _decode(row['payload'])) &&
+          !scope.acceptsAbandoned(receipt, _decode(row['payload']))) {
         throw StateError('Transaksi lokal tidak cocok.');
       }
-      if (rows.first['state'] == 'confirmed') {
-        final stored = _decode(rows.first['receipt']);
+      if (row['state'] == 'confirmed') {
+        final stored = _decode(row['receipt']);
         if (stored['outcome'] != receipt['outcome'] ||
             stored['order_id'] != receipt['order_id']) {
           throw StateError('Konfirmasi terminal bertentangan.');
@@ -143,7 +146,7 @@ class CheckoutOutbox {
         return;
       }
       final count = await tx.update('checkout_outbox',
-          {'state': 'confirmed', 'receipt': jsonEncode(receipt)},
+          await JournalCodec.sealRow('checkout_outbox',{...row,'state':'confirmed','receipt':jsonEncode(receipt)}),
           where: "$_scope AND request_key = ? AND state = 'pending'", whereArgs: args);
       if (count != 1) throw StateError('Konfirmasi lokal gagal.');
     });

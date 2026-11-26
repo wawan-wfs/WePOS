@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 import 'checkout_outbox.dart';
 import 'financial_journal_db.dart';
+import 'journal_codec.dart';
 
 /// Stores only an opaque operation key, scope and epoch before the HTTP write.
 /// No raw financial instructions, notes or customer details are persisted.
@@ -18,7 +19,7 @@ class OperationJournal {
   Future<Map<String,dynamic>?> pending(CheckoutScope scope)async{
     final db=await _db;
     final rows=await db.query('operations',where:"$_scope AND state='pending'",whereArgs:scope.args,limit:1);
-    return rows.isEmpty?null:Map<String,dynamic>.from(rows.first);
+    return rows.isEmpty?null:await JournalCodec.openRow('operations',rows.first);
   }
   Future<Map<String,dynamic>> enqueue(CheckoutScope scope,String operation,String epoch)async{
     if(!CheckoutScope.validEpoch(epoch)||scope.storeId<=0||scope.userId<=0||
@@ -31,7 +32,7 @@ class OperationJournal {
     final db=await _db;
     await db.transaction((tx)async{
       await FinancialJournalDb.assertFree(tx,scope.args);
-      await tx.insert('operations',row);
+      await tx.insert('operations',await JournalCodec.sealRow('operations',row));
     });
     return row;
   }
@@ -41,14 +42,16 @@ class OperationJournal {
     await db.transaction((tx)async{
       final args=[...scope.args,pending['request_key']];
       final rows=await tx.query('operations',where:'$_scope AND request_key=?',whereArgs:args,limit:1);
-      if(rows.isEmpty||!accepts(scope,rows.first,receipt))throw StateError('Local operation mismatch');
-      if(rows.first['state']=='confirmed'){
-        final old=jsonDecode(rows.first['receipt'] as String) as Map;
+      if(rows.isEmpty)throw StateError('Local operation missing');
+      final row=await JournalCodec.openRow('operations',rows.first);
+      if(!accepts(scope,row,receipt))throw StateError('Local operation mismatch');
+      if(row['state']=='confirmed'){
+        final old=jsonDecode(row['receipt'] as String) as Map;
         if(old['outcome']!=receipt['outcome']||old['operation']!=receipt['operation']||
           jsonEncode(old['result'])!=jsonEncode(receipt['result']))throw StateError('Contradictory outcome');
         return;
       }
-      if(await tx.update('operations',{'state':'confirmed','receipt':jsonEncode(receipt)},
+      if(await tx.update('operations',await JournalCodec.sealRow('operations',{...row,'state':'confirmed','receipt':jsonEncode(receipt)}),
         where:"$_scope AND request_key=? AND state='pending'",whereArgs:args)!=1)throw StateError('Local confirmation failed');
     });
   }
