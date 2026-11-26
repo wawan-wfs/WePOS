@@ -1,6 +1,9 @@
 name: WePOS Mobile CI
 
 on:
+  push:
+    branches:
+      - dev/phase4-recovery-and-insights
   workflow_dispatch:
     inputs:
       verify_android:
@@ -10,6 +13,11 @@ on:
 
 permissions:
   contents: read
+
+# Serialize each workflow on its own branch; never cancel a running acceptance.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   mobile-acceptance:
@@ -83,19 +91,34 @@ jobs:
           test "$(pgrep -P "$SERVER_PID" | wc -l)" -ge 2
           python3 scripts/test-mobile-checkout-race.py http://127.0.0.1:8766
 
+      - name: Summarize isolated server diagnostics on failure
+        if: failure()
+        working-directory: backend
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+          paths = [pathlib.Path(os.environ["RUNNER_TEMP"])/"wepos-race.log", pathlib.Path("storage/logs/laravel.log")]
+          for path in paths:
+              if not path.exists():
+                  continue
+              data = path.read_text(errors="replace")
+              print(path.name, "sqlite_lock_mentions:", len(re.findall(r"database (?:is |table is )?locked|SQLITE_BUSY", data, re.I)))
+              print("exception types:", sorted(set(re.findall(r"\b(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+[A-Za-z_][A-Za-z0-9_]*(?:Exception|Error)\b", data)))[:30])
+          PY
+
       - name: Set up JDK for Android
-        if: inputs.verify_android
+        if: github.event_name == 'push' || inputs.verify_android
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Build Android debug APK
-        if: inputs.verify_android
+        if: github.event_name == 'push' || inputs.verify_android
         run: flutter build apk --debug --dart-define=WEPOS_CHECKOUT_PILOT=true
 
       - name: Upload Android debug APK
-        if: inputs.verify_android
+        if: github.event_name == 'push' || inputs.verify_android
         uses: actions/upload-artifact@v4
         with:
           name: wepos-mobile-debug
@@ -104,7 +127,7 @@ jobs:
           retention-days: 7
 
   android-emulator-smoke:
-    if: inputs.verify_android
+    if: github.event_name == 'push' || inputs.verify_android
     needs: mobile-acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 15

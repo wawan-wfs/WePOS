@@ -128,7 +128,7 @@ class MobileCheckoutTest extends TestCase
         $this->api('POST', '/checkout', $this->payload(['items' => [['product_id' => $foreignProduct->id, 'quantity' => 2]]]))->assertUnprocessable();
         $this->api('POST', '/checkout', $this->payload(['customer_id' => $foreignCustomer->id]))->assertNotFound();
         $restricted = User::factory()->create(['store_id' => $this->store->id]);
-        $restricted->givePermissionTo('access_pos');
+        $restricted->givePermissionTo(\Spatie\Permission\Models\Permission::findByName('access_pos', 'web'));
         $this->api('POST', '/checkout', $this->payload(), app(MobileTokens::class)->issue($restricted))->assertForbidden();
         $this->assertNoSale();
     }
@@ -164,6 +164,20 @@ class MobileCheckoutTest extends TestCase
         \App\Models\Payment::creating(fn () => throw new \RuntimeException('injected payment failure'));
         $payload = $this->payload();
         $this->api('POST', '/checkout', $payload)->assertStatus(500);
+        $this->assertNoSale();
+    }
+
+    public function test_checkout_rejects_discount_without_web_permission_even_with_pos_access(): void
+    {
+        $restricted = User::factory()->create(['store_id' => $this->store->id]);
+        foreach (['access_pos', 'create_order'] as $name) {
+            $restricted->givePermissionTo(\Spatie\Permission\Models\Permission::findByName($name, 'web'));
+        }
+        $shift = $this->openShift($restricted);
+        $token = app(MobileTokens::class)->issue($restricted);
+        $payload = $this->payload(['shift_id' => $shift->id, 'discount_amount' => 1000, 'expected_total' => 19000]);
+        $this->api('POST', '/checkout/quote', $payload, $token)->assertForbidden();
+        $this->api('POST', '/checkout', $payload, $token)->assertForbidden();
         $this->assertNoSale();
     }
 

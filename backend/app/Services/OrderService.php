@@ -219,7 +219,7 @@ class OrderService
         }
 
         $manual = 0.0;
-        if (empty($data['discount_id']) && !empty($data['discount_amount']) && $user->can('apply_discount')) {
+        if (empty($data['discount_id']) && !empty($data['discount_amount']) && $user->checkPermissionTo('apply_discount', 'web')) {
             $manual = (float) $data['discount_amount'];
         }
 
