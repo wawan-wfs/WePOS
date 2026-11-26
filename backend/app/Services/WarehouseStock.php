@@ -95,6 +95,22 @@ final class WarehouseStock
         return ['movement_id'=>$move,'product_id'=>$p->id,'variant_id'=>$variant?:null,'aggregate'=>$expected]+$next;
     }
 
+    public function assertDefaultAvailable(Product $p,array $variants,bool $lock): void
+    {
+        if(!$p->warehouse_tracking)return;
+        if(!self::enabled())throw new OrderException('Pilot stok lokasi nonaktif.',409);
+        $profile=DB::table('warehouse_stock_profiles')->where('store_id',$p->store_id)->where('product_id',$p->id)->when($lock,fn($q)=>$q->lockForUpdate())->first();
+        if(!$profile)throw new OrderException('Profil lokasi hilang.',409);
+        $location=(int)$profile->default_warehouse_id;
+        if(!Warehouse::where('store_id',$p->store_id)->whereKey($location)->where('is_active',true)->exists())throw new OrderException('Lokasi penjualan tidak aktif.',409);
+        $needed=VariantStock::isVariant($p)?$variants:[0=>array_sum($variants)];
+        foreach($needed as $variant=>$qty){
+            $row=DB::table(self::BALANCES)->where('store_id',$p->store_id)->where('product_id',$p->id)
+                ->where('variant_key',$variant)->where('warehouse_id',$location)->when($lock,fn($q)=>$q->lockForUpdate())->first();
+            if(!$row||$row->quantity<$qty)throw new OrderException('Stok lokasi penjualan tidak mencukupi.',422);
+        }
+    }
+
     public function aggregate(Product $p,int $variant): int
     {
         if(VariantStock::isVariant($p)){

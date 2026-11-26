@@ -195,6 +195,7 @@ class OrderService
         foreach($needed as $productId=>$variants){
             $product=Product::query()->when($lock,fn($q)=>$q->lockForUpdate())->find($productId);
             if(!$product)throw new OrderException('Produk tidak tersedia.',409);
+            if($product->warehouse_tracking)app(WarehouseStock::class)->assertDefaultAvailable($product,$variants,$lock);
             if(VariantStock::isVariant($product)){
                 app(VariantStock::class)->assertAvailable($product,$variants,$lock);
             }elseif($product->track_stock&&$product->stock_quantity<array_sum($variants)){
