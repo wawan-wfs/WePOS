@@ -130,8 +130,8 @@ class PurchaseOrderController extends Controller
         }
 
         $changed = PurchaseOrder::whereKey($po->id)->where('store_id',$request->user()->store_id)
-            ->whereIn('status',['pending','ordered','partial'])->update(['status'=>$validated['status']]);
-        if (!$changed && in_array($po->fresh()?->status,['received','cancelled'],true)) {
+            ->whereIn('status',['pending','ordered'])->whereDoesntHave('items',fn($q)=>$q->where('received_quantity','>',0))->update(['status'=>$validated['status']]);
+        if (!$changed && in_array($po->fresh()?->status,['received','cancelled','partial'],true)) {
             return back()->with('error','PO sudah mencapai status terminal; status tidak dapat diubah.');
         }
 

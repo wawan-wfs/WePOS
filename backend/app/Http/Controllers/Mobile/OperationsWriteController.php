@@ -35,6 +35,7 @@ final class OperationsWriteController
             'stock_count'=>$enabled && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory'),
             'variant_opening'=>$enabled && VariantStock::enabled() && config('mobile_checkout.variant_opening_enabled') && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory') && $this->allows($user,'manage_inventory'),
             'variant_stock'=>$enabled && VariantStock::enabled() && $this->allows($user,'stock_opname') && $this->allows($user,'view_inventory') && $this->allows($user,'manage_inventory'),
+            'partial_receive'=>$enabled && config('mobile_checkout.partial_receipt_enabled') && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
             'receive_purchase'=>$enabled && $this->allows($user,'manage_inventory') && $this->allows($user,'view_inventory'),
         ]);
     }
@@ -195,6 +196,40 @@ final class OperationsWriteController
                 $p=Product::where('store_id',$u->store_id)->whereKey($id)->lockForUpdate()->firstOrFail();
                 return $service->migrate($p,$u,$data);
             });
+    }
+
+    public function previewPartialReceipt(Request $request,int $id): JsonResponse
+    {
+        $u=$request->user();
+        abort_unless($this->enabled()&&config('mobile_checkout.partial_receipt_enabled')&&
+            $this->allows($u,'manage_inventory')&&$this->allows($u,'view_inventory'),403);
+        $po=PurchaseOrder::where('store_id',$u->store_id)->whereKey($id)->firstOrFail();
+        abort_unless(in_array($po->status,['pending','ordered','partial'],true),409);
+        $items=$po->items()->orderBy('id')->limit(501)->get();
+        abort_if($items->count()>500,409,'PO melebihi batas pilot.');
+        $rows=$items->map(function($i)use($u){
+            $p=Product::where('store_id',$u->store_id)->whereKey($i->product_id)->first();
+            $v=$p&&$i->variant_id?$p->variants()->whereKey($i->variant_id)->first():null;
+            return ['id'=>$i->id,'name'=>$p?->name??'Produk tidak valid','variant'=>$v?->name,
+                'quantity'=>(int)$i->quantity,'received_quantity'=>(int)$i->received_quantity,
+                'eligible'=>$p&&$p->is_active&&$p->track_stock&&
+                    (($p->stock_mode==='product'&&!$i->variant_id)||($p->stock_mode==='variant'&&VariantStock::enabled()&&$v&&$v->is_active))];
+        });
+        return $this->json(['purchase_id'=>$id,'number'=>$po->po_number,'items'=>$rows,'preview_only'=>true]);
+    }
+
+    public function partialReceipt(Request $request,int $id,\App\Services\PurchasePartialReceipt $service): JsonResponse
+    {
+        $data=$request->validate(['confirm_received'=>['required','accepted'],
+            'items'=>['required','array','list','min:1','max:100'],
+            'items.*'=>['required','array:item_id,quantity,expected_received'],
+            'items.*.item_id'=>['required','integer','min:1','distinct'],
+            'items.*.quantity'=>['required','integer','min:1','max:2147483647'],
+            'items.*.expected_received'=>['required','integer','min:0','max:2147483647']]);
+        $rows=array_map(fn($i)=>['item_id'=>(int)$i['item_id'],'quantity'=>(int)$i['quantity'],'expected_received'=>(int)$i['expected_received']],$data['items']);
+        usort($rows,fn($a,$b)=>$a['item_id']<=>$b['item_id']);
+        return $this->write($request,['view_inventory','manage_inventory'],'purchase_partial_receive',
+            ['purchase_id'=>$id,'items'=>$rows,'confirm_received'=>true],fn(User $u)=>$service->receive($u,$id,$rows));
     }
 
     public function receivePurchase(Request $request,int $id): JsonResponse

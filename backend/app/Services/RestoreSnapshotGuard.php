@@ -26,6 +26,7 @@ final class RestoreSnapshotGuard
         self::verifyOperationKeys($current,$candidate);
         self::verifyVariantStock($current,$candidate);
         self::verifyOpeningAllocations($current,$candidate);
+        self::verifyPurchaseBatches($current,$candidate);
 
         $table = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mobile_checkout_receipts'";
         if (!$current->query($table)->fetchColumn()) {
@@ -133,6 +134,30 @@ final class RestoreSnapshotGuard
             if(!$find)throw new RuntimeException('Snapshot kehilangan alokasi awal varian.');
             $find->execute([$row['id']]);$saved=$find->fetch(PDO::FETCH_ASSOC);$find->closeCursor();
             if($row!==$saved)throw new RuntimeException('Bukti alokasi awal varian berbeda.');
+        }
+        $rows->closeCursor();
+    }
+
+    private static function verifyPurchaseBatches(PDO $current,PDO $candidate): void
+    {
+        $table="SELECT 1 FROM sqlite_master WHERE type='table' AND name='purchase_receipt_batches'";
+        if(!$current->query($table)->fetchColumn())return;
+        $rows=$current->query('SELECT * FROM purchase_receipt_batches');
+        $find=$candidate->query($table)->fetchColumn()?$candidate->prepare('SELECT * FROM purchase_receipt_batches WHERE id=?'):null;
+        $ledger=$candidate->prepare("SELECT store_id,product_id,variant_id,quantity,reference_id,reference_type,unit_cost FROM stock_ledgers WHERE id=?");
+        while($row=$rows->fetch(PDO::FETCH_ASSOC)){
+            if(!$find)throw new RuntimeException('Snapshot kehilangan bukti penerimaan.');
+            $find->execute([$row['id']]);$saved=$find->fetch(PDO::FETCH_ASSOC);$find->closeCursor();
+            if($saved!==$row)throw new RuntimeException('Bukti penerimaan berbeda.');
+            $evidence=json_decode($row['evidence'],true,512,JSON_THROW_ON_ERROR);
+            if(empty($evidence['lines']))throw new RuntimeException('Bukti penerimaan kosong.');
+            foreach($evidence['lines'] as $line){
+                $ledger->execute([$line['ledger_id']]);$l=$ledger->fetch(PDO::FETCH_ASSOC);$ledger->closeCursor();
+                if(!$l||(int)$l['store_id']!==(int)$row['store_id']||(int)$l['product_id']!==(int)$line['product_id']||
+                    (int)$l['variant_id']!==(int)$line['variant_id']||(int)$l['quantity']!==(int)$line['quantity']||
+                    (int)$l['reference_id']!==(int)$row['id']||$l['reference_type']!=='purchase_receipt_batch'||
+                    (float)$l['unit_cost']!==(float)$line['unit_cost'])throw new RuntimeException('Ledger penerimaan hilang atau berbeda.');
+            }
         }
         $rows->closeCursor();
     }

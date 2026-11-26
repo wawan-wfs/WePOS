@@ -113,6 +113,8 @@ class PurchaseOrder extends Model
                 }
                 throw new OrderException('PO tidak dapat diterima pada status saat ini.',409);
             }
+            if(DB::table('purchase_receipt_batches')->where('store_id',$current->store_id)->where('purchase_order_id',$current->id)->exists())
+                throw new OrderException('Lanjutkan PO ini melalui penerimaan per baris.',409);
             $items = $current->items()->orderBy('product_id')->orderBy('variant_id')->orderBy('id')->lockForUpdate()->get();
             $supplier = Supplier::where('store_id',$current->store_id)->whereKey($current->supplier_id)->lockForUpdate()->first();
             if (!$supplier || $items->isEmpty()) {
