@@ -1,5 +1,10 @@
 # WePOS changelog
 
+## Phase 11 — internal double-entry and approved finance evidence (CI deferred)
+- Default-off transactional internal tender journal with exact minor-unit debit/credit rows, tax and service separation, explicit noncash clearing and original-entry reversal for refund/void even with posting disabled.
+- Forward-only approved standard-cost snapshots at stock sale and matching reversal. No historical backfill or automatic COGS. Two-person approval register with document reference and SHA-256 attestation, supplier-credit evidence bounded by verified physical-return ledger, no implied payable or external settlement.
+- Scoped finance register, web approval UI, period movement and reference reports on web/mobile, restore evidence preservation, regression scripts and feature tests. 20 local policy checks, including 2,000 reversal cases; framework/device tests pending.
+
 ## Phase 11 — routed POS, original-location reversal and procurement evidence (CI deferred)
 - Default-off warehouse choice for web and expanded mobile POS, bound to canonical request fingerprints, immutable order location, payment validation and durable outbox/receipt. Refund and paid void derive location from original sale ledger, even when routing is disabled. Restore protects explicit order location. Location registry blocks archiving a location with unpaid routed orders.
 - Exact bounded read-only procurement reference totals from partial receipt and approved physical return ledgers, displayed separately from payments in web/mobile reconciliation for finance + inventory permissions. Invalid and over-limit data are explicit; no supplier credit, settlement, historical COGS or accounting posting.

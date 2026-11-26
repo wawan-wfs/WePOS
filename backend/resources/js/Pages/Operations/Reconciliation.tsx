@@ -4,12 +4,14 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 
 type Daily = {day:string;transactions:number;billed:number;posted:number};
 type Mismatch = {id:number;order_number:string;billed:number|string;posted:number|string};
+type FinanceEvidence = {journal_complete:boolean;limit_exceeded:boolean;invalid_entries:number|null;entries:number|null;accounts:{account:string;debit:number;credit:number}[];references_complete:boolean;cost_sale_minor:number|null;cost_reversal_minor:number|null;approved_credit_minor:number|null};
 type Report = {period:string;from:string;to:string;timezone:string;currency:string;as_of:string;
     summary:{transactions:number;billed:number;posted:number;difference:number;mismatches:number;refund_count:number;refund_amount:number};
-    daily:Daily[];mismatches:Mismatch[];procurement_reference?:{complete:boolean;limit_exceeded:boolean;invalid_rows:number|null;receipt_value:string|null;return_value:string|null;receipt_rows:number|null;return_rows:number|null}|null};
+    daily:Daily[];mismatches:Mismatch[];finance_evidence?:FinanceEvidence|null;procurement_reference?:{complete:boolean;limit_exceeded:boolean;invalid_rows:number|null;receipt_value:string|null;return_value:string|null;receipt_rows:number|null;return_rows:number|null}|null};
 export default function Reconciliation({report}:{report:Report}) {
     const s=report.summary;
     const procurement=report.procurement_reference;
+    const finance=report.finance_evidence;
     const money=(value:number|string)=>new Intl.NumberFormat('id-ID',{style:'currency',currency:report.currency}).format(Number(value));
     const peak=Math.max(1,...report.daily.map(d=>Math.max(d.billed,d.posted)));
     return <AuthenticatedLayout title="Rekonsiliasi">
@@ -27,6 +29,14 @@ export default function Reconciliation({report}:{report:Report}) {
                 </div>
                 <p className="text-sm mt-4">Order yang saat ini lunas menurut tanggal dibuat. Refund menurut tanggal persetujuan. Bukan settlement bank atau laporan arus kas.</p>
             </section>
+            {finance&&<section className="border rounded-2xl p-5 space-y-3">
+                <div className="flex flex-wrap justify-between gap-2"><h3 className="text-lg font-semibold">Mutasi jurnal internal</h3><Link className="underline text-sm" href="/operations/finance-evidence">Register persetujuan</Link></div>
+                <p className="text-sm text-muted">Hanya periode terpilih dan transaksi yang diposting sejak pilot aktif. Bukan neraca saldo penuh; non-tunai memakai akun clearing.</p>
+                {!finance.journal_complete&&<p role="status">{finance.limit_exceeded?'Batas jurnal terlampaui.':'Jurnal tidak valid: '+finance.invalid_entries+'. Hanya subset valid.'}</p>}
+                {!finance.limit_exceeded&&<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th scope="col">Akun</th><th scope="col">Debit</th><th scope="col">Kredit</th></tr></thead><tbody>{finance.accounts.map(a=><tr key={a.account} className="border-t"><td className="p-2">{a.account}</td><td className="p-2 text-right">{money(a.debit/100)}</td><td className="p-2 text-right">{money(a.credit/100)}</td></tr>)}</tbody></table></div>}
+                <h4 className="font-medium">Referensi non-posting</h4>
+                {finance.references_complete?<div className="grid sm:grid-cols-3 gap-2">{[['Standar biaya penjualan',finance.cost_sale_minor],['Standar biaya reversal',finance.cost_reversal_minor],['Dokumen kredit supplier',finance.approved_credit_minor]].map(([label,value])=><div key={String(label)} className="border rounded-xl p-3"><p className="text-sm">{label}</p><strong>{money(Number(value)/100)}</strong></div>)}</div>:<p role="status">Referensi tidak lengkap atau melampaui batas.</p>}
+            </section>}
             {procurement&&<section className="border rounded-2xl p-5 space-y-3" style={{borderColor:'var(--border-primary)'}}>
                 <h3 className="text-lg font-semibold">Bukti nilai procurement</h3>
                 <p className="text-sm text-muted">Nilai referensi penerimaan parsial dan retur fisik yang tercatat. Bukan saldo utang, kredit supplier, settlement, atau COGS.</p>

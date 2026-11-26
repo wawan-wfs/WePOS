@@ -58,6 +58,7 @@ final class PaymentReconciliation
                 'posted'=>(float)$summary->posted,'difference'=>round((float)$summary->billed-(float)$summary->posted,2),
                 'mismatches'=>(clone $mismatch)->count(),'refund_count'=>(int)$refunds->count,'refund_amount'=>(float)$refunds->amount],
             'daily'=>$days,
+            'finance_evidence'=>FinanceAuthorizations::canRead($user)?app(FinanceEvidenceReport::class)->report($user,$period):null,
             'procurement_reference'=>$user->checkPermissionTo('view_finance','web')&&$user->checkPermissionTo('view_inventory','web')?$this->procurement($user,$period):null,
             'mismatches'=>$mismatch->orderByDesc('orders.id')->limit(30)
                 ->select('orders.id','orders.order_number','orders.total as billed',DB::raw('COALESCE(p.posted,0) as posted'))->get(),

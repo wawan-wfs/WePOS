@@ -1,0 +1,8 @@
+# Phase 11 finance evidence checkpoint
+Baseline 2fa2f0fdfff24c6b6e2666dd0d1091a1d6f55cee. PR #4 draft, development first, manual CI retained.
+
+Implemented internal tender double-entry postings (IDR, prospective, opt-in), exact minor units, revenue excluding tax and service clearing, recorded noncash tender clearing not provider settlement, immutable original reversal through normal refund/void. Journal and sale share transaction. Standard cost authorization (manual document reference/hash, different owner approval) effective prospectively, captured against actual stock sale ledger, matching refund snapshot, not COGS posting. Supplier credit register requires approved physical-return evidence and amount cap, one pending/approved document per return, duplicate supplier reference check, no payable/settlement assertion. Web register with cursor history, report on web/mobile, scope and restore guard. Existing historical data not inferred.
+
+Local policy test: 20 checks, including 2,000 reversal round trips. PHP CLI syntax for pure helper and test. Full checkout DNS failure, Composer/Flutter unavailable; Laravel feature tests authored not executed. No runtime APK/package/screenshot. Source candidate is not acceptance or production readiness.
+
+Remaining: complete general ledger (opening balances, procurement invoice/AP, cash/bank settlement, inventory valuation/actual COGS, expense and shift postings), independently verified supplier documents and credit application/reversal, historical opening allocation and costing, variant modifier, encrypted journal, printer, master data, full premium redesign, target DB and device acceptance. Do not auto-enable flags or merge prior to acceptance.

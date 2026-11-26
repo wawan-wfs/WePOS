@@ -121,6 +121,19 @@ class _InsightsScreenState extends State<InsightsScreen> {
             _metric('Order berselisih', data['summary']['mismatches'].toString(), Icons.warning_amber),
             _metric('Refund disetujui', _money(data['summary']['refund_amount']), Icons.undo),
             const Text('Menurut tanggal order dibuat dan tanggal refund disetujui; bukan settlement bank.'),
+            if(data['finance_evidence'] is Map)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text('Mutasi jurnal internal',style:Theme.of(context).textTheme.titleLarge),
+              const Text('Periode terpilih saja. Non-tunai adalah clearing, bukan settlement.'),
+              if(data['finance_evidence']['journal_complete']!=true)const Text('Bukti jurnal tidak lengkap atau melampaui batas.'),
+              for(final a in data['finance_evidence']['accounts'] as List)ListTile(title:Text(a['account'].toString()),
+                subtitle:Text('Debit '+_money((a['debit'] as num)/100)+' · Kredit '+_money((a['credit'] as num)/100))),
+              if(data['finance_evidence']['references_complete']==true)...[
+                const Text('Referensi non-posting'),
+                ListTile(title:const Text('Standar biaya penjualan'),trailing:Text(_money((data['finance_evidence']['cost_sale_minor'] as num)/100))),
+                ListTile(title:const Text('Standar biaya reversal'),trailing:Text(_money((data['finance_evidence']['cost_reversal_minor'] as num)/100))),
+                ListTile(title:const Text('Dokumen kredit supplier'),trailing:Text(_money((data['finance_evidence']['approved_credit_minor'] as num)/100))),
+              ]else const Text('Referensi tidak lengkap atau melampaui batas.'),
+            ]))),
             if(data['procurement_reference'] is Map)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               Text('Bukti nilai procurement',style:Theme.of(context).textTheme.titleLarge),
               const Text('Referensi penerimaan parsial dan retur fisik. Bukan utang, kredit supplier, settlement, atau COGS.'),

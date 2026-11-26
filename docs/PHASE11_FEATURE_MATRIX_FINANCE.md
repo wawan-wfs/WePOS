@@ -1,0 +1,16 @@
+# Phase 11 feature matrix — candidate, not acceptance
+| Scope | State | Evidence |
+|---|---|---|
+| Internal tender double-entry | Implemented, opt-in | AccountingPolicy + transactional AccountingJournal; pure tests passed |
+| Refund/void journal | Implemented, opt-in origin | Original-entry reversal, feature test pending |
+| Standard cost policy | Implemented prospectively | Two-person document approval + sale/refund snapshots; feature test pending |
+| Supplier credit | Partial | Document register, physical-return cap; no AP or settlement |
+| Actual historical COGS/FIFO/average | Pending | No inferred history |
+| General ledger/AP/AR | Partial | Internal tender only |
+| Warehouse opening | Pending | Prior routing retained |
+| Variant modifier | Pending | Prior product policy retained |
+| Finance web/mobile | Partial | Web register, both report views |
+| Offline encryption/printer | Pending | Prior journal/printer preserved |
+| Full UI/UX redesign | Pending | New finance pages only |
+| Local PHP policy | PASS | 20 checks, 2,000 reversals |
+| Laravel/Flutter/DB/Android | NOT RUN | CI deferred, SDK/dependency blockers |

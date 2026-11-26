@@ -30,6 +30,7 @@ final class RestoreSnapshotGuard
         self::verifySupplierReturns($current,$candidate);
         self::verifyWarehouseEvidence($current,$candidate);
         self::verifyOrderRoutes($current,$candidate);
+        self::verifyFinanceEvidence($current,$candidate);
 
         $table = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mobile_checkout_receipts'";
         if (!$current->query($table)->fetchColumn()) {
@@ -191,6 +192,26 @@ final class RestoreSnapshotGuard
             }
         }
         $rows->closeCursor();
+    }
+
+    private static function verifyFinanceEvidence(PDO $current,PDO $candidate): void
+    {
+        foreach(['accounting_entries','accounting_lines','finance_authorizations','standard_cost_snapshots'] as $table){
+            $exists="SELECT 1 FROM sqlite_master WHERE type='table' AND name='".$table."'";
+            if(!$current->query($exists)->fetchColumn())continue;
+            $rows=$current->query("SELECT * FROM $table");
+            $lookup=$candidate->query($exists)->fetchColumn()?$candidate->prepare("SELECT * FROM $table WHERE id=?"):null;
+            $count=0;
+            while($row=$rows->fetch(PDO::FETCH_ASSOC)){
+                if(!$lookup)throw new RuntimeException('Snapshot kehilangan bukti finansial.');
+                $lookup->execute([$row['id']]);$saved=$lookup->fetch(PDO::FETCH_ASSOC);$lookup->closeCursor();
+                if($saved!==$row)throw new RuntimeException('Bukti finansial snapshot berbeda.');
+                $count++;
+            }
+            $rows->closeCursor();
+            if($lookup&&$count!==(int)$candidate->query("SELECT COUNT(*) FROM $table")->fetchColumn())
+                throw new RuntimeException('Jumlah bukti finansial snapshot berbeda.');
+        }
     }
 
     private static function verifyOrderRoutes(PDO $current,PDO $candidate): void
