@@ -104,4 +104,17 @@ void main() {
     expect(api.isAuthenticated, isFalse);
     expect(store.value, isNull);
   });
+  test('checkout refuses an old session before sending any request', () async {
+    SharedPreferences.setMockInitialValues({AppConfig.originKey: 'https://old.example'});
+    final prefs = await SharedPreferences.getInstance();
+    final adapter = RecordingAdapter((_) => jsonBody({'token': fakeToken, 'user': fakeProfile}, 200));
+    final api = ApiService.withDependencies(store: MemorySessionStore(), dio: Dio()..httpClientAdapter = adapter);
+    await api.init(prefs);
+    await api.login('kasir@example.test', 'test-only');
+    final origin = api.origin!;
+    final epoch = api.sessionEpoch;
+    await api.configureServer('https://new.example', prefs);
+    expect(() => api.checkoutRequest('POST', '/checkout', origin: origin, epoch: epoch), throwsStateError);
+    expect(adapter.requests.length, 1);
+  });
 }

@@ -26,6 +26,7 @@ class ApiService {
   int _generation = 0;
   Uri? get origin => _origin;
   bool get isAuthenticated => _token != null;
+  int get sessionEpoch => _generation;
 
   Future<void> init(SharedPreferences prefs) async {
     _origin = await AppConfig.loadOrigin(prefs);
@@ -126,6 +127,7 @@ class ApiService {
       await _store.write(jsonEncode({'origin': origin.toString(), 'token': token}));
       if (generation != _generation) throw StateError('Server sudah berubah.');
       _token = token;
+      _generation++;
     });
     return user;
   }
@@ -144,6 +146,15 @@ class ApiService {
     queryParams: {'page': page, if (categoryId != null) 'category_id': categoryId});
 
   Future<Response> getCategories() => get('/categories');
+
+  Future<Response> checkoutRequest(String method, String path,
+      {required Uri origin, required int epoch, Map<String, dynamic>? data,
+       Map<String, dynamic>? queryParams}) {
+    if (_origin != origin || _generation != epoch || _token == null) {
+      throw StateError('Sesi transaksi berubah.');
+    }
+    return _request(method, path, data: data, queryParams: queryParams);
+  }
 
   // Orders
   Future<Response> createOrder(Map<String, dynamic> orderData) async {

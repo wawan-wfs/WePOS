@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\Shift;
 use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -126,63 +127,66 @@ class ShiftController extends Controller
         ]);
 
         $user = $request->user();
-        $shift = $user->getCurrentShift();
+        return DB::transaction(function () use ($user, $validated) {
+            $shift = Shift::where('store_id', $user->store_id)->where('user_id', $user->id)
+                ->where('status', 'open')->lockForUpdate()->first();
 
-        if (!$shift) {
+            if (!$shift) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Tidak ada shift yang sedang berjalan.',
+                ], 422);
+            }
+
+            $shift->close($validated['closing_cash'], $validated['notes'] ?? null);
+
+            ActivityLogger::log('shift', 'closed', "Menutup shift #{$shift->id}", $shift, [
+                'expected_cash' => (float) $shift->expected_cash,
+                'closing_cash' => (float) $shift->closing_cash,
+                'difference' => (float) $shift->cash_difference,
+                'total_sales' => (float) $shift->total_sales,
+            ], $user);
+
+            // Optional per-shift summary (Pengaturan → Notifikasi → Laporan shift)
+            if (!empty($shift->store?->settings['notifications']['shift_report'])) {
+                Notification::create([
+                    'store_id' => $shift->store_id,
+                    'type' => 'shift',
+                    'title' => 'Shift ditutup',
+                    'message' => sprintf(
+                        '%s menutup shift #%d • penjualan Rp %s • selisih kas Rp %s',
+                        $user->name,
+                        $shift->id,
+                        number_format((float) $shift->total_sales, 0, ',', '.'),
+                        number_format((float) $shift->cash_difference, 0, ',', '.')
+                    ),
+                    'action_url' => "/shifts/{$shift->id}",
+                ]);
+            }
+
+            if (abs((float) $shift->cash_difference) >= 1) {
+                $diff = (float) $shift->cash_difference;
+                Notification::create([
+                    'store_id' => $shift->store_id,
+                    'type' => 'shift',
+                    'title' => $diff < 0 ? 'Selisih kas kurang' : 'Selisih kas lebih',
+                    'message' => sprintf(
+                        'Shift #%d (%s) ditutup dengan selisih %sRp %s.',
+                        $shift->id,
+                        $user->name,
+                        $diff < 0 ? '-' : '+',
+                        number_format(abs($diff), 0, ',', '.')
+                    ),
+                    'action_url' => "/shifts/{$shift->id}",
+                ]);
+            }
+
             return response()->json([
-                'success' => false,
-                'message' => 'Tidak ada shift yang sedang berjalan.',
-            ], 422);
-        }
-
-        $shift->close($validated['closing_cash'], $validated['notes'] ?? null);
-
-        ActivityLogger::log('shift', 'closed', "Menutup shift #{$shift->id}", $shift, [
-            'expected_cash' => (float) $shift->expected_cash,
-            'closing_cash' => (float) $shift->closing_cash,
-            'difference' => (float) $shift->cash_difference,
-            'total_sales' => (float) $shift->total_sales,
-        ], $user);
-
-        // Optional per-shift summary (Pengaturan → Notifikasi → Laporan shift)
-        if (!empty($shift->store?->settings['notifications']['shift_report'])) {
-            Notification::create([
-                'store_id' => $shift->store_id,
-                'type' => 'shift',
-                'title' => 'Shift ditutup',
-                'message' => sprintf(
-                    '%s menutup shift #%d • penjualan Rp %s • selisih kas Rp %s',
-                    $user->name,
-                    $shift->id,
-                    number_format((float) $shift->total_sales, 0, ',', '.'),
-                    number_format((float) $shift->cash_difference, 0, ',', '.')
-                ),
-                'action_url' => "/shifts/{$shift->id}",
+                'success' => true,
+                'shift' => $shift->fresh(),
+                'message' => 'Shift berhasil ditutup.',
             ]);
-        }
-
-        if (abs((float) $shift->cash_difference) >= 1) {
-            $diff = (float) $shift->cash_difference;
-            Notification::create([
-                'store_id' => $shift->store_id,
-                'type' => 'shift',
-                'title' => $diff < 0 ? 'Selisih kas kurang' : 'Selisih kas lebih',
-                'message' => sprintf(
-                    'Shift #%d (%s) ditutup dengan selisih %sRp %s.',
-                    $shift->id,
-                    $user->name,
-                    $diff < 0 ? '-' : '+',
-                    number_format(abs($diff), 0, ',', '.')
-                ),
-                'action_url' => "/shifts/{$shift->id}",
-            ]);
-        }
-
-        return response()->json([
-            'success' => true,
-            'shift' => $shift->fresh(),
-            'message' => 'Shift berhasil ditutup.',
-        ]);
+        }, 3);
     }
 
     /**

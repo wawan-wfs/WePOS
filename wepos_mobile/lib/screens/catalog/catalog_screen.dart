@@ -6,6 +6,8 @@ import '../../models/product.dart';
 import '../../models/store_settings.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
+import '../../services/checkout_outbox.dart';
+import '../pos/checkout_pilot_screen.dart';
 
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen({super.key, required this.api});
@@ -90,6 +92,16 @@ class _CatalogScreenState extends State<CatalogScreen> {
       appBar: AppBar(
         title: Text(_settings?.name ?? auth.user?.storeName ?? 'WePOS'),
         actions: [
+          if (const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT') &&
+              auth.user != null && widget.api.origin != null)
+            IconButton(tooltip: 'Kasir pilot', icon: const Icon(Icons.point_of_sale),
+              onPressed: auth.isLoading ? null : () {
+                final user = auth.user!;
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+                  CheckoutPilotScreen(api: widget.api, scope: CheckoutScope(
+                    widget.api.origin!, user.storeId, user.id))));
+              }),
+
           IconButton(
             tooltip: 'Muat ulang katalog',
             onPressed: _busy || auth.isLoading ? null : () => _load(_page),

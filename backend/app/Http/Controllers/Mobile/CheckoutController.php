@@ -1,0 +1,85 @@
+<?php
+
+namespace App\Http\Controllers\Mobile;
+
+use App\Models\Shift;
+use App\Services\MobileCheckout;
+use App\Services\OrderException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class CheckoutController
+{
+    public function __construct(private readonly MobileCheckout $checkout)
+    {
+    }
+
+    public function capabilities(Request $request): JsonResponse
+    {
+        return $this->json(['checkout_enabled' => (bool) config('mobile_checkout.enabled') && $request->user()->checkPermissionTo('create_order', 'web'),
+            'cash_only' => true, 'offline_finalization' => false]);
+    }
+
+    public function currentShift(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $shift = Shift::where('store_id', $user->store_id)->where('user_id', $user->id)
+            ->where('status', 'open')->orderBy('id')->first();
+        return $this->json(['shift' => $shift ? [
+            'id' => $shift->id, 'opened_at' => $shift->opened_at->toISOString(),
+            'sales' => (int) $shift->orders()->revenue()->sum('total'),
+            'transactions' => $shift->orders()->revenue()->count(),
+        ] : null]);
+    }
+
+    public function quote(Request $request): JsonResponse
+    {
+        abort_unless(config('mobile_checkout.enabled') && $request->user()->checkPermissionTo('create_order', 'web'), 403);
+        $data = $request->validate($this->rules());
+        return $this->respond(fn () => ['quote' => $this->checkout->quote($request->user(), $data)]);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        abort_unless(config('mobile_checkout.enabled') && $request->user()->checkPermissionTo('create_order', 'web'), 403);
+        $data = $request->validate($this->rules() + [
+            'request_key' => ['required', 'uuid'],
+            'expected_total' => ['required', 'integer', 'min:1', 'max:100000000000'],
+            'cash_tendered' => ['required', 'integer', 'min:1', 'max:100000000000'],
+        ]);
+        return $this->respond(fn () => $this->checkout->checkout($request->user(), $data));
+    }
+
+    public function show(Request $request, string $key): JsonResponse
+    {
+        // Reconciliation remains available even after the write feature is disabled.
+        return $this->respond(fn () => $this->checkout->receipt($request->user(), $key));
+    }
+
+    private function rules(): array
+    {
+        return [
+            'shift_id' => ['required', 'integer', 'min:1'],
+            'items' => ['required', 'array', 'list', 'min:1', 'max:100'],
+            'items.*' => ['required', 'array:product_id,quantity'],
+            'items.*.product_id' => ['required', 'integer', 'min:1', 'distinct'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:999'],
+            'customer_id' => ['nullable', 'integer', 'min:1'],
+            'discount_amount' => ['nullable', 'integer', 'min:0', 'max:100000000000'],
+        ];
+    }
+
+    private function respond(callable $action): JsonResponse
+    {
+        try {
+            return $this->json($action());
+        } catch (OrderException $e) {
+            return $this->json(['message' => $e->getMessage(), 'errors' => $e->errors], $e->status);
+        }
+    }
+
+    private function json(array $data, int $status = 200): JsonResponse
+    {
+        return response()->json($data, $status)->header('Cache-Control', 'no-store, private');
+    }
+}

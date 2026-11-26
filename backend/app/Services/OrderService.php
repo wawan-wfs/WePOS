@@ -34,7 +34,7 @@ class OrderService
      * @param  array<int, array<string, mixed>>  $items  [{product_id, variant_id?, quantity, discount_amount?, notes?, modifiers?:[{modifier_option_id}]}]
      * @return array{lines: array<int, array<string, mixed>>, subtotal: float, discount_amount: float, tax_amount: float, service_charge: float, total: float, discount: ?Discount}
      */
-    public function price(Store $store, array $items, ?int $discountId = null, float $manualDiscount = 0.0): array
+    public function price(Store $store, array $items, ?int $discountId = null, float $manualDiscount = 0.0, bool $lockPricing = false): array
     {
         if (empty($items)) {
             throw new OrderException('Keranjang masih kosong.');
@@ -43,6 +43,7 @@ class OrderService
         $products = Product::where('store_id', $store->id)
             ->whereIn('id', collect($items)->pluck('product_id')->unique())
             ->with('modifiers')
+            ->when($lockPricing, fn ($query) => $query->orderBy('id')->lockForUpdate())
             ->get()
             ->keyBy('id');
 
@@ -185,6 +186,7 @@ class OrderService
             $needed[$line['product']->id] = ($needed[$line['product']->id] ?? 0) + $line['quantity'];
         }
 
+        ksort($needed);
         $errors = [];
         foreach ($needed as $productId => $qty) {
             $query = Product::query();
@@ -205,7 +207,7 @@ class OrderService
     /**
      * Create an unpaid order. Idempotent per `idempotency_key`.
      */
-    public function create(User $user, Shift $shift, array $data): Order
+    public function create(User $user, Shift $shift, array $data, bool $lockPricing = false): Order
     {
         $store = $user->store;
 
@@ -217,12 +219,12 @@ class OrderService
         }
 
         $manual = 0.0;
-        if (empty($data['discount_id']) && !empty($data['discount_amount']) && $user->can('apply_discount')) {
+        if (empty($data['discount_id']) && !empty($data['discount_amount']) && $user->checkPermissionTo('apply_discount', 'web')) {
             $manual = (float) $data['discount_amount'];
         }
 
-        $priced = $this->price($store, $data['items'], $data['discount_id'] ?? null, $manual);
-        $this->assertStock($priced['lines']);
+        $priced = $this->price($store, $data['items'], $data['discount_id'] ?? null, $manual, $lockPricing);
+        $this->assertStock($priced['lines'], $lockPricing);
 
         return DB::transaction(function () use ($user, $store, $shift, $data, $priced) {
             $order = Order::create([
