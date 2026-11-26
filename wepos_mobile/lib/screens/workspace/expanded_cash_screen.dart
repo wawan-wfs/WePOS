@@ -24,7 +24,8 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
   late final int _session;
   bool _busy=false,_enabled=false,_legacyEnabled=false,_ready=false;
   String? _epoch,_message;
-  int? _shift;
+  int? _shift,_warehouseId;
+  List<Map<String,dynamic>> _warehouses=[];
   String _type='takeaway';
   Map<String,dynamic>? _pending,_receipt,_quote;
   bool get _valid=>mounted&&widget.api.sessionEpoch==_session&&widget.api.origin==widget.scope.origin;
@@ -45,7 +46,7 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
     finally{if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _refresh()async{
-    _quote=null;_enabled=false;_legacyEnabled=false;_epoch=null;_shift=null;_ready=false;
+    _quote=null;_enabled=false;_legacyEnabled=false;_epoch=null;_shift=null;_ready=false;_warehouses=[];
     _pending=await _outbox.pending(widget.scope);
     _receipt=await _outbox.terminal(widget.scope,widget.draft.requestKey);
     if(!_valid)return;
@@ -57,12 +58,15 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
     _legacyEnabled=const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT')&&cap['checkout_enabled']==true&&_epoch!=null;
     _enabled=const bool.fromEnvironment('WEPOS_CHECKOUT_PILOT')&&_legacyEnabled&&cap['expanded_checkout_enabled']==true;
     _shift=shift['shift']?['id'] as int?;
+    if(cap['warehouse_routing_enabled']==true)_warehouses=(cap['warehouses'] as List).map((w)=>Map<String,dynamic>.from(w as Map)).toList();
+    if(!_warehouses.any((w)=>w['id']==_warehouseId))_warehouseId=null;
   }
   Map<String,dynamic> _cart(){
     final raw=_customer.text.trim();
     final customer=raw.isEmpty?null:int.tryParse(raw);
     if(raw.isNotEmpty&&(customer==null||customer<=0))throw const FormatException('Invalid customer');
     return {...widget.draft.toJson(),'contract_version':2,'epoch':_epoch,'shift_id':_shift,
+      if(_warehouseId!=null)'warehouse_id':_warehouseId,
       'order_type':_type,'table_number':_type=='dine_in'?_table.text.trim():null,'customer_id':customer};
   }
   String? _customerLabel;
@@ -78,7 +82,7 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
   Future<void> _price()=>_run(()async{
     _quote=null;
     final data=await _request('POST','/checkout/quote',data:_cart()) as Map;
-    if(_valid)_quote=Map<String,dynamic>.from(data['quote'] as Map);
+    if(_valid){final quote=Map<String,dynamic>.from(data['quote'] as Map);if(quote['warehouse_id']!=_warehouseId)throw const FormatException('Warehouse quote mismatch');_quote=quote;}
   });
   Future<void> _pay()async{
     if(_busy||!_valid||_quote==null||!_enabled||_pending!=null)return;
@@ -97,7 +101,7 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
       _pending=await _outbox.enqueueExpanded(widget.scope,requestKey:widget.draft.requestKey,
         epoch:_epoch!,shiftId:_shift!,items:widget.draft.items,voucherId:widget.draft.voucherId,
         customerId:data['customer_id'] as int?,orderType:_type,tableNumber:data['table_number'] as String?,
-        total:total,cash:cash);
+        warehouseId:data['warehouse_id'] as int?,total:total,cash:cash);
       await _send();
     });
   }
@@ -138,7 +142,7 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
       IconButton(onPressed:_busy?null:()=>_run(_refresh),icon:const Icon(Icons.refresh),tooltip:'Periksa server')
     ]),body:SafeArea(child:ListView(padding:const EdgeInsets.all(20),children:[
       Text('Checkout terkontrol',style:Theme.of(context).textTheme.headlineSmall),
-      const Text('Pilot tunai. Tidak ada settlement QRIS, kartu, atau transfer.'),
+      const Text('WePOS by WFS Project · Pilot tunai. Tidak ada settlement QRIS, kartu, atau transfer.'),
       if(_busy)const LinearProgressIndicator(),
       if(_message!=null)Text(_message!),
       if(!_enabled)const Text('Checkout diperluas belum diizinkan oleh server.'),
@@ -151,6 +155,7 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
       if(_pending!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
         const Text('Transaksi tertunda pada akun ini'),
         SelectableText(_pending!['request_key'].toString()),
+        if(_pending!['warehouse_id']!=null)Text('Gudang terikat #'+_pending!['warehouse_id'].toString()),
         if(!_sameEpoch)const Text('Epoch berbeda; hanya pencarian bukti.'),
         OutlinedButton(onPressed:_busy?null:_lookup,child:const Text('Periksa bukti')),
         FilledButton(onPressed:_busy||!_sameEpoch||(_pending!['contract_version']==2?!_enabled:!_legacyEnabled)?null:()=>_run(_send),
@@ -159,6 +164,13 @@ class _ExpandedCashScreenState extends State<ExpandedCashScreen>{
       ]))),
       if(_pending==null&&!_ownTerminal)...[
         Text('Draft: '+widget.draft.items.length.toString()+' baris'),
+        if(_warehouses.isNotEmpty)Card(child:Padding(padding:const EdgeInsets.all(12),child:DropdownButtonFormField<int>(
+          key:ValueKey(_warehouseId??0),initialValue:_warehouseId??0,isExpanded:true,
+          decoration:const InputDecoration(labelText:'Gudang pemenuhan'),
+          items:[const DropdownMenuItem(value:0,child:Text('Default produk')),
+            for(final w in _warehouses)DropdownMenuItem(value:w['id'] as int,child:Text(w['name'].toString(),overflow:TextOverflow.ellipsis))],
+          onChanged:editable?(v)=>setState((){_warehouseId=v==0?null:v;_quote=null;}):null))),
+
         DropdownButtonFormField<String>(initialValue:_type,items:const [
           DropdownMenuItem(value:'takeaway',child:Text('Takeaway')),
           DropdownMenuItem(value:'dine_in',child:Text('Dine-in')),

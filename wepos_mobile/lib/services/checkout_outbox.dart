@@ -30,6 +30,7 @@ class CheckoutScope {
       receipt['store_id'] == storeId &&
       receipt['user_id'] == userId &&
       receipt['shift_id'] == payload['shift_id'] &&
+      receipt['warehouse_id'] == payload['warehouse_id'] &&
       receipt['total'] == payload['expected_total'] &&
       receipt['cash_tendered'] == payload['cash_tendered'] &&
       receipt['change'] == (payload['cash_tendered'] as int) - (payload['expected_total'] as int) &&
@@ -81,10 +82,10 @@ class CheckoutOutbox {
   Future<Map<String,dynamic>> enqueueExpanded(CheckoutScope scope,
       {required String requestKey,required String epoch,required int shiftId,
        required List<Map<String,dynamic>> items, int? voucherId,int? customerId,
-       required String orderType,String? tableNumber,required int total,required int cash}) async {
+       required String orderType,String? tableNumber,int? warehouseId,required int total,required int cash}) async {
     if(!CheckoutScope.validEpoch(epoch)||!CheckoutScope.validEpoch(requestKey)||
       scope.storeId<=0||scope.userId<=0||shiftId<=0||total<=0||cash<total||
-      cash>100000000000||items.isEmpty||items.length>100||
+      cash>100000000000||items.isEmpty||items.length>100||(warehouseId!=null&&warehouseId<=0)||
       !['takeaway','dine_in','delivery'].contains(orderType)||
       (orderType=='dine_in'?(tableNumber==null||tableNumber.trim().isEmpty):tableNumber!=null)){
       throw ArgumentError('Data transaksi tidak valid.');
@@ -92,7 +93,7 @@ class CheckoutOutbox {
     final payload=<String,dynamic>{
       'contract_version':2,'request_key':requestKey,'epoch':epoch,'shift_id':shiftId,
       'items':items,'discount_id':voucherId,'customer_id':customerId,
-      'order_type':orderType,'table_number':tableNumber,'expected_total':total,'cash_tendered':cash,
+      'order_type':orderType,'table_number':tableNumber,if(warehouseId!=null)'warehouse_id':warehouseId,'expected_total':total,'cash_tendered':cash,
     };
     await _persist(scope,payload);
     return payload;

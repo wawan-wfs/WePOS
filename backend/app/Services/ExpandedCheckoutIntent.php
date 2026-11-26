@@ -56,7 +56,7 @@ final class ExpandedCheckoutIntent
             'expected_total'=>(int)$data['expected_total'],
             'cash_tendered'=>(int)$data['cash_tendered'],
         ];
-        $warehouse=WarehouseSalePolicy::requested($data['warehouse_id']??null);
+        $warehouse=isset($data['warehouse_id'])?WarehouseSalePolicy::requested($data['warehouse_id']):null;
         if($warehouse!==null)$intent['warehouse_id']=$warehouse;
         return $intent;
     }

@@ -27,6 +27,7 @@ export interface HeldOrder {
     order_number: string;
     order_type: 'dine_in' | 'takeaway' | 'delivery';
     table_number?: string | null;
+    warehouse_id?: number | null;
     total: number | string;
     created_at: string;
     notes?: string | null;

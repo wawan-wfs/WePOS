@@ -85,6 +85,32 @@ final class IntegratedWarehouseReceiptTest extends TestCase
         $this->assertEquals(8,$p->fresh()->stock_quantity);
         $this->assertDatabaseHas('warehouse_stock_balances',['product_id'=>$p->id,'warehouse_id'=>$a->id,'quantity'=>2]);
     }
+    public function test_explicit_sale_refund_and_retry_route(): void
+    {
+        $p=$this->productFixture();$a=$this->location('POS-A');$b=$this->location('POS-B');
+        $this->api('POST','warehouse/'.$p->id.'/activate',['warehouse_id'=>$a->id,'confirm_empty_product'=>true])->assertOk();
+        config(['mobile_checkout.warehouse_receipt_routing_enabled'=>true]);
+        $po=$this->purchase($p);$line=$po->items()->firstOrFail();
+        $this->api('POST','purchases/'.$po->id.'/partial-receive',['warehouse_id'=>$b->id,'confirm_received'=>true,
+            'items'=>[['item_id'=>$line->id,'quantity'=>10,'expected_received'=>0]]])->assertOk();
+        $this->openShift($this->cashier);
+        $extra=['warehouse_id'=>$b->id,'idempotency_key'=>(string)Str::uuid()];
+        $this->createOrder($this->cashier,[$this->line($p,3)],$extra)->assertConflict();
+        config(['mobile_checkout.warehouse_sale_routing_enabled'=>true]);
+        $created=$this->createOrder($this->cashier,[$this->line($p,3)],$extra)->assertOk()->assertJsonPath('order.warehouse_id',$b->id);
+        $id=$created->json('order.id');
+        $this->createOrder($this->cashier,[$this->line($p,3)],$extra)->assertOk()->assertJsonPath('order.id',$id);
+        $this->createOrder($this->cashier,[$this->line($p,3)],array_replace($extra,['warehouse_id'=>$a->id]))->assertConflict();
+        $this->payOrder($this->cashier,$id,[['payment_method'=>'cash','amount'=>(float)$created->json('order.total')]])->assertOk();
+        $this->assertEquals(7,$p->fresh()->stock_quantity);
+        $this->assertDatabaseHas('warehouse_stock_balances',['product_id'=>$p->id,'warehouse_id'=>$b->id,'quantity'=>7]);
+        config(['mobile_checkout.warehouse_sale_routing_enabled'=>false,'mobile_checkout.warehouse_stock_enabled'=>false]);
+        $this->actingAs($this->owner)->postJson('/pos/orders/'.$id.'/refund',['reason'=>'Return to original location'])->assertOk();
+        $this->assertEquals(10,$p->fresh()->stock_quantity);
+        $this->assertDatabaseHas('warehouse_stock_balances',['product_id'=>$p->id,'warehouse_id'=>$b->id,'quantity'=>10]);
+        $this->assertDatabaseMissing('warehouse_stock_balances',['product_id'=>$p->id,'warehouse_id'=>$a->id]);
+    }
+
     public function test_activation_default_off_and_nonzero_legacy_stock_rejected(): void
     {
         $p=$this->productFixture();$w=$this->location('LOC-C');

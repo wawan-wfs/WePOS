@@ -1,5 +1,10 @@
 # WePOS changelog
 
+## Phase 11 — routed POS, original-location reversal and procurement evidence (CI deferred)
+- Default-off warehouse choice for web and expanded mobile POS, bound to canonical request fingerprints, immutable order location, payment validation and durable outbox/receipt. Refund and paid void derive location from original sale ledger, even when routing is disabled. Restore protects explicit order location. Location registry blocks archiving a location with unpaid routed orders.
+- Exact bounded read-only procurement reference totals from partial receipt and approved physical return ledgers, displayed separately from payments in web/mobile reconciliation for finance + inventory permissions. Invalid and over-limit data are explicit; no supplier credit, settlement, historical COGS or accounting posting.
+- Added policy regression scripts (35 named local checks, including 2,000 location reversals and a 10,000-row exact total), feature and Flutter tests authored but not run. Remote CI remains manual and deferred.
+
 ## Phase 11 — routed procurement and return lifecycle (CI deferred)
 - Added separate return approval permission without automatic production role grants; cancellation by requester and rejection by distinct authorized operator. Terminal decisions retained without changing stock. Scoped cursor-based evidence discovery and detail API.
 - Default-off explicit destination for partial receipt with product/variant aggregate linkage; physical return uses original receipt location even when the receipt-routing flag is disabled. Existing default routing and idempotency payload remain compatible.

@@ -1,0 +1,10 @@
+# Routed POS and procurement evidence checkpoint
+Baseline 42f3edb8ac481b093d6bfd6586b65874e83c8e1a. Candidate PR #4 remains draft, no CI dispatch or deployment.
+
+Implemented: explicit single fulfillment location per order, default-off, tracked stock only when allocated; nonstock services allowed. Shared price/stock checks, immutable order column, canonical request hash and mobile receipt/outbox, original sale ledger reversal for warehouse-tracked product/variant, restore guard, unpaid order archive protection, web/mobile location controls. Default/legacy hash shape preserved when location omitted. No cross-location split fulfillment or historical opening migration. Existing non-warehouse orders remain on old path.
+
+Procurement reference totals: bounded 10,000 rows, exact minor units, scoped receipt and approved physical-return joins, finance + inventory permissions, explicit invalid/overflow/limit status, web/mobile report. This is a projection of observed ledger records, not independent receipt integrity audit, supplier credit/payable, general ledger, settlement or COGS. No historical costing policy inferred.
+
+Local: PHP CLI syntax and 23 warehouse sale checks including 2,000 deterministic route/reversal cases; 12 procurement reference checks including 10,000 movements. Local Git clone blocked by DNS; Composer/Flutter not installed. Framework, real target DB, Android and UI tests not executed. Feature tests authored. No screenshot, APK or backend build.
+
+Remaining: full historical allocation and approved costing method; double-entry accounting and supplier credit policy, variant modifier policy, total redesign, actual encrypted journal migration, printer/device acceptance, dependency remediation, performance/security, and all integrated acceptance gates. No auto activation of pilots or merge before acceptance.

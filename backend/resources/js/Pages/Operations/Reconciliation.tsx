@@ -6,9 +6,10 @@ type Daily = {day:string;transactions:number;billed:number;posted:number};
 type Mismatch = {id:number;order_number:string;billed:number|string;posted:number|string};
 type Report = {period:string;from:string;to:string;timezone:string;currency:string;as_of:string;
     summary:{transactions:number;billed:number;posted:number;difference:number;mismatches:number;refund_count:number;refund_amount:number};
-    daily:Daily[];mismatches:Mismatch[]};
+    daily:Daily[];mismatches:Mismatch[];procurement_reference?:{complete:boolean;limit_exceeded:boolean;invalid_rows:number|null;receipt_value:string|null;return_value:string|null;receipt_rows:number|null;return_rows:number|null}|null};
 export default function Reconciliation({report}:{report:Report}) {
     const s=report.summary;
+    const procurement=report.procurement_reference;
     const money=(value:number|string)=>new Intl.NumberFormat('id-ID',{style:'currency',currency:report.currency}).format(Number(value));
     const peak=Math.max(1,...report.daily.map(d=>Math.max(d.billed,d.posted)));
     return <AuthenticatedLayout title="Rekonsiliasi">
@@ -16,7 +17,7 @@ export default function Reconciliation({report}:{report:Report}) {
         <div className="space-y-6">
             <section className="rounded-2xl p-6 border" style={{background:'var(--bg-secondary)',borderColor:'var(--border-primary)'}}>
                 <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div><p className="text-xs uppercase tracking-widest text-muted">WePOS · Kontrol keuangan</p>
+                    <div><p className="text-xs uppercase tracking-widest text-muted">WePOS by WFS Project · Kontrol keuangan</p>
                         <h2 className="text-2xl font-bold">Rekonsiliasi pembayaran</h2>
                         <p className="text-sm text-muted mt-2">{report.from} — {report.to} · {report.timezone}</p></div>
                     <select aria-label="Periode" value={report.period} className="rounded-xl border p-3 bg-transparent"
@@ -26,6 +27,15 @@ export default function Reconciliation({report}:{report:Report}) {
                 </div>
                 <p className="text-sm mt-4">Order yang saat ini lunas menurut tanggal dibuat. Refund menurut tanggal persetujuan. Bukan settlement bank atau laporan arus kas.</p>
             </section>
+            {procurement&&<section className="border rounded-2xl p-5 space-y-3" style={{borderColor:'var(--border-primary)'}}>
+                <h3 className="text-lg font-semibold">Bukti nilai procurement</h3>
+                <p className="text-sm text-muted">Nilai referensi penerimaan parsial dan retur fisik yang tercatat. Bukan saldo utang, kredit supplier, settlement, atau COGS.</p>
+                {!procurement.complete&&<p role="status" className="text-sm font-medium">{procurement.limit_exceeded?'Batas 10.000 mutasi terlampaui; nilai tidak dihitung.':'Ada '+procurement.invalid_rows+' mutasi tidak valid; angka berikut hanya subset valid.'}</p>}
+                {!procurement.limit_exceeded&&<div className="grid sm:grid-cols-2 gap-3">
+                    <div className="rounded-xl border p-4"><p className="text-sm text-muted">Penerimaan teramati ({procurement.receipt_rows} mutasi)</p><p className="font-semibold tabular-nums">{procurement.receipt_value} {report.currency}</p></div>
+                    <div className="rounded-xl border p-4"><p className="text-sm text-muted">Retur fisik teramati ({procurement.return_rows} mutasi)</p><p className="font-semibold tabular-nums">{procurement.return_value} {report.currency}</p></div>
+                </div>}
+            </section>}
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 {[['Tagihan lunas',money(s.billed)],['Payment ledger',money(s.posted)],['Selisih tagihan',money(s.difference)],['Order berselisih',String(s.mismatches)],['Transaksi',String(s.transactions)],['Refund disetujui',money(s.refund_amount)],['Jumlah refund',String(s.refund_count)]].map(([label,value])=>
                     <section key={label} className="border rounded-2xl p-5" style={{borderColor:'var(--border-primary)'}}>

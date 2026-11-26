@@ -79,7 +79,7 @@ final class WarehouseRegistry
             $w=$this->locked($actor,$id,$data['revision']);
             $active=(bool)$data['active'];
             if(!$active && ($w->is_default || DB::table('warehouse_stock_profiles')->where('store_id',$actor->store_id)->where('default_warehouse_id',$id)->exists() || DB::table('warehouse_stock_balances')->where('store_id',$actor->store_id)->where('warehouse_id',$id)->where('quantity','!=',0)->exists() || DB::table('purchase_orders')->where('store_id',$actor->store_id)
-                ->where('warehouse_id',$id)->whereIn('status',['draft','pending','ordered','partial'])->exists()))
+                ->where('warehouse_id',$id)->whereIn('status',['draft','pending','ordered','partial'])->exists() || DB::table('orders')->where('store_id',$actor->store_id)->where('warehouse_id',$id)->where('status','!=','cancelled')->whereIn('payment_status',['unpaid','partial'])->exists()))
                 throw new OrderException('Lokasi default atau dengan PO terbuka tidak dapat diarsipkan.',409);
             $w->update(['is_active'=>$active]);
             $this->audit($actor,$w,$active?'activated':'archived');

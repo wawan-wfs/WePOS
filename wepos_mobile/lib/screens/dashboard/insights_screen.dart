@@ -79,7 +79,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
       ]),
       body: SafeArea(child: ListView(padding: const EdgeInsets.all(16), children: [
         Text('Ringkasan operasional', style: Theme.of(context).textTheme.headlineSmall),
-        const Text('Data server • baca saja'),
+        const Text('WePOS by WFS Project • Data server • baca saja'),
         const SizedBox(height: 16),
         if (widget.reports && widget.inventory)
           SegmentedButton<bool>(
@@ -121,6 +121,15 @@ class _InsightsScreenState extends State<InsightsScreen> {
             _metric('Order berselisih', data['summary']['mismatches'].toString(), Icons.warning_amber),
             _metric('Refund disetujui', _money(data['summary']['refund_amount']), Icons.undo),
             const Text('Menurut tanggal order dibuat dan tanggal refund disetujui; bukan settlement bank.'),
+            if(data['procurement_reference'] is Map)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text('Bukti nilai procurement',style:Theme.of(context).textTheme.titleLarge),
+              const Text('Referensi penerimaan parsial dan retur fisik. Bukan utang, kredit supplier, settlement, atau COGS.'),
+              if(data['procurement_reference']['complete']!=true)Text(data['procurement_reference']['limit_exceeded']==true?'Batas mutasi terlampaui; nilai tidak dihitung.':'Mutasi tidak valid: '+data['procurement_reference']['invalid_rows'].toString()+'. Hanya subset valid.'),
+              if(data['procurement_reference']['limit_exceeded']!=true)...[
+                ListTile(title:const Text('Penerimaan teramati'),subtitle:Text(data['procurement_reference']['receipt_rows'].toString()+' mutasi'),trailing:Text(data['procurement_reference']['receipt_value'].toString()+' '+data['currency'].toString())),
+                ListTile(title:const Text('Retur fisik teramati'),subtitle:Text(data['procurement_reference']['return_rows'].toString()+' mutasi'),trailing:Text(data['procurement_reference']['return_value'].toString()+' '+data['currency'].toString())),
+              ],
+            ]))),
             for(final day in data['daily'] as List) ListTile(title:Text(day['day'].toString()),
               subtitle:Text('Ledger '+_money(day['posted'])),trailing:Text(_money(day['billed']))),
             Text('Order perlu diperiksa',style:Theme.of(context).textTheme.titleMedium),
