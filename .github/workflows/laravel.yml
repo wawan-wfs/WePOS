@@ -93,6 +93,7 @@ jobs:
         php scripts/check-warehouse-sale-policy.php
         php scripts/check-procurement-reference.php
         php scripts/check-accounting-policy.php
+        php scripts/check-variant-modifier-policy.php
         python3 -W error::ResourceWarning scripts/check-recovery-history-sql.py
         python3 -W error::ResourceWarning scripts/check-warehouse-queries.py
         python3 -W error::ResourceWarning scripts/test-verify-backup.py

@@ -6,6 +6,7 @@ return [
     'expanded_enabled' => env('WEPOS_MOBILE_EXPANDED_CHECKOUT_ENABLED', false),
     'operations_enabled' => env('WEPOS_MOBILE_OPERATIONS_ENABLED', false),
     'catalog_admin_enabled' => env('WEPOS_MOBILE_CATALOG_ADMIN_ENABLED', false),
+    'variant_modifier_enabled'=>env('WEPOS_VARIANT_MODIFIER_ENABLED',false),
     'variant_stock_enabled' => env('WEPOS_VARIANT_STOCK_ENABLED', false),
     'variant_opening_enabled' => env('WEPOS_VARIANT_OPENING_ENABLED', false),
     'warehouse_stock_enabled' => env('WEPOS_WAREHOUSE_STOCK_ENABLED', false),

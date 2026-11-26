@@ -52,7 +52,14 @@ class CatalogSnapshot {
       }
       return {'id':x['id'],'name':x['name'],'price':x['price']};
     }
-    p['variants']=variants.map((v)=>option(v as Map)).toList();
+    p['variants']=variants.map((v){
+      final row=v as Map;final projected=option(row);final ids=row['modifier_group_ids'];
+      if(ids!=null){
+        if(ids is! List||ids.length>100||ids.any((id)=>id is! int||id<1)||ids.toSet().length!=ids.length)throw const FormatException('Invalid variant groups');
+        projected['modifier_group_ids']=ids;
+      }
+      return projected;
+    }).toList();
     p['modifiers']=mods.map((m){
       if(m is! Map||m['id'] is! int||m['name'] is! String||m['options'] is! List||m['options'].length>500){
         throw const FormatException('Invalid modifier');

@@ -5,11 +5,14 @@ import { Avatar, Badge, Button, Card, CardBody, CardHeader, CardTitle, Input, Mo
 import { ProductImage } from '@/Components/ProductImage';
 import { ArrowDownCircle, ArrowLeft, ArrowUpCircle, Boxes, CircleDollarSign, Edit, Package, Percent, Scale, ShoppingBag, SlidersHorizontal, Star } from 'lucide-react';
 import { formatCurrency, formatDateTime, formatNumber, timeAgo } from '@/lib/format';
+import { VariantModifierEditor } from '@/Components/pos/VariantModifierEditor';
 import type { Product, StockLedger } from '@/types';
 
 interface ShowProductProps {
     product: Product & {stock_mode?: 'product'|'variant'};
     stockMovements: StockLedger[];
+    variantModifierEnabled?:boolean;
+    variantModifierRevisions?:Record<number,string>;
     sales: { quantity: number; revenue: number; last_14_days: number[]; last_sold_at: string | null };
 }
 
@@ -21,7 +24,7 @@ const movementMeta: Record<string, { label: string; variant: 'success' | 'danger
     adjustment: { label: 'Koreksi', variant: 'warning' },
 };
 
-export default function ShowProduct({ product, stockMovements, sales }: ShowProductProps) {
+export default function ShowProduct({ product, stockMovements, sales, variantModifierEnabled=false,variantModifierRevisions={} }: ShowProductProps) {
     const [stockOpen, setStockOpen] = useState(false);
     const form = useForm({ type: 'in', quantity: '', notes: '' });
 
@@ -108,6 +111,7 @@ export default function ShowProduct({ product, stockMovements, sales }: ShowProd
         >
             <Head title={product.name} />
 
+            {variantModifierEnabled&&<VariantModifierEditor product={product} revisions={variantModifierRevisions}/>}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2 space-y-6">
                     <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4">

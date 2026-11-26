@@ -70,6 +70,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/operations/finance-evidence',[\App\Http\Controllers\FinanceEvidenceController::class,'index'])->middleware('throttle:60,1')->name('operations.finance-evidence');
     Route::post('/operations/finance-evidence',[\App\Http\Controllers\FinanceEvidenceController::class,'draft'])->middleware('throttle:20,1');
     Route::post('/operations/finance-evidence/{id}/decision',[\App\Http\Controllers\FinanceEvidenceController::class,'decide'])->whereNumber('id')->middleware('throttle:20,1');
+    Route::put('/products/{id}/variants/{variant}/modifier-policy',[\App\Http\Controllers\VariantModifierController::class,'update'])->whereNumber('id')->whereNumber('variant')->middleware('throttle:20,1');
     Route::get('/operations/export', [OperationsWorkspaceController::class, 'export'])->middleware('throttle:20,1')->name('operations.export');
 
     // Notifications - accessible by all

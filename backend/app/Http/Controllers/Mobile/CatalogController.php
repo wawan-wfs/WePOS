@@ -71,6 +71,7 @@ class CatalogController
             'variants' => $product->variants->map(fn ($v) => [
                 'id' => $v->id, 'name' => $v->name, 'price' => $v->price,
                 'stock'=> $product->stock_mode==='variant'?(int)$v->stock_quantity:null,
+                'modifier_group_ids'=>$v->modifier_group_ids,
             ]),
             'modifiers' => $product->modifiers->map(fn ($m) => [
                 'id' => $m->id, 'name' => $m->name, 'is_required' => $m->is_required,

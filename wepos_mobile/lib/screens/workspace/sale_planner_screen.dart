@@ -215,14 +215,17 @@ class _OptionsDialogState extends State<_OptionsDialog>{
   @override
   Widget build(BuildContext context){
     final variants=widget.detail['variants'] as List;
-    final modifiers=widget.detail['modifiers'] as List;
+    final all=widget.detail['modifiers'] as List;
+    final matching=variants.where((v)=>v['id']==_variant).toList();
+    final ids=matching.isEmpty?null:matching.first['modifier_group_ids'] as List?;
+    final modifiers=ids==null?all:all.where((m)=>ids.contains(m['id'])).toList();
     return AlertDialog(title:Text(widget.detail['name'].toString()),content:SingleChildScrollView(child:Column(
       mainAxisSize:MainAxisSize.min,children:[
         TextField(controller:_qty,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Kuantitas')),
         if(variants.isNotEmpty)DropdownButtonFormField<int>(initialValue:_variant,
           decoration:const InputDecoration(labelText:'Varian'),
           items:variants.map((v)=>DropdownMenuItem<int>(value:v['id'] as int,child:Text(v['name'].toString()+' • '+v['price'].toString()))).toList(),
-          onChanged:(v)=>setState(()=>_variant=v)),
+          onChanged:(v)=>setState((){_variant=v;_options.clear();_error=null;})),
         for(final m in modifiers)...[
           const Divider(),Text(m['name'].toString()+' • min '+m['min_selections'].toString()+' / maks '+m['max_selections'].toString()),
           for(final o in m['options'] as List)CheckboxListTile(title:Text(o['name'].toString()+' (+'+o['price'].toString()+')'),
