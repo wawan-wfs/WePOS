@@ -224,7 +224,7 @@ class ProductController extends Controller
         return Inertia::render('Products/Show', [
             'product' => $product,
             'variantModifierEnabled'=>config('mobile_checkout.variant_modifier_enabled')&&$user->checkPermissionTo('edit_products','web'),
-            'variantModifierRevisions'=>$product->variants->mapWithKeys(fn($v)=>[$v->id=>\App\Services\VariantModifierPolicy::revision($v->modifier_group_ids)]),
+            'variantModifierRevisions'=>$product->variants->mapWithKeys(fn($v)=>[$v->id=>\App\Services\VariantOptionPolicy::revision($v->modifier_group_ids,$v->modifier_option_ids)]),
             'stockMovements' => $stockMovements,
             'sales' => $sales,
         ]);

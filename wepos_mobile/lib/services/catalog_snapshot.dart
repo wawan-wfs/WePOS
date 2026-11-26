@@ -58,6 +58,11 @@ class CatalogSnapshot {
         if(ids is! List||ids.length>100||ids.any((id)=>id is! int||id<1)||ids.toSet().length!=ids.length)throw const FormatException('Invalid variant groups');
         projected['modifier_group_ids']=ids;
       }
+      final opts=row['modifier_option_ids'];
+      if(opts!=null){
+        if(opts is! List||opts.length>1000||opts.any((id)=>id is! int||id<1)||opts.toSet().length!=opts.length)throw const FormatException('Invalid variant options');
+        projected['modifier_option_ids']=opts;
+      }
       return projected;
     }).toList();
     p['modifiers']=mods.map((m){

@@ -32,6 +32,7 @@ final class RestoreSnapshotGuard
         self::verifyOrderRoutes($current,$candidate);
         self::verifyFinanceEvidence($current,$candidate);
         self::verifyVariantModifierPolicy($current,$candidate);
+        self::verifyVariantOptionPolicy($current,$candidate);
 
         $table = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mobile_checkout_receipts'";
         if (!$current->query($table)->fetchColumn()) {
@@ -191,6 +192,20 @@ final class RestoreSnapshotGuard
                     PurchaseAmounts::minor((string)$l['unit_cost'])!==PurchaseAmounts::minor($line['unit_cost']))
                     throw new RuntimeException('Ledger retur supplier berbeda.');
             }
+        }
+        $rows->closeCursor();
+    }
+
+    private static function verifyVariantOptionPolicy(PDO $current,PDO $candidate): void
+    {
+        $has=fn(PDO $db)=>in_array('modifier_option_ids',array_column($db->query('PRAGMA table_info(product_variants)')->fetchAll(PDO::FETCH_ASSOC),'name'),true);
+        if(!$has($current))return;
+        $rows=$current->query('SELECT id,product_id,modifier_option_ids FROM product_variants WHERE modifier_option_ids IS NOT NULL');
+        $lookup=$has($candidate)?$candidate->prepare('SELECT id,product_id,modifier_option_ids FROM product_variants WHERE id=?'):null;
+        while($row=$rows->fetch(PDO::FETCH_ASSOC)){
+            if(!$lookup)throw new RuntimeException('Snapshot kehilangan opsi varian.');
+            $lookup->execute([$row['id']]);$saved=$lookup->fetch(PDO::FETCH_ASSOC);$lookup->closeCursor();
+            if($row!==$saved)throw new RuntimeException('Kebijakan opsi varian berbeda.');
         }
         $rows->closeCursor();
     }

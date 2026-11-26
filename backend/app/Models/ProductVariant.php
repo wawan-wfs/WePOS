@@ -27,6 +27,7 @@ class ProductVariant extends Model
         'cost_price' => 'decimal:2',
         'attributes' => 'array',
         'modifier_group_ids'=>'array',
+        'modifier_option_ids'=>'array',
         'is_active' => 'boolean',
     ];
 

@@ -77,11 +77,20 @@ class OrderService
 
             // Modifiers: validated against what is actually attached to the product
             $allowedModifiers = $product->modifiers->filter(fn ($m) => $m->is_active && (int) $m->store_id === (int) $store->id)->keyBy('id');
-            if(!$variant&&$product->has_variants&&$product->variants()->where('is_active',true)->whereNotNull('modifier_group_ids')->exists())throw new OrderException('Varian wajib untuk kebijakan modifier.',409);
+            if(!$variant&&$product->has_variants&&$product->variants()->where('is_active',true)->where(fn($q)=>$q->whereNotNull('modifier_group_ids')->orWhereNotNull('modifier_option_ids'))->exists())throw new OrderException('Varian wajib untuk kebijakan modifier.',409);
             if($variant?->modifier_group_ids!==null){
                 try{$ids=VariantModifierPolicy::resolve($allowedModifiers->keys()->map(fn($id)=>(int)$id)->all(),$variant->modifier_group_ids);}
                 catch(\InvalidArgumentException){throw new OrderException('Kebijakan modifier varian perlu ditinjau.',409);}
                 $allowedModifiers=$allowedModifiers->only($ids);
+            }
+            $variantOptions=null;
+            if($variant?->modifier_option_ids!==null){
+                $activeOptions=ModifierOption::whereIn('modifier_id',$allowedModifiers->keys())->where('is_active',true)
+                    ->orderBy('id')->when($lockPricing,fn($q)=>$q->lockForUpdate())->get(['id','modifier_id'])->groupBy('modifier_id');
+                $shape=$allowedModifiers->map(fn($m)=>['id'=>(int)$m->id,'min'=>max((int)$m->min_selections,$m->is_required?1:0),
+                    'max'=>(int)$m->max_selections,'options'=>($activeOptions->get($m->id)??collect())->pluck('id')->map(fn($id)=>(int)$id)->all()])->values()->all();
+                try{$variantOptions=VariantOptionPolicy::resolve($shape,$variant->modifier_option_ids);}
+                catch(\InvalidArgumentException){throw new OrderException('Kebijakan opsi varian perlu ditinjau.',409);}
             }
             $selected = [];
             $perModifierCount = [];
@@ -89,7 +98,7 @@ class OrderService
 
             foreach ($item['modifiers'] ?? [] as $mod) {
                 $option = $options->get($mod['modifier_option_id']);
-                if (!$option || !$option->is_active || !$allowedModifiers->has($option->modifier_id)) {
+                if (!$option || !$option->is_active || !$allowedModifiers->has($option->modifier_id)||($variantOptions!==null&&!in_array((int)$option->id,$variantOptions[$option->modifier_id]??[],true))) {
                     throw new OrderException("Opsi tambahan untuk {$product->name} tidak valid.");
                 }
                 if (isset($selectedIds[$option->id])) {

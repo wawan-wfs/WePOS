@@ -218,7 +218,11 @@ class _OptionsDialogState extends State<_OptionsDialog>{
     final all=widget.detail['modifiers'] as List;
     final matching=variants.where((v)=>v['id']==_variant).toList();
     final ids=matching.isEmpty?null:matching.first['modifier_group_ids'] as List?;
-    final modifiers=ids==null?all:all.where((m)=>ids.contains(m['id'])).toList();
+    final optionIds=matching.isEmpty?null:matching.first['modifier_option_ids'] as List?;
+    final modifiers=(ids==null?all:all.where((m)=>ids.contains(m['id'])).toList()).map((m)=>{
+      ...Map<String,dynamic>.from(m as Map),
+      'options':(m['options'] as List).where((o)=>optionIds==null||optionIds.contains(o['id'])).toList(),
+    }).toList();
     return AlertDialog(title:Text(widget.detail['name'].toString()),content:SingleChildScrollView(child:Column(
       mainAxisSize:MainAxisSize.min,children:[
         TextField(controller:_qty,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Kuantitas')),

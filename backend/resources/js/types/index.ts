@@ -135,6 +135,7 @@ export interface ProductVariant {
     is_active: boolean;
     attributes: VariantAttribute[];
     modifier_group_ids?: number[] | null;
+    modifier_option_ids?: number[] | null;
     created_at: string;
     updated_at: string;
 }

@@ -38,7 +38,7 @@ export const ModifierModal: React.FC<ModifierModalProps> = ({ product, onClose, 
 
     const variants=product?.variants??[];
     const variant=variants.find(v=>v.id===variantId);
-    const modifiers=(product?.modifiers??[]).filter(m=>variant?.modifier_group_ids==null||variant.modifier_group_ids.includes(m.id));
+    const modifiers=(product?.modifiers??[]).filter(m=>variant?.modifier_group_ids==null||variant.modifier_group_ids.includes(m.id)).map(m=>({...m,options:(m.options??[]).filter(o=>variant?.modifier_option_ids==null||variant.modifier_option_ids.includes(o.id))}));
 
     const toggle = (modifierId: number, optionId: number, max: number) => {
         setSelected((prev) => {
