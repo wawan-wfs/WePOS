@@ -22,6 +22,8 @@ final class FinanceAuthorizations
             'supplier_invoice'=>(bool)config('mobile_checkout.supplier_payable_enabled'),
             'supplier_invoice_partial'=>(bool)config('mobile_checkout.supplier_payable_enabled')&&(bool)config('mobile_checkout.partial_invoice_enabled'),
             'supplier_payment'=>(bool)config('mobile_checkout.supplier_payment_enabled'),
+            'supplier_expense_credit'=>(bool)config('mobile_checkout.invoice_expense_credit_enabled')&&(bool)config('mobile_checkout.supplier_payable_enabled'),
+            'supplier_expense_reverse'=>true,
             'inventory_opening'=>(bool)config('mobile_checkout.inventory_gl_enabled'),
             'receivable_opening','receivable_collection'=>(bool)config('mobile_checkout.receivable_gl_enabled'),
             'entity_opening'=>(bool)config('mobile_checkout.entity_gl_enabled'),
@@ -52,7 +54,7 @@ final class FinanceAuthorizations
                 usort($rows,fn($a,$b)=>[$a['invoice_id'],$a['return_ledger_id']]<=>[$b['invoice_id'],$b['return_ledger_id']]);
                 $payload['credit_allocations']=json_encode($rows,JSON_THROW_ON_ERROR);
             }
-            if($kind==='supplier_invoice_partial'){
+            if(in_array($kind,['supplier_invoice_partial','supplier_expense_credit','supplier_expense_reverse'],true)){
                 $payload['tax_minor']=(int)($input['tax_minor']??0);$payload['freight_minor']=(int)($input['freight_minor']??0);
             }
             if($kind==='inventory_opening'){
@@ -110,6 +112,7 @@ final class FinanceAuthorizations
             if($state==='approved'&&in_array($r->kind,['entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse'],true))app(EntityLedger::class)->post($u,DB::table('finance_authorizations')->where('id',$id)->first());
             if($state==='approved'&&in_array($r->kind,['pos_credit_issue','pos_credit_collection','pos_credit_reverse','pos_credit_void'],true))app(PosCreditSales::class)->post($u,DB::table('finance_authorizations')->where('id',$id)->first());
             if($state==='approved'&&$r->kind==='historical_tender')app(AccountingJournal::class)->historical($u,DB::table('finance_authorizations')->where('id',$id)->first());
+            if($state==='approved'&&in_array($r->kind,['supplier_expense_credit','supplier_expense_reverse'],true))app(ProcurementAccounts::class)->expenseCorrection($u,DB::table('finance_authorizations')->where('id',$id)->first());
             $this->audit($u,$id,$state);
             return $this->project(DB::table('finance_authorizations')->where('id',$id)->first());
         },3);
@@ -139,6 +142,7 @@ final class FinanceAuthorizations
                 throw new OrderException('Scope standar biaya tidak valid.',409);
             return null;
         }
+        if(in_array($p['kind'],['supplier_expense_credit','supplier_expense_reverse'],true))return app(InvoiceExpenseCredits::class)->plan($u,$p,$except)['supplier_id'];
         if($p['kind']==='supplier_invoice_partial')return app(PartialInvoices::class)->plan($u,$p,$except)['supplier_id'];
         if($p['kind']==='supplier_invoice'){
             if((int)$p['variant_key']!==0)throw new OrderException('Invoice harus merujuk batch penerimaan.',422);
@@ -206,7 +210,7 @@ final class FinanceAuthorizations
     private function project(object $r): array
     {
         $out=(array)$r;unset($out['request_hash'],$out['request_key']);
-        return $out+['financial_posting'=>in_array($r->kind,['supplier_invoice','supplier_invoice_partial','supplier_payment','inventory_opening','receivable_opening','receivable_collection','entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse','pos_credit_issue','pos_credit_collection','pos_credit_reverse','pos_credit_void','historical_tender'],true)&&$r->state==='approved','settlement_verified'=>false];
+        return $out+['financial_posting'=>in_array($r->kind,['supplier_invoice','supplier_invoice_partial','supplier_payment','inventory_opening','receivable_opening','receivable_collection','entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse','pos_credit_issue','pos_credit_collection','pos_credit_reverse','pos_credit_void','historical_tender','supplier_expense_credit','supplier_expense_reverse'],true)&&$r->state==='approved','settlement_verified'=>false];
     }
 
     public function listing(User $u,?int $before): array
@@ -218,7 +222,7 @@ final class FinanceAuthorizations
         return ['data'=>$rows->map(fn($r)=>$this->project($r))->values()->all(),'next_before'=>$more?(int)$rows->last()->id:null,
             'can_draft'=>self::canDraft($u),'can_approve'=>self::canDraft($u)&&$u->hasRole('owner'),'actor_id'=>(int)$u->id,
             'standard_cost_enabled'=>$this->flag('standard_cost'),'supplier_credit_enabled'=>$this->flag('supplier_credit'),'supplier_payable_enabled'=>$this->flag('supplier_invoice'),
-            'inventory_gl_enabled'=>$this->flag('inventory_opening'),'partial_credit_enabled'=>(bool)config('mobile_checkout.partial_credit_enabled'),'partial_invoice_enabled'=>$this->flag('supplier_invoice_partial'),'line_matching_enabled'=>(bool)config('mobile_checkout.invoice_line_matching_enabled'),'supplier_payment_enabled'=>$this->flag('supplier_payment'),
+            'inventory_gl_enabled'=>$this->flag('inventory_opening'),'invoice_expense_credit_enabled'=>$this->flag('supplier_expense_credit'),'partial_credit_enabled'=>(bool)config('mobile_checkout.partial_credit_enabled'),'partial_invoice_enabled'=>$this->flag('supplier_invoice_partial'),'line_matching_enabled'=>(bool)config('mobile_checkout.invoice_line_matching_enabled'),'supplier_payment_enabled'=>$this->flag('supplier_payment'),
             'midtrans_status_enabled'=>(bool)config('mobile_checkout.midtrans_status_enabled')&&(int)config('mobile_checkout.midtrans_store_id')===(int)$u->store_id,
             'provider_evidence'=>app(MidtransStatusEvidence::class)->listing($u),'historical_tender_enabled'=>$this->flag('historical_tender'),'pos_credit_cash_enabled'=>(bool)config('mobile_checkout.pos_credit_cash_enabled'),'pos_credit_enabled'=>$this->flag('pos_credit_issue'),'receivable_gl_enabled'=>$this->flag('receivable_opening'),'receivable'=>app(ReceivableGl::class)->listing($u),
             'entity_gl_enabled'=>$this->flag('entity_opening'),'bank_document_matching_enabled'=>$this->flag('ap_bank_match'),'entity'=>app(EntityLedger::class)->listing($u),'store_id'=>(int)$u->store_id,

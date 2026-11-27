@@ -106,6 +106,16 @@ final class ProcurementAccounts
         return ['entries'=>$out,'amount_minor'=>(int)$a->amount_minor,'replayed'=>false,'settlement_verified'=>false];
     }
 
+    public function balance(User $u,object $invoice): int{return $this->outstanding($u,$invoice);}
+
+    public function expenseCorrection(User $u,object $a): void
+    {
+        if($a->state!=='approved'||(int)$a->store_id!==(int)$u->store_id)throw new OrderException('Otorisasi koreksi tidak valid.',409);
+        $p=app(InvoiceExpenseCredits::class)->plan($u,(array)$a,(int)$a->id);
+        if($p['supplier_id']!==(int)$a->supplier_id)throw new OrderException('Supplier koreksi berubah.',409);
+        $this->append($u,$a,$p['kind'],$p['invoice_id'],$p['receipt_batch_id'],$p['lines'],'Koreksi biaya invoice disetujui',$p['reverses_id']);
+    }
+
     private function outstanding(User $u,object $invoice): int
     {
         $this->verifiedLines($invoice);
@@ -197,6 +207,7 @@ final class ProcurementAccounts
                 'credit_reverse'=>ProcurementPostingPolicy::reverseCredit(ProcurementPostingPolicy::credit($amount,0,$amount),$amount),
                 'payment'=>FinanceControlPolicy::pair('supplier_payable','payment_attestation_clearing',$amount),
                 'payment_reverse'=>FinanceControlPolicy::pair('payment_attestation_clearing','supplier_payable',$amount),
+                'expense_credit','expense_reverse'=>app(InvoiceExpenseCredits::class)->verifiedPosting($r),
                 default=>throw new \InvalidArgumentException('Unknown entry')};
             if(in_array($r->kind,['credit_apply','credit_reverse'],true)){
                 $auth=DB::table('finance_authorizations')->where('store_id',$r->store_id)->where('id',$r->authorization_id)->where('kind','supplier_credit')->where('state','approved')->first();
@@ -229,13 +240,13 @@ final class ProcurementAccounts
     {
         if(!FinanceAuthorizations::canRead($u))throw new OrderException('Akses payable ditolak.',403);
         $rows=DB::table(self::TABLE)->where('store_id',$u->store_id)->whereBetween('created_at',[$p->start,$p->end])->orderBy('id')->limit(1001)->get();
-        $totals=['invoice'=>0,'credit_apply'=>0,'credit_reverse'=>0,'payment'=>0,'payment_reverse'=>0];$complete=$rows->count()<=1000;
+        $totals=['invoice'=>0,'credit_apply'=>0,'credit_reverse'=>0,'payment'=>0,'payment_reverse'=>0,'expense_credit'=>0,'expense_reverse'=>0];$complete=$rows->count()<=1000;
         if($complete)foreach($rows as $r){
             try{$this->verifiedLines($r);if((int)$r->amount_minor>AccountingPolicy::MAX-$totals[$r->kind])throw new \InvalidArgumentException('Overflow');$totals[$r->kind]+=(int)$r->amount_minor;}
             catch(\InvalidArgumentException|OrderException){$complete=false;break;}
         }
         return ['complete'=>$complete,'invoice_minor'=>$complete?$totals['invoice']:null,'credit_minor'=>$complete?$totals['credit_apply']:null,
-            'reversal_minor'=>$complete?$totals['credit_reverse']:null,'payment_minor'=>$complete?$totals['payment']:null,'payment_reversal_minor'=>$complete?$totals['payment_reverse']:null,'movement_minor'=>$complete?$totals['invoice']-$totals['credit_apply']+$totals['credit_reverse']-$totals['payment']+$totals['payment_reverse']:null,
+            'reversal_minor'=>$complete?$totals['credit_reverse']:null,'payment_minor'=>$complete?$totals['payment']:null,'payment_reversal_minor'=>$complete?$totals['payment_reverse']:null,'expense_credit_minor'=>$complete?$totals['expense_credit']:null,'expense_reverse_minor'=>$complete?$totals['expense_reverse']:null,'movement_minor'=>$complete?$totals['invoice']-$totals['credit_apply']+$totals['credit_reverse']-$totals['payment']+$totals['payment_reverse']-$totals['expense_credit']+$totals['expense_reverse']:null,
             'full_ap_balance'=>false,'settlement_verified'=>false];
     }
 }

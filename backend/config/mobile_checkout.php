@@ -29,6 +29,7 @@ return [
     'actual_cost_enabled'=>env('WEPOS_ACTUAL_COST_ENABLED',false),
     'actual_cost_method'=>env('WEPOS_ACTUAL_COST_METHOD','disabled'),
     'standard_cost_enabled' => env('WEPOS_STANDARD_COST_ENABLED', false),
+    'invoice_expense_credit_enabled'=>env('WEPOS_INVOICE_EXPENSE_CREDIT_ENABLED',false),
     'partial_credit_enabled'=>env('WEPOS_PARTIAL_CREDIT_ENABLED',false),
     'partial_invoice_enabled'=>env('WEPOS_PARTIAL_INVOICE_ENABLED',false),
     'invoice_line_matching_enabled'=>env('WEPOS_INVOICE_LINE_MATCHING_ENABLED',false),

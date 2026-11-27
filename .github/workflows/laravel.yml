@@ -106,6 +106,7 @@ jobs:
         php scripts/check-partial-credit-allocation.php
         php scripts/check-pos-credit.php
         php scripts/check-credit-cash.php
+        php scripts/check-invoice-expense-credit.php
         php scripts/check-midtrans-status.php
         php scripts/check-historical-tender.php
         python3 -W error::ResourceWarning scripts/check-recovery-history-sql.py

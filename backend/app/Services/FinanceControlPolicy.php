@@ -26,11 +26,11 @@ final class FinanceControlPolicy
         foreach($events as $e){
             $id=$e['id']??null;$amount=$e['amount_minor']??null;$kind=$e['kind']??null;$original=$e['reverses_id']??null;
             if(!is_int($id)||$id<=$last||!is_int($amount)||$amount<1||$amount>self::MAX)throw new \InvalidArgumentException('Invalid payable event');
-            if(in_array($kind,['credit_apply','payment'],true)){
+            if(in_array($kind,['credit_apply','payment','expense_credit'],true)){
                 if($original!==null||$amount>$balance)throw new \InvalidArgumentException('Overapplication');
                 $active[$id]=[$kind,$amount];$balance-=$amount;
-            }elseif(in_array($kind,['credit_reverse','payment_reverse'],true)){
-                $expected=$kind==='credit_reverse'?'credit_apply':'payment';
+            }elseif(in_array($kind,['credit_reverse','payment_reverse','expense_reverse'],true)){
+                $expected=match($kind){'credit_reverse'=>'credit_apply','payment_reverse'=>'payment','expense_reverse'=>'expense_credit'};
                 if(!is_int($original)||($active[$original]??null)!==[$expected,$amount]||$amount>$invoice-$balance)throw new \InvalidArgumentException('Invalid original reversal');
                 unset($active[$original]);$balance+=$amount;
             }else{throw new \InvalidArgumentException('Unknown payable event');}

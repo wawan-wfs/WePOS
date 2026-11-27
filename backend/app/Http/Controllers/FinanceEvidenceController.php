@@ -16,7 +16,7 @@ final class FinanceEvidenceController extends Controller
     public function draft(Request $request,FinanceAuthorizations $service)
     {
         abort_unless(FinanceAuthorizations::canDraft($request->user()),403);
-        $data=$request->validate(['request_key'=>['required','uuid'],'kind'=>['required','in:standard_cost,supplier_credit,supplier_invoice,supplier_invoice_partial,supplier_payment,inventory_opening,receivable_opening,receivable_collection,entity_opening,ap_bank_match,ar_bank_match,bank_match_reverse,pos_credit_issue,pos_credit_collection,pos_credit_reverse,pos_credit_void,historical_tender'],
+        $data=$request->validate(['request_key'=>['required','uuid'],'kind'=>['required','in:standard_cost,supplier_credit,supplier_invoice,supplier_invoice_partial,supplier_payment,inventory_opening,receivable_opening,receivable_collection,entity_opening,ap_bank_match,ar_bank_match,bank_match_reverse,pos_credit_issue,pos_credit_collection,pos_credit_reverse,pos_credit_void,historical_tender,supplier_expense_credit,supplier_expense_reverse'],
             'opening_lines'=>['required_if:kind,entity_opening','array','list','min:2','max:8'],'opening_lines.*'=>['required','array:account,debit,credit'],
             'opening_lines.*.account'=>['required','string','max:40','distinct'],'opening_lines.*.debit'=>['required','integer','min:0','max:999999999999999'],'opening_lines.*.credit'=>['required','integer','min:0','max:999999999999999'],
             'credit_cash_minor'=>['sometimes','integer','min:0','max:999999999999999'],'credit_shift_id'=>['sometimes','integer','min:1'],
