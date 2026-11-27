@@ -254,7 +254,7 @@ final class RestoreSnapshotGuard
 
     private static function verifyFinanceEvidence(PDO $current,PDO $candidate): void
     {
-        foreach(['accounting_entries','accounting_lines','finance_authorizations','standard_cost_snapshots','warehouse_opening_evidence','actual_cost_snapshots','supplier_payable_entries','inventory_gl_profiles','inventory_gl_entries','receivable_gl_entries','entity_gl_entries','pos_credit_accounts','pos_credit_entries','provider_status_evidence','pos_credit_cash_movements','warehouse_historical_sale_evidence'] as $table){
+        foreach(['accounting_entries','accounting_lines','finance_authorizations','standard_cost_snapshots','warehouse_opening_evidence','actual_cost_snapshots','supplier_payable_entries','inventory_gl_profiles','inventory_gl_entries','receivable_gl_entries','entity_gl_entries','pos_credit_accounts','pos_credit_entries','provider_status_evidence','pos_credit_cash_movements','warehouse_historical_sale_evidence','pos_credit_tender_references'] as $table){
             $exists="SELECT 1 FROM sqlite_master WHERE type='table' AND name='".$table."'";
             if(!$current->query($exists)->fetchColumn())continue;
             $rows=$current->query("SELECT * FROM $table");

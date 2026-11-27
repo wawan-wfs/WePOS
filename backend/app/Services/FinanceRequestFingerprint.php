@@ -24,6 +24,7 @@ final class FinanceRequestFingerprint
         if($k==='receivable_opening'&&isset($r['due_date']))$p['due_date']=$r['due_date'];
         foreach(['credit_shift_id','credit_cash_minor'] as $field)if(isset($r[$field]))$p[$field]=(int)$r[$field];
         if(isset($r['provider_order_ref']))$p['provider_order_ref']=$r['provider_order_ref'];
+        if(isset($r['credit_noncash_tenders']))$p['credit_noncash_tenders']=$r['credit_noncash_tenders'];
         return hash('sha256',json_encode($p,JSON_THROW_ON_ERROR));
     }
 }
