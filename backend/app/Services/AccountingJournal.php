@@ -9,7 +9,9 @@ final class AccountingJournal
 {
     public function sale(Order $order,User $actor): void
     {
-        if(!config('mobile_checkout.accounting_journal_enabled'))return;
+        // Serialize opening against the first tender and retain postings once enrolled.
+        \App\Models\Store::whereKey($order->store_id)->lockForUpdate()->firstOrFail();
+        if(!config('mobile_checkout.accounting_journal_enabled')&&!EntityLedger::opened((int)$order->store_id))return;
         $this->scope($order,$actor);
         $payments=$order->payments()->orderBy('id')->limit(101)->get();
         try{$lines=AccountingPolicy::sale($order->total,$order->tax_amount,$order->service_charge,

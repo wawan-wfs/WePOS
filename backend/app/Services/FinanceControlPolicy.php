@@ -45,7 +45,7 @@ final class FinanceControlPolicy
         $lines=[['account'=>$debit,'debit'=>$amount,'credit'=>0],['account'=>$credit,'debit'=>0,'credit'=>$amount]];
         usort($lines,fn($a,$b)=>strcmp($a['account'],$b['account']));return $lines;
     }
-    public const ACCOUNTS=['cash','card_clearing','transfer_clearing','qris_clearing','other_clearing','sales_revenue','tax_payable','service_charge_clearing','goods_received_clearing','supplier_payable','supplier_return_clearing','payment_attestation_clearing','inventory','opening_equity','cost_of_goods_sold','accounts_receivable','receivable_opening_equity','collection_attestation_clearing'];
+    public const ACCOUNTS=['cash','card_clearing','transfer_clearing','qris_clearing','other_clearing','sales_revenue','tax_payable','service_charge_clearing','goods_received_clearing','supplier_payable','supplier_return_clearing','payment_attestation_clearing','inventory','opening_equity','cost_of_goods_sold','accounts_receivable','receivable_opening_equity','collection_attestation_clearing','bank','fixed_assets','prepaid_expenses','accumulated_depreciation','other_liabilities','capital','retained_earnings'];
     public static function inventory(string $kind,int $amount): array
     {
         return match($kind){

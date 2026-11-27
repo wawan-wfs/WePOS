@@ -107,6 +107,7 @@ final class ProcurementAccounts
             $original=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('authorization_id',$id)->where('kind','payment')->lockForUpdate()->first();
             if(!$original||(int)$original->amount_minor!==(int)$a->amount_minor||(int)$original->supplier_id!==(int)$a->supplier_id)throw new OrderException('Pembayaran awal tidak cocok.',409);
             $this->verifiedLines($original);
+            EntityLedger::guardSourceReversal((int)$u->store_id,'ap_bank_match',(int)$original->id);
             $old=DB::table(self::TABLE)->where('reverses_id',$original->id)->first();
             if($old){
                 if($old->kind!=='payment_reverse'||(int)$old->store_id!==(int)$u->store_id||(int)$old->actor_id!==(int)$u->id||$old->reason!==$reason)throw new OrderException('Reversal sudah tercatat.',409);

@@ -37,12 +37,13 @@ final class GeneralLedgerReport
                 }catch(\InvalidArgumentException){throw new OrderException('Bukti tender tidak valid.',409);}
             }
             $counts['tender']=$tender->count();
-            foreach(['supplier_payable_entries'=>'payable','receivable_gl_entries'=>'receivable','inventory_gl_entries'=>'inventory'] as $table=>$kind){
+            foreach(['supplier_payable_entries'=>'payable','receivable_gl_entries'=>'receivable','inventory_gl_entries'=>'inventory','entity_gl_entries'=>'entity'] as $table=>$kind){
                 $rows=DB::table($table)->where('store_id',$store)->orderBy('id')->limit(5001)->get();
                 if($rows->count()>5000)throw new OrderException('Jurnal '.$kind.' melebihi batas laporan.',409);
                 foreach($rows as $r){
                     if($kind==='payable')$sets[]=app(ProcurementAccounts::class)->verifiedLines($r);
                     elseif($kind==='receivable')$sets[]=app(ReceivableGl::class)->verifiedLines($r);
+                    elseif($kind==='entity')$sets[]=app(EntityLedger::class)->verifiedLines($r);
                     else{
                         if(!$profiles->contains(fn($p)=>(int)$p->id===(int)$r->profile_id))throw new OrderException('Profil jurnal tidak ditemukan.',409);
                         $sets[]=json_decode($r->lines,true,512,JSON_THROW_ON_ERROR);

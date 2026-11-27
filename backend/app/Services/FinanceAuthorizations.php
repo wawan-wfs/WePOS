@@ -22,7 +22,10 @@ final class FinanceAuthorizations
             'supplier_invoice'=>(bool)config('mobile_checkout.supplier_payable_enabled'),
             'supplier_payment'=>(bool)config('mobile_checkout.supplier_payment_enabled'),
             'inventory_opening'=>(bool)config('mobile_checkout.inventory_gl_enabled'),
-            'receivable_opening','receivable_collection'=>(bool)config('mobile_checkout.receivable_gl_enabled'),default=>false};
+            'receivable_opening','receivable_collection'=>(bool)config('mobile_checkout.receivable_gl_enabled'),
+            'entity_opening'=>(bool)config('mobile_checkout.entity_gl_enabled'),
+            'ap_bank_match','ar_bank_match'=>(bool)config('mobile_checkout.bank_document_matching_enabled'),
+            'bank_match_reverse'=>true,default=>false};
     }
 
     public function draft(User $u,array $input): array
@@ -43,6 +46,11 @@ final class FinanceAuthorizations
             if($kind==='inventory_opening'){
                 $payload['valuation_method']=$input['valuation_method']??null;$payload['source_digest']=$input['source_digest']??null;
             }
+            if($kind==='entity_opening'){
+                $lines=array_map(fn($l)=>['account'=>$l['account'],'debit'=>(int)$l['debit'],'credit'=>(int)$l['credit']],$input['opening_lines']??[]);
+                usort($lines,fn($x,$y)=>strcmp($x['account'],$y['account']));$payload['opening_lines']=json_encode($lines,JSON_THROW_ON_ERROR);
+            }
+            if($kind==='receivable_opening'&&isset($input['due_date']))$payload['due_date']=$input['due_date'];
             $hash=hash('sha256',json_encode($payload,JSON_THROW_ON_ERROR));
             $old=DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('requested_by',$u->id)->where('request_key',$key)->first();
             if($old){if(!hash_equals($old->request_hash,$hash))throw new OrderException('Kunci dokumen sudah dipakai.',409);return $this->project($old);}
@@ -80,6 +88,7 @@ final class FinanceAuthorizations
             }
             if($state==='approved'&&$r->kind==='inventory_opening')app(InventoryGl::class)->open($u,DB::table('finance_authorizations')->where('id',$id)->first());
             if($state==='approved'&&in_array($r->kind,['receivable_opening','receivable_collection'],true))app(ReceivableGl::class)->post($u,DB::table('finance_authorizations')->where('id',$id)->first());
+            if($state==='approved'&&in_array($r->kind,['entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse'],true))app(EntityLedger::class)->post($u,DB::table('finance_authorizations')->where('id',$id)->first());
             $this->audit($u,$id,$state);
             return $this->project(DB::table('finance_authorizations')->where('id',$id)->first());
         },3);
@@ -97,6 +106,7 @@ final class FinanceAuthorizations
     {
         if(trim($p['reason'])===''||!preg_match('/\A[A-Z0-9][A-Z0-9 ._\/-]{0,79}\z/',$p['document_ref'])||!preg_match('/\A[a-f0-9]{64}\z/',$p['document_sha256']))
             throw new OrderException('Referensi dan SHA-256 dokumen wajib.',422);
+        if(in_array($p['kind'],['entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse'],true)){app(EntityLedger::class)->plan($u,$p,$except);return null;}
         if(in_array($p['kind'],['receivable_opening','receivable_collection'],true)){app(ReceivableGl::class)->validate($u,$p,$except);return null;}
         if($p['kind']==='inventory_opening'){app(InventoryGl::class)->openingPlan($u,$p);return null;}
         if($p['kind']==='standard_cost'){
@@ -171,7 +181,7 @@ final class FinanceAuthorizations
     private function project(object $r): array
     {
         $out=(array)$r;unset($out['request_hash'],$out['request_key']);
-        return $out+['financial_posting'=>in_array($r->kind,['supplier_invoice','supplier_payment','inventory_opening','receivable_opening','receivable_collection'],true)&&$r->state==='approved','settlement_verified'=>false];
+        return $out+['financial_posting'=>in_array($r->kind,['supplier_invoice','supplier_payment','inventory_opening','receivable_opening','receivable_collection','entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse'],true)&&$r->state==='approved','settlement_verified'=>false];
     }
 
     public function listing(User $u,?int $before): array
@@ -185,6 +195,7 @@ final class FinanceAuthorizations
             'standard_cost_enabled'=>$this->flag('standard_cost'),'supplier_credit_enabled'=>$this->flag('supplier_credit'),'supplier_payable_enabled'=>$this->flag('supplier_invoice'),
             'inventory_gl_enabled'=>$this->flag('inventory_opening'),'line_matching_enabled'=>(bool)config('mobile_checkout.invoice_line_matching_enabled'),'supplier_payment_enabled'=>$this->flag('supplier_payment'),
             'receivable_gl_enabled'=>$this->flag('receivable_opening'),'receivable'=>app(ReceivableGl::class)->listing($u),
+            'entity_gl_enabled'=>$this->flag('entity_opening'),'bank_document_matching_enabled'=>$this->flag('ap_bank_match'),'entity'=>app(EntityLedger::class)->listing($u),'store_id'=>(int)$u->store_id,
             'payable'=>app(ProcurementAccounts::class)->listing($u)];
     }
 }

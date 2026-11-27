@@ -67,6 +67,7 @@ final class ReceivableGl
             $r=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('authorization_id',$id)->where('kind','collection')->lockForUpdate()->first();
             if(!$r||(int)$r->amount_minor!==(int)$a->amount_minor)throw new OrderException('Bukti penerimaan asli tidak cocok.',409);
             $this->verifiedLines($r);
+            EntityLedger::guardSourceReversal((int)$u->store_id,'ar_bank_match',(int)$r->id);
             $old=DB::table(self::TABLE)->where('reverses_id',$r->id)->first();
             if($old){
                 if($old->kind!=='collection_reverse'||(int)$old->store_id!==(int)$u->store_id||(int)$old->actor_id!==(int)$u->id||$old->reason!==$reason)throw new OrderException('Reversal sudah tercatat.',409);
