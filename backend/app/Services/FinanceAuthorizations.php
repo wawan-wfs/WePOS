@@ -44,6 +44,12 @@ final class FinanceAuthorizations
                 usort($lines,fn($x,$y)=>$x['ledger_id']<=>$y['ledger_id']);
                 $payload['invoice_lines']=json_encode($lines,JSON_THROW_ON_ERROR);
             }
+            if(isset($input['credit_allocations'])){
+                if($kind!=='supplier_credit')throw new OrderException('Alokasi hanya untuk kredit supplier.',422);
+                $rows=array_map(fn($l)=>['invoice_id'=>(int)$l['invoice_id'],'return_ledger_id'=>(int)$l['return_ledger_id'],'quantity'=>(int)$l['quantity']],$input['credit_allocations']);
+                usort($rows,fn($a,$b)=>[$a['invoice_id'],$a['return_ledger_id']]<=>[$b['invoice_id'],$b['return_ledger_id']]);
+                $payload['credit_allocations']=json_encode($rows,JSON_THROW_ON_ERROR);
+            }
             if($kind==='supplier_invoice_partial'){
                 $payload['tax_minor']=(int)($input['tax_minor']??0);$payload['freight_minor']=(int)($input['freight_minor']??0);
             }
@@ -169,6 +175,7 @@ final class FinanceAuthorizations
             ->whereIn('state',['pending','approved'])->when($except!==null,fn($q)=>$q->where('id','!=',$except))
             ->where(fn($q)=>$q->where('subject_id',$r->id)->orWhere(fn($x)=>$x->where('supplier_id',$r->supplier_id)->where('document_ref',$p['document_ref'])))->exists())
             throw new OrderException('Dokumen kredit atau retur sudah digunakan.',409);
+        if(($p['credit_allocations']??null)!==null)app(PartialCreditAllocations::class)->plan($u,$p,$except);
         return (int)$r->supplier_id;
     }
 
@@ -198,7 +205,7 @@ final class FinanceAuthorizations
         return ['data'=>$rows->map(fn($r)=>$this->project($r))->values()->all(),'next_before'=>$more?(int)$rows->last()->id:null,
             'can_draft'=>self::canDraft($u),'can_approve'=>self::canDraft($u)&&$u->hasRole('owner'),'actor_id'=>(int)$u->id,
             'standard_cost_enabled'=>$this->flag('standard_cost'),'supplier_credit_enabled'=>$this->flag('supplier_credit'),'supplier_payable_enabled'=>$this->flag('supplier_invoice'),
-            'inventory_gl_enabled'=>$this->flag('inventory_opening'),'partial_invoice_enabled'=>$this->flag('supplier_invoice_partial'),'line_matching_enabled'=>(bool)config('mobile_checkout.invoice_line_matching_enabled'),'supplier_payment_enabled'=>$this->flag('supplier_payment'),
+            'inventory_gl_enabled'=>$this->flag('inventory_opening'),'partial_credit_enabled'=>(bool)config('mobile_checkout.partial_credit_enabled'),'partial_invoice_enabled'=>$this->flag('supplier_invoice_partial'),'line_matching_enabled'=>(bool)config('mobile_checkout.invoice_line_matching_enabled'),'supplier_payment_enabled'=>$this->flag('supplier_payment'),
             'receivable_gl_enabled'=>$this->flag('receivable_opening'),'receivable'=>app(ReceivableGl::class)->listing($u),
             'entity_gl_enabled'=>$this->flag('entity_opening'),'bank_document_matching_enabled'=>$this->flag('ap_bank_match'),'entity'=>app(EntityLedger::class)->listing($u),'store_id'=>(int)$u->store_id,
             'payable'=>app(ProcurementAccounts::class)->listing($u)];

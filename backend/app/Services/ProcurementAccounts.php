@@ -33,6 +33,7 @@ final class ProcurementAccounts
             if($reason===''||!in_array($action,['apply','reverse'],true))throw new OrderException('Keputusan tidak valid.',422);
             $a=DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('id',$authorization)->where('kind','supplier_credit')->where('state','approved')->lockForUpdate()->first();
             if(!$a||(int)$a->requested_by===(int)$u->id)throw new OrderException('Dokumen kredit disetujui oleh operator berbeda diperlukan.',409);
+            if($a->credit_allocations!==null)return $this->allocatedCredit($u,$a,$action,$reason);
             $kind=$action==='apply'?'credit_apply':'credit_reverse';
             $prior=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('authorization_id',$authorization)->where('kind',$kind)->first();
             if($prior){
@@ -67,6 +68,42 @@ final class ProcurementAccounts
             catch(\InvalidArgumentException){throw new OrderException('Kredit melebihi saldo invoice.',409);}
             return $this->append($u,$a,$kind,(int)$invoice->authorization_id,(int)$return->receipt_batch_id,$lines,$reason,null);
         },3);
+    }
+
+    private function allocatedCredit(User $u,object $a,string $action,string $reason): array
+    {
+        $mapping=app(PartialCreditAllocations::class)->mapping((int)$u->store_id,(array)$a);
+        $kind=$action==='apply'?'credit_apply':'credit_reverse';
+        $prior=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('authorization_id',$a->id)->where('kind',$kind)->orderBy('invoice_authorization_id')->get();
+        if($prior->isNotEmpty()){
+            if($prior->count()!==count($mapping))throw new OrderException('Histori alokasi tidak lengkap.',409);
+            $out=[];foreach($prior as $p){
+                if((int)$p->actor_id!==(int)$u->id||$p->reason!==$reason)throw new OrderException('Alokasi sudah tercatat.',409);
+                $this->verifiedLines($p);$out[]=$this->project($p);
+            }
+            return ['entries'=>$out,'amount_minor'=>(int)$a->amount_minor,'replayed'=>true,'settlement_verified'=>false];
+        }
+        if($action==='apply'){
+            app(FinanceAuthorizations::class)->verifyApproved($u,$a);
+        }
+        $out=[];
+        foreach($mapping as $id=>$allocation){
+            $amount=array_sum(array_column($allocation,'amount_minor'));
+            $invoice=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('authorization_id',$id)->where('kind','invoice')->lockForUpdate()->first();
+            if(!$invoice||(int)$invoice->supplier_id!==(int)$a->supplier_id)throw new OrderException('Invoice asli tidak cocok.',409);
+            $balance=$this->outstanding($u,$invoice);
+            $slice=clone $a;$slice->amount_minor=$amount;$original=null;
+            if($action==='apply'){
+                try{$lines=ProcurementPostingPolicy::credit((int)$invoice->amount_minor,(int)$invoice->amount_minor-$balance,$amount);}
+                catch(\InvalidArgumentException){throw new OrderException('Alokasi melebihi saldo invoice.',409);}
+            }else{
+                $o=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('authorization_id',$a->id)->where('kind','credit_apply')->where('invoice_authorization_id',$id)->lockForUpdate()->first();
+                if(!$o||(int)$o->amount_minor!==$amount)throw new OrderException('Alokasi awal tidak ditemukan.',409);
+                $original=(int)$o->id;$lines=ProcurementPostingPolicy::reverseCredit($this->verifiedLines($o),$amount);
+            }
+            $out[]=$this->append($u,$slice,$kind,$id,(int)$invoice->receipt_batch_id,$lines,$reason,$original);
+        }
+        return ['entries'=>$out,'amount_minor'=>(int)$a->amount_minor,'replayed'=>false,'settlement_verified'=>false];
     }
 
     private function outstanding(User $u,object $invoice): int
@@ -161,6 +198,14 @@ final class ProcurementAccounts
                 'payment'=>FinanceControlPolicy::pair('supplier_payable','payment_attestation_clearing',$amount),
                 'payment_reverse'=>FinanceControlPolicy::pair('payment_attestation_clearing','supplier_payable',$amount),
                 default=>throw new \InvalidArgumentException('Unknown entry')};
+            if(in_array($r->kind,['credit_apply','credit_reverse'],true)){
+                $auth=DB::table('finance_authorizations')->where('store_id',$r->store_id)->where('id',$r->authorization_id)->where('kind','supplier_credit')->where('state','approved')->first();
+                if(!$auth||(int)$auth->supplier_id!==(int)$r->supplier_id)throw new \InvalidArgumentException('Credit authorization');
+                if($auth->credit_allocations!==null){
+                    $m=app(PartialCreditAllocations::class)->mapping((int)$r->store_id,(array)$auth);
+                    if(array_sum(array_column($m[(int)$r->invoice_authorization_id]??[],'amount_minor'))!==$amount)throw new \InvalidArgumentException('Credit allocation');
+                }elseif((int)$auth->amount_minor!==$amount)throw new \InvalidArgumentException('Credit amount');
+            }
             if($l!==$expected)throw new \InvalidArgumentException('Invalid lines');
             return $l;
         }catch(\InvalidArgumentException|\JsonException){throw new OrderException('Integritas jurnal payable gagal.',409);}
