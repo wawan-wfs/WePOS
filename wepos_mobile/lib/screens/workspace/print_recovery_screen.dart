@@ -1,43 +1,56 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Explicit device-local reconciliation. Never resends an attempt.
+/// Read-only paged history plus explicit acknowledgement. Never sends print bytes.
 class PrintRecoveryScreen extends StatefulWidget {
   const PrintRecoveryScreen({super.key});
   @override State<PrintRecoveryScreen> createState()=>_PrintRecoveryScreenState();
 }
 class _PrintRecoveryScreenState extends State<PrintRecoveryScreen>{
   static const _channel=MethodChannel('wepos/printer');
-  Map<String,dynamic>? _status;
+  List<Map<String,dynamic>> _rows=[];
+  int? _before;
   bool _busy=false;
   String? _error;
   @override void initState(){super.initState();_load();}
-  Future<void> _load()async{
-    if(_busy)return;setState((){_busy=true;_error=null;});
-    try{final s=await _channel.invokeMapMethod<String,dynamic>('printJournalStatus');if(mounted)setState(()=>_status=s);}
-    catch(_){if(mounted)setState((){_status=null;_error='Jurnal printer tidak tersedia pada perangkat ini.';});}
+  Future<void> _load({bool more=false})async{
+    if(_busy||(more&&_before==null))return;
+    setState((){_busy=true;_error=null;});
+    try{
+      final data=await _channel.invokeMapMethod<String,dynamic>('printJournalHistory',{'limit':30,if(more)'before':_before});
+      if(data==null||data['rows'] is! List)throw const FormatException('History unavailable');
+      final rows=(data['rows'] as List).map((r)=>Map<String,dynamic>.from(r as Map)).toList();
+      final cursor=data['next_before'] as int;
+      if(mounted)setState((){_rows=more?[..._rows,...rows]:rows;_before=data['has_more']==true&&cursor>0?cursor:null;});
+    }catch(_){if(mounted)setState(()=>_error='Jurnal printer tidak tersedia pada perangkat ini.');}
     finally{if(mounted)setState(()=>_busy=false);}
   }
-  Future<void> _ack()async{
-    final id=_status?['id'];if(id is! String||_busy)return;
-    final ok=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Periksa hasil fisik terlebih dahulu'),content:const Text('Pastikan hasil cetak secara fisik sebelum membuka blokir. Tindakan ini hanya mengakui hasil yang tidak pasti, bukan bukti cetak dan tidak mengirim ulang struk.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Batal')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Sudah diperiksa'))]));
-    if(ok!=true||!mounted)return;setState(()=>_busy=true);
+  Future<void> _ack(Map<String,dynamic> row)async{
+    final id=row['id'];if(id is! String||_busy)return;
+    final ok=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Periksa struk fisik'),content:const Text('Pengakuan ini hanya membuka blokir percobaan yang telah Anda periksa. Bukan bukti cetak dan tidak mengirim ulang struk.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Batal')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Sudah diperiksa'))]));
+    if(ok!=true||!mounted||_busy)return;setState(()=>_busy=true);
     try{await _channel.invokeMethod<bool>('ackPrintAttempt',{'id':id});}
-    catch(_){if(mounted)setState(()=>_error='Percobaan belum dapat diakui.');}
+    catch(_){if(mounted)setState(()=>_error='Percobaan belum dapat diakui.');return;}
     finally{if(mounted)setState(()=>_busy=false);}
     if(mounted)await _load();
   }
   @override Widget build(BuildContext context){
-    final state=_status?['state']?.toString()??'unknown';
-    return Scaffold(appBar:AppBar(title:const Text('Recovery printer'),actions:[IconButton(onPressed:_busy?null:_load,icon:const Icon(Icons.refresh))]),
-      body:SafeArea(child:ListView(padding:const EdgeInsets.all(20),children:[
-        Text('Jurnal percobaan cetak',style:Theme.of(context).textTheme.headlineSmall),
-        const Text('WePOS by WFS Project · perangkat lokal · tidak menyimpan isi struk'),
-        const SizedBox(height:20),Card(child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Text(state,style:Theme.of(context).textTheme.titleLarge),if(_status?['id']!=null)Text('Attempt: '+_status!['id'].toString()),
-          const Text('Cetak fisik tidak terverifikasi oleh transport.'),if(['uncertain','sent_unverified'].contains(state))FilledButton(onPressed:_busy?null:_ack,child:const Text('Akui setelah pemeriksaan fisik')),
-        ]))),if(_busy)const LinearProgressIndicator(),if(_error!=null)Text(_error!),
-        const Text('Jurnal memblokir percobaan yang tidak pasti setelah aplikasi berhenti. Tidak ada pengiriman ulang otomatis; cetak ulang hanya dari tindakan operator biasa setelah pemeriksaan.'),
+    final theme=Theme.of(context);
+    return Scaffold(appBar:AppBar(title:const Text('Recovery printer'),actions:[IconButton(tooltip:'Muat ulang',onPressed:_busy?null:()=>_load(),icon:const Icon(Icons.refresh))]),
+      body:SafeArea(child:Column(children:[
+        Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('Histori percobaan cetak',style:theme.textTheme.headlineSmall),
+          const Text('WePOS by WFS Project · metadata lokal · tanpa isi struk'),
+          const SizedBox(height:8),const Text('Transport tidak membuktikan cetak fisik. Tidak ada retry otomatis. Jurnal menyimpan hingga 100.000 percobaan tanpa penghapusan otomatis.'),
+          if(_error!=null)Text(_error!,style:TextStyle(color:theme.colorScheme.error)),
+        ])),
+        if(_busy)const LinearProgressIndicator(),
+        Expanded(child:ListView.builder(padding:const EdgeInsets.symmetric(horizontal:16),itemCount:_rows.length+1,itemBuilder:(c,i){
+          if(i==_rows.length)return _before!=null?OutlinedButton(onPressed:_busy?null:()=>_load(more:true),child:const Text('Muat histori sebelumnya')):Padding(padding:const EdgeInsets.all(16),child:Text(_rows.isEmpty?'Belum ada percobaan.':'Akhir histori.'));
+          final r=_rows[i],state=r['state'].toString();final time=DateTime.fromMillisecondsSinceEpoch(r['created_at'] as int).toLocal();
+          return Card(child:ListTile(leading:Icon(state=='uncertain'?Icons.warning_amber:Icons.receipt_long_outlined),title:Text(state),subtitle:Text(time.toString()+'\n'+r['id'].toString()),isThreeLine:true,
+            trailing:['uncertain','sent_unverified'].contains(state)?TextButton(onPressed:_busy?null:()=>_ack(r),child:const Text('Akui')):null));
+        }))
       ])));
   }
 }

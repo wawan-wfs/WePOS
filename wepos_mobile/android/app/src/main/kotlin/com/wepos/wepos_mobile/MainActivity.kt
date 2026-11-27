@@ -64,6 +64,11 @@ class MainActivity : FlutterActivity() {
                     submitPrinter(result, "disconnect") { closePrinter(); true }
                 }
                 "printJournalStatus" -> try { result.success(printJournal.status()) } catch (_: Exception) { result.error("PRINT_JOURNAL", "Jurnal printer tidak tersedia", null) }
+                "printJournalHistory" -> try {
+                    val before=call.argument<Number>("before")?.toLong()
+                    val limit=call.argument<Number>("limit")?.toInt() ?: 30
+                    result.success(printJournal.history(before,limit))
+                } catch (_: Exception) { result.error("PRINT_JOURNAL","Histori printer tidak tersedia",null) }
                 "ackPrintAttempt" -> {
                     val id = call.argument<String>("id")
                     if (id == null || activePrints.isNotEmpty()) result.error("PRINT_JOURNAL", "Masih ada proses cetak aktif", null)
