@@ -15,4 +15,6 @@ check(P::hash($h)!==P::hash(array_replace($h,['warehouse_mapping'=>'[3]'])),'loc
 $e=array_replace($b,['kind'=>'supplier_expense_credit'])+['tax_minor'=>40,'freight_minor'=>60];
 check(P::hash($e)===hash('sha256',json_encode($e)),'invoice adjustment fingerprint');
 check(P::hash($e)!==P::hash(array_replace($e,['tax_minor'=>41,'freight_minor'=>59])),'expense component tamper detected');
+$provider=array_replace($b,['kind'=>'pos_credit_collection'])+['provider_order_ref'=>'Case-sensitive-123'];
+check(P::hash($provider)!==P::hash(array_replace($provider,['provider_order_ref'=>'CASE-SENSITIVE-123'])),'provider case binding');
 echo "$n checks passed\n";

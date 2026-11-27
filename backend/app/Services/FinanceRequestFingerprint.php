@@ -23,6 +23,7 @@ final class FinanceRequestFingerprint
         if($k==='pos_credit_issue'){$p['source_digest']=$r['source_digest'];$p['due_date']=$r['due_date'];}
         if($k==='receivable_opening'&&isset($r['due_date']))$p['due_date']=$r['due_date'];
         foreach(['credit_shift_id','credit_cash_minor'] as $field)if(isset($r[$field]))$p[$field]=(int)$r[$field];
+        if(isset($r['provider_order_ref']))$p['provider_order_ref']=$r['provider_order_ref'];
         return hash('sha256',json_encode($p,JSON_THROW_ON_ERROR));
     }
 }

@@ -23,6 +23,7 @@ final class FinanceEvidenceController extends Controller
             'warehouse_mapping.*.ledger_id'=>['required','integer','min:1','distinct'],'warehouse_mapping.*.warehouse_id'=>['required','integer','min:1'],'warehouse_mapping.*.document_sha256'=>['required','regex:/\A[a-f0-9]{64}\z/'],
             'warehouse_physical'=>['required_if:kind,warehouse_history_open','array','list','min:1','max:100'],'warehouse_physical.*'=>['required','array:warehouse_id,quantity'],'warehouse_physical.*.warehouse_id'=>['required','integer','min:1','distinct'],'warehouse_physical.*.quantity'=>['required','integer','min:1','max:2147483647'],
             'warehouse_default_id'=>['required_if:kind,warehouse_history_open','integer','min:1'],
+            'provider_order_ref'=>['sometimes','string','max:80','regex:/\A[A-Za-z0-9._-]+\z/'],
             'credit_cash_minor'=>['sometimes','integer','min:0','max:999999999999999'],'credit_shift_id'=>['sometimes','integer','min:1'],
             'due_date'=>['required_if:kind,pos_credit_issue','nullable','date_format:Y-m-d'],
             'subject_id'=>['required','integer','min:1'],'variant_key'=>['nullable','integer','min:0'],

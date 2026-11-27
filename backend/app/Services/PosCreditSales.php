@@ -59,6 +59,7 @@ final class PosCreditSales
         if(DB::transactionLevel()<1||(int)$p['variant_key']!==0||(int)$p['amount_minor']<1)throw new OrderException('Scope kredit tidak valid.',409);
         $kind=$p['kind'];$id=(int)$p['subject_id'];$amount=(int)$p['amount_minor'];
         $deposit=(int)($p['credit_cash_minor']??0);
+        if(isset($p['provider_order_ref'])&&($kind!=='pos_credit_collection'||isset($p['credit_shift_id'])))throw new OrderException('Referensi provider tidak valid.',422);
         if($kind!=='pos_credit_issue'&&$deposit!==0)throw new OrderException('Uang muka hanya untuk penerbitan kredit.',422);
         if(DB::table('finance_authorizations')->where('store_id',$u->store_id)->whereIn('kind',['pos_credit_issue','pos_credit_collection','pos_credit_reverse','pos_credit_void'])
             ->whereIn('state',['pending','approved'])->when($except!==null,fn($q)=>$q->where('id','!=',$except))
