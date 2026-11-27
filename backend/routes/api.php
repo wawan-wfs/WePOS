@@ -18,6 +18,7 @@ Route::prefix('v1')->name('mobile.')->group(function () {
         ->middleware('throttle:mobile-login')->name('login');
 
     Route::middleware('auth:mobile')->group(function () {
+        Route::post('journal/reconcile',[\App\Http\Controllers\Mobile\JournalRecoveryController::class,'reconcile'])->middleware('throttle:10,1');
         Route::get('auth/user', [SessionController::class, 'show'])->name('user');
         Route::post('auth/logout', [SessionController::class, 'destroy'])->name('logout');
 
