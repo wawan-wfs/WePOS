@@ -53,6 +53,7 @@ final class PurchasePartialReceipt
         $result=['purchase_id'=>$id,'batch_id'=>$batch,'status'=>$plan['status'],'received_units'=>$plan['received_units'],
             'remaining_units'=>$plan['remaining_units'],'lines'=>$evidence];
         DB::table('purchase_receipt_batches')->where('id',$batch)->update(['evidence'=>json_encode($result,JSON_THROW_ON_ERROR)]);
+        app(InventoryGl::class)->syncBatch($actor,'purchase_receipt_batch',$batch);
         if(!ActivityLogger::log('purchase','partial_received','Penerimaan PO berdasarkan baris',$po,['batch_id'=>$batch],$actor))
             throw new OrderException('Audit gagal.',503);
         return $result;

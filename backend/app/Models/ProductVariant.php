@@ -42,6 +42,8 @@ class ProductVariant extends Model
     protected static function booted(): void
     {
         static::updating(function($v){
+            if($v->isDirty(['product_id','stock_quantity','stock_revision'])&&!$v->warehouseWrite&&\Illuminate\Support\Facades\DB::table('inventory_gl_profiles')->where('product_id',$v->getOriginal('product_id'))->where('variant_key',$v->id)->exists())
+                throw new \App\Services\OrderException('Saldo varian GL harus melalui ledger.',409);
             if($v->isDirty(['product_id','stock_quantity','stock_revision'])&&!$v->warehouseWrite&&Product::withTrashed()->whereKey($v->getOriginal('product_id'))->where('warehouse_tracking',true)->exists())
                 throw new \App\Services\OrderException('Saldo varian lokasi harus melalui ledger.',409);
         });

@@ -156,6 +156,7 @@ final class SupplierReturns
         if(DB::table(self::TABLE)->where('id',$id)->where('store_id',$u->store_id)->where('state','pending')
             ->update(['state'=>'approved','approved_by'=>$u->id,'approved_at'=>now(),'evidence'=>json_encode($result,JSON_THROW_ON_ERROR)])!==1)
             throw new OrderException('Status retur berubah.',409);
+        app(InventoryGl::class)->syncBatch($u,'supplier_return_batch',$id);
         if(!ActivityLogger::log('purchase','supplier_return_dispatched','Retur fisik disetujui',$po,['return_id'=>$id],$u))
             throw new OrderException('Audit gagal.',503);
         return $result;

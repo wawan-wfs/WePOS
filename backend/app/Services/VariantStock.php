@@ -38,6 +38,7 @@ final class VariantStock
         ?string $referenceType=null,?int $referenceId=null,?int $expectedRevision=null,?string $unitCost=null,?int $warehouseId=null,?int $originalWarehouseId=null): StockLedger
     {
         $this->assertTransaction($p,$u);
+        InventoryGl::guardMove($p,$variantId,$type,$referenceType);
         if($warehouseId!==null&&!$p->warehouse_tracking)throw new OrderException('Varian belum dilacak per lokasi.',409);
         if(!self::isVariant($p)||!$p->track_stock||(!self::enabled()&&$type!=='refund'))
             throw new OrderException('Mode stok varian tidak tersedia.',409);

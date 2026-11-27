@@ -464,6 +464,7 @@ class OrderService
             app(StandardCostSnapshots::class)->sale($order);
             app(ActualInventoryCost::class)->sale($order);
             app(AccountingJournal::class)->sale($order,$user);
+            app(InventoryGl::class)->syncOrder($order,$user,'sale');
 
             $kitchenEnabled = (bool) ($order->store->settings['kitchen_display_enabled'] ?? false);
             if ($kitchenEnabled && in_array($order->order_type, ['dine_in', 'takeaway'], true)) {
@@ -533,6 +534,7 @@ class OrderService
             $order->cancel_reason = $reason;
             $order->save();
 
+            if($wasPaid)app(InventoryGl::class)->syncOrder($order,$user,'refund');
             ActivityLogger::log('order', 'cancelled', "Membatalkan order {$order->order_number}", $order, [
                 'reason' => $reason,
                 'was_paid' => $wasPaid,
@@ -587,6 +589,7 @@ class OrderService
             $order->cancel_reason = "Refund: {$reason}";
             $order->save();
 
+            app(InventoryGl::class)->syncOrder($order,$user,'refund');
             ActivityLogger::log('order', 'refunded', "Refund order {$order->order_number}", $order, [
                 'amount' => (float) $order->total,
                 'reason' => $reason,

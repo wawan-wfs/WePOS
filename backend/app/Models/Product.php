@@ -70,6 +70,8 @@ class Product extends Model
 
         static::updating(function($product){
             if(!$product->isDirty(['store_id','stock_mode','track_stock','warehouse_tracking','stock_quantity']))return;
+            if(\App\Services\InventoryGl::enrolled($product)&&($product->isDirty(['store_id','stock_mode','track_stock'])||($product->isDirty('stock_quantity')&&!$product->warehouseWrite)))
+                throw new \App\Services\OrderException('Profil GL aktif; perubahan stok harus melalui ledger.',409);
             $current=static::withTrashed()->whereKey($product->id)->first(['warehouse_tracking']);
             if($current?->warehouse_tracking&&!$product->getOriginal('warehouse_tracking'))throw new \App\Services\OrderException('Profil lokasi berubah. Muat ulang.',409);
             if($product->getOriginal('warehouse_tracking') && ($product->isDirty(['store_id','stock_mode','track_stock','warehouse_tracking'])||($product->isDirty('stock_quantity')&&!$product->warehouseWrite)))
@@ -203,6 +205,7 @@ class Product extends Model
     ): StockLedger {
         if ($this->stock_mode === 'variant') throw new \App\Services\OrderException('Gunakan mutasi stok per varian.',409);
         if($warehouseId!==null&&!$this->warehouse_tracking)throw new \App\Services\OrderException('Produk belum dilacak per lokasi.',409);
+        \App\Services\InventoryGl::guardMove($this,0,$type,$referenceType);
         $before = (int) $this->stock_quantity;
         if($this->warehouse_tracking){
             $locked=static::where('store_id',$this->store_id)->whereKey($this->id)->lockForUpdate()->firstOrFail();

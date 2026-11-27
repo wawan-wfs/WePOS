@@ -92,7 +92,7 @@ final class ActualInventoryCost
         try{$result=InventoryCostReplay::replay($method,$input);}
         catch(\InvalidArgumentException){throw new OrderException('Rantai actual cost tidak dapat direkonsiliasi.',409);}
         if($result['stock']!==(int)$stock)throw new OrderException('Saldo aktual berbeda dari replay biaya.',409);
-        return $result;
+        return $result+['source_rows'=>$input];
     }
     private function moves(Order $o,string $type)
     {
