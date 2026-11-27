@@ -100,17 +100,11 @@ class CategoryController extends Controller
             'is_active' => ['boolean'],
         ]);
 
-        // A category can't be its own parent (or be nested under its own child) and the parent must be ours
-        if (!empty($validated['parent_id'])) {
-            if ((int) $validated['parent_id'] === $category->id) {
-                return back()->withErrors(['parent_id' => 'Kategori tidak bisa menjadi induk dirinya sendiri.']);
-            }
-            $parent = Category::where('store_id', $user->store_id)->find($validated['parent_id']);
-            if (!$parent || $parent->parent_id === $category->id) {
-                return back()->withErrors(['parent_id' => 'Kategori induk tidak valid.']);
-            }
-        }
-
+        try { \Illuminate\Support\Facades\DB::transaction(function()use($request,$category,$validated){
+        $user=\App\Services\MasterDataIntegrity::lock($request->user(),'manage_categories');
+        $category=Category::where('store_id',$user->store_id)->whereKey($category->id)->lockForUpdate()->firstOrFail();
+        \App\Services\MasterDataIntegrity::categoryParent((int)$user->store_id,(int)$category->id,isset($validated['parent_id'])?(int)$validated['parent_id']:null);
+        if(!($validated['is_active']??true))\App\Services\MasterDataIntegrity::categoryArchive($category);
         $category->update([
             'name' => $validated['name'],
             'slug' => $category->name === $validated['name']
@@ -120,6 +114,7 @@ class CategoryController extends Controller
             'parent_id' => $validated['parent_id'] ?? null,
             'is_active' => $validated['is_active'] ?? true,
         ]);
+        },3); }catch(\App\Services\OrderException $e){return back()->withErrors(['parent_id'=>$e->getMessage()]);}
 
         return redirect()->route('categories.index')
             ->with('success', 'Kategori berhasil diupdate.');
@@ -137,7 +132,7 @@ class CategoryController extends Controller
         }
 
         // Check if category has products
-        if ($category->products()->count() > 0) {
+        if ($category->products()->exists() || $category->children()->exists()) {
             return back()->with('error', 'Kategori tidak bisa dihapus karena masih memiliki produk.');
         }
 
@@ -176,7 +171,13 @@ class CategoryController extends Controller
     {
         abort_unless($category->store_id === $request->user()->store_id, 403);
 
-        $category->update(['is_active' => !$category->is_active]);
+        try { $category=\Illuminate\Support\Facades\DB::transaction(function()use($request,$category){
+            $u=\App\Services\MasterDataIntegrity::lock($request->user(),'manage_categories');
+            $c=Category::where('store_id',$u->store_id)->whereKey($category->id)->lockForUpdate()->firstOrFail();
+            if($c->is_active)\App\Services\MasterDataIntegrity::categoryArchive($c);
+            else \App\Services\MasterDataIntegrity::categoryParent((int)$u->store_id,(int)$c->id,$c->parent_id===null?null:(int)$c->parent_id);
+            $c->update(['is_active'=>!$c->is_active]);return $c;
+        },3); }catch(\App\Services\OrderException $e){return back()->with('error',$e->getMessage());}
 
         return back()->with('success', $category->is_active ? "{$category->name} diaktifkan." : "{$category->name} dinonaktifkan.");
     }

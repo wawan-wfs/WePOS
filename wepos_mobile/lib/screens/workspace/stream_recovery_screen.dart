@@ -56,6 +56,6 @@ class _StreamRecoveryScreenState extends State<StreamRecoveryScreen>{
       FilledButton(onPressed:enabled&&_importPath!=null?()=>_run('restore'):null,child:const Text('Autentikasi dan pulihkan atomik')),
       if(_busy)const LinearProgressIndicator(),if(_message!=null)Text(_message!),
       const Text('Rekonsiliasi server dapat memerlukan beberapa menit karena rate limit. Jangan matikan aplikasi atau membuat transaksi baru selama recovery.'),
-    ])))));
+    ]))));
   }
 }

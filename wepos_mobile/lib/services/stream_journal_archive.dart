@@ -155,7 +155,7 @@ class StreamJournalArchive {
         return {'inserted':inserted,'updated':updated,'existing':existing,'pending':pendingCount};
       });
     }finally{
-      key?.fillRange(0,key.length,0);stageKey.fillRange(0,stageKey.length,0);
+      if(key!=null)key.fillRange(0,key.length,0);stageKey.fillRange(0,stageKey.length,0);
       try{await discard(stage?.path);}finally{_running=false;}
     }
   }

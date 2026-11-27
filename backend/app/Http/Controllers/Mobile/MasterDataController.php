@@ -70,9 +70,7 @@ final class MasterDataController
             if($kind==='categories'&&$active&&$m->parent_id!==null&&!Category::where('store_id',$u->store_id)->active()->whereKey($m->parent_id)->exists())
                 throw new OrderException('Aktifkan kategori induk terlebih dahulu.',409);
             if($kind==='customers'){
-                // Keep purchase/loyalty history. Existing active orders must be resolved.
-                if(!$active && \App\Models\Order::where('store_id',$u->store_id)->where('customer_id',$id)->active()->exists())
-                    throw new OrderException('Pelanggan memiliki order aktif.',409);
+                if(!$active)\App\Services\MasterDataIntegrity::customerArchive($u,$m);
                 if($active&&$m->trashed())$m->restore();
                 if(!$active&&!$m->trashed())$m->delete();
             }elseif($kind==='suppliers'){

@@ -106,11 +106,10 @@ class Customer extends Model
      */
     public function redeemPoints(int $points): bool
     {
-        if ($this->loyalty_points < $points) {
-            return false;
-        }
-        $this->decrement('loyalty_points', $points);
-        return true;
+        if($points<=0)return false;
+        $ok=static::whereKey($this->id)->where('store_id',$this->store_id)->where('loyalty_points','>=',$points)->decrement('loyalty_points',$points)===1;
+        if($ok)$this->refresh();
+        return $ok;
     }
 
     /**

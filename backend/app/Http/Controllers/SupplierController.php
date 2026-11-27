@@ -89,7 +89,13 @@ class SupplierController extends Controller
             'status' => ['nullable', 'in:active,inactive'],
         ]);
 
-        $supplier->update(array_filter($validated, fn ($v) => $v !== null));
+        try { \Illuminate\Support\Facades\DB::transaction(function()use($request,$supplier,$validated){
+            $u=\App\Services\MasterDataIntegrity::lock($request->user(),'manage_inventory');
+            $s=Supplier::where('store_id',$u->store_id)->whereKey($supplier->id)->lockForUpdate()->firstOrFail();
+            if(($validated['status']??null)==='inactive'&&$s->purchaseOrders()->whereIn('status',['pending','ordered','partial'])->exists())throw new \App\Services\OrderException('Supplier memiliki PO berjalan.',409);
+            $s->update(array_filter($validated,fn($v)=>$v!==null));
+            if(!\App\Services\ActivityLogger::log('master_data','updated','Supplier diperbarui',$s,[],$u))throw new \App\Services\OrderException('Audit gagal.',503);
+        },3); }catch(\App\Services\OrderException $e){return back()->with('error',$e->getMessage());}
 
         return back()->with('success', 'Supplier berhasil diperbarui.');
     }
