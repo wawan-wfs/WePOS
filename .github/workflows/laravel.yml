@@ -98,6 +98,7 @@ jobs:
         php scripts/check-inventory-cost-replay.php
         php scripts/check-procurement-posting.php
         php scripts/check-variant-option-policy.php
+        php scripts/check-finance-control-policy.php
         python3 -W error::ResourceWarning scripts/check-recovery-history-sql.py
         python3 -W error::ResourceWarning scripts/check-warehouse-queries.py
         python3 -W error::ResourceWarning scripts/test-verify-backup.py

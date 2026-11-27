@@ -16,8 +16,11 @@ final class FinanceEvidenceController extends Controller
     public function draft(Request $request,FinanceAuthorizations $service)
     {
         abort_unless(FinanceAuthorizations::canDraft($request->user()),403);
-        $data=$request->validate(['request_key'=>['required','uuid'],'kind'=>['required','in:standard_cost,supplier_credit,supplier_invoice'],
+        $data=$request->validate(['request_key'=>['required','uuid'],'kind'=>['required','in:standard_cost,supplier_credit,supplier_invoice,supplier_payment'],
             'subject_id'=>['required','integer','min:1'],'variant_key'=>['nullable','integer','min:0'],
+            'invoice_lines'=>['sometimes','array','list','min:1','max:100'],'invoice_lines.*'=>['required','array:ledger_id,quantity,unit_minor'],
+            'invoice_lines.*.ledger_id'=>['required','integer','min:1','distinct'],'invoice_lines.*.quantity'=>['required','integer','min:1','max:2147483647'],
+            'invoice_lines.*.unit_minor'=>['required','integer','min:0','max:999999999999999'],
             'amount'=>['required','string','max:16'],'document_ref'=>['required','string','max:80'],
             'document_sha256'=>['required','regex:/\A[a-fA-F0-9]{64}\z/'],'reason'=>['required','string','max:255']]);
         return $this->respond(fn()=>$service->draft($request->user(),$data));
@@ -33,6 +36,17 @@ final class FinanceEvidenceController extends Controller
         abort_unless(FinanceAuthorizations::canDraft($request->user())&&$request->user()->hasRole('owner'),403);
         $data=$request->validate(['action'=>['required','in:apply,reverse'],'reason'=>['required','string','max:255'],'confirm'=>['required','accepted']]);
         return $this->respond(fn()=>$service->credit($request->user(),$id,$data['action'],$data['reason']));
+    }
+    public function receipt(Request $request,int $id,\App\Services\ReceiptEvidence $service)
+    {
+        abort_unless(FinanceAuthorizations::canDraft($request->user()),403);
+        return $this->respond(fn()=>$service->batch((int)$request->user()->store_id,$id));
+    }
+    public function reversePayment(Request $request,int $id,\App\Services\ProcurementAccounts $service)
+    {
+        abort_unless(FinanceAuthorizations::canDraft($request->user())&&$request->user()->hasRole('owner'),403);
+        $data=$request->validate(['reason'=>['required','string','max:255'],'confirm'=>['required','accepted']]);
+        return $this->respond(fn()=>$service->reversePayment($request->user(),$id,$data['reason']));
     }
     private function respond(callable $fn)
     {
