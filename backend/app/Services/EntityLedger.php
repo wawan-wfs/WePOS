@@ -25,9 +25,9 @@ final class EntityLedger
     {
         if(DB::transactionLevel()<1||(int)$p['variant_key']!==0)throw new OrderException('Scope jurnal entitas tidak valid.',409);
         $kind=$p['kind'];$id=(int)$p['subject_id'];$amount=(int)$p['amount_minor'];
-        if(DB::table('finance_authorizations')->where('store_id',$u->store_id)->whereIn('kind',['entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse'])
+        if(DB::table('finance_authorizations')->where('store_id',$u->store_id)->whereIn('kind',['entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse','provider_payout','provider_payout_rev'])
             ->whereIn('state',['pending','approved'])->when($except!==null,fn($q)=>$q->where('id','!=',$except))
-            ->where(fn($q)=>$q->where('document_ref',$p['document_ref'])->orWhere(fn($x)=>$x->where('kind',$kind)->where('subject_id',$id)))->exists())
+            ->where(fn($q)=>$q->where('document_ref',$p['document_ref'])->orWhere(fn($x)=>$x->whereIn('kind',['provider_payout','provider_payout_rev'])->where('document_sha256',$p['document_sha256']))->orWhere(fn($x)=>$x->where('kind',$kind)->where('subject_id',$id)))->exists())
             throw new OrderException('Dokumen atau sumber jurnal sudah dipakai.',409);
         try{
             if($kind==='entity_opening'){
@@ -43,6 +43,8 @@ final class EntityLedger
             }
             if(!in_array($kind,['ap_bank_match','ar_bank_match'],true)||!self::opened((int)$u->store_id))throw new OrderException('Pembukaan entitas wajib sebelum matching bank.',409);
             $r=$this->source($u,$kind,$id);
+            $opened=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('kind','entity_opening')->first();
+            if(!$opened||$r->created_at<=$opened->created_at)throw new OrderException('Sumber bank harus setelah pembukaan entitas.',409);
             return EntityLedgerPolicy::bank($kind,$amount,(int)$r->amount_minor);
         }catch(\InvalidArgumentException|\JsonException){throw new OrderException('Nilai atau baris jurnal tidak valid.',409);}
     }

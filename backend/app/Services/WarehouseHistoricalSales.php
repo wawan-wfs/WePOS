@@ -86,6 +86,15 @@ final class WarehouseHistoricalSales
         FinanceAuthorizations::assertFingerprint($a);
         $r=$a->kind==='warehouse_history_v2'?app(WarehouseHistoricalTransactions::class)->replay($p,(array)$a,(int)$o->stock,(int)$e->last_ledger_id):$this->replay($p,(array)$a,(int)$o->stock,(int)$e->last_ledger_id);
         if(!hash_equals($e->digest,$r['digest'])||$r['last_ledger_id']!==(int)$e->last_ledger_id)throw new OrderException('Digest histori lokasi berbeda.',409);
+        $expected=$a->kind==='warehouse_history_v2'?$r['allocation']:[0=>$r['allocation']];
+        try{$cells=json_decode($o->allocation,true,512,JSON_THROW_ON_ERROR);}catch(\JsonException){throw new OrderException('Alokasi pembukaan rusak.',409);}
+        if(!is_array($cells)||!array_is_list($cells)||count($cells)>100)throw new OrderException('Alokasi pembukaan invalid.',409);
+        $actual=[];foreach($cells as $cell){$v=(int)($cell['variant_id']??0);$w=(int)($cell['warehouse_id']??0);$q=(int)($cell['quantity']??0);
+            if($w<1||$q<1||isset($actual[$v][$w]))throw new OrderException('Alokasi pembukaan invalid.',409);
+            $actual[$v][$w]=$q;
+        }
+        ksort($actual,SORT_NUMERIC);foreach($actual as &$locations)ksort($locations,SORT_NUMERIC);unset($locations);
+        if($actual!==$expected)throw new OrderException('Alokasi pembukaan berbeda dari replay sumber.',409);
         return $r;
     }
     public function originalLocation(Product $p,int $order,int $quantity,int $variant=0): int

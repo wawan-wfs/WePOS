@@ -27,7 +27,7 @@ class StreamJournalArchive {
   static Future<void> discard(String? path)async{
     if(path==null)return;
     final root=await getTemporaryDirectory();final f=File(path);
-    if(f.parent.path==root.path&&RegExp(r'^wepos-wa3-[A-Za-z0-9-]+\.wa3$').hasMatch(f.uri.pathSegments.last)){
+    if(await f.parent.resolveSymbolicLinks()==await root.resolveSymbolicLinks()&&RegExp(r'^wepos-wa3-[A-Za-z0-9-]+\.wa3$').hasMatch(f.uri.pathSegments.last)){
       if(await f.exists())await f.delete();
     }
   }
