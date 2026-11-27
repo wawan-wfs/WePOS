@@ -83,6 +83,7 @@ final class WarehouseHistoricalSales
         if(!$a||!$o||(int)$a->subject_id!==(int)$p->id||(int)$o->last_ledger_id!==(int)$e->last_ledger_id||
             (int)$o->default_warehouse_id!==(int)$a->warehouse_default_id||$a->source_digest!==$e->digest||$o->history_digest!==$e->digest)
             throw new OrderException('Bukti lokasi historis berubah.',409);
+        FinanceAuthorizations::assertFingerprint($a);
         $r=$this->replay($p,(array)$a,(int)$o->stock,(int)$e->last_ledger_id);
         if(!hash_equals($e->digest,$r['digest'])||$r['last_ledger_id']!==(int)$e->last_ledger_id)throw new OrderException('Digest histori lokasi berbeda.',409);
         return $r;

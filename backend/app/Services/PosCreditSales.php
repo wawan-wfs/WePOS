@@ -149,6 +149,7 @@ final class PosCreditSales
             if(!$a||!$auth||$auth->kind!==$kind||(int)$auth->decided_by!==(int)$r->actor_id||(int)$auth->amount_minor!==(int)$r->amount_minor||
                 (int)$auth->subject_id!==($r->kind==='collection_reverse'?(int)$r->reverses_id:(int)$a->order_id)||!hash_equals($r->digest,$this->digest((array)$r)))
                 throw new \InvalidArgumentException('Authorization');
+            FinanceAuthorizations::assertFingerprint($auth);
             $o=$this->order($a);$amount=(int)$r->amount_minor;$total=(int)$a->amount_minor;
             $deposit=(int)$a->deposit_minor;
             $issue=PosCreditPolicy::issue($total+$deposit,AccountingPolicy::minor($o->tax_amount),AccountingPolicy::minor($o->service_charge),$deposit);

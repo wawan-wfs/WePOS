@@ -32,6 +32,7 @@ final class RestoreSnapshotGuard
         self::verifyOrderRoutes($current,$candidate);
         self::verifyFinanceEvidence($current,$candidate);
         self::verifyCreditOrders($current,$candidate);
+        self::verifyCreditCashLogs($current,$candidate);
         self::verifyVariantModifierPolicy($current,$candidate);
         self::verifyVariantOptionPolicy($current,$candidate);
 
@@ -221,6 +222,18 @@ final class RestoreSnapshotGuard
             if(!$lookup)throw new RuntimeException('Snapshot kehilangan kebijakan modifier varian.');
             $lookup->execute([$row['id']]);$saved=$lookup->fetch(PDO::FETCH_ASSOC);$lookup->closeCursor();
             if($row!==$saved)throw new RuntimeException('Kebijakan modifier varian berbeda.');
+        }
+        $rows->closeCursor();
+    }
+
+    private static function verifyCreditCashLogs(PDO $current,PDO $candidate): void
+    {
+        if(!$current->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pos_credit_cash_movements'")->fetchColumn())return;
+        $rows=$current->query('SELECT l.* FROM cash_drawer_logs l JOIN pos_credit_cash_movements m ON m.cash_log_id=l.id');
+        $lookup=$candidate->prepare('SELECT * FROM cash_drawer_logs WHERE id=?');
+        while($row=$rows->fetch(PDO::FETCH_ASSOC)){
+            $lookup->execute([$row['id']]);$saved=$lookup->fetch(PDO::FETCH_ASSOC);$lookup->closeCursor();
+            if($row!==$saved)throw new RuntimeException('Bukti drawer kredit berbeda.');
         }
         $rows->closeCursor();
     }

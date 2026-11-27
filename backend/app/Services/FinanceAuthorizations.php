@@ -78,9 +78,9 @@ final class FinanceAuthorizations
                 if(isset($input['credit_shift_id']))$payload['credit_shift_id']=(int)$input['credit_shift_id'];
                 if(isset($input['credit_cash_minor']))$payload['credit_cash_minor']=(int)$input['credit_cash_minor'];
             }
-            $hash=hash('sha256',json_encode($payload,JSON_THROW_ON_ERROR));
+            $hash=FinanceRequestFingerprint::hash($payload);
             $old=DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('requested_by',$u->id)->where('request_key',$key)->first();
-            if($old){if(!hash_equals($old->request_hash,$hash))throw new OrderException('Kunci dokumen sudah dipakai.',409);return $this->project($old);}
+            if($old){self::assertFingerprint($old);if(!hash_equals($old->request_hash,$hash))throw new OrderException('Kunci dokumen sudah dipakai.',409);return $this->project($old);}
             $supplier=$this->validate($u,$payload+['requested_by'=>$u->id]);
             $id=DB::table('finance_authorizations')->insertGetId($payload+['store_id'=>$u->store_id,'supplier_id'=>$supplier,
                 'requested_by'=>$u->id,'state'=>'pending','request_key'=>$key,'request_hash'=>$hash,'created_at'=>now()]);
@@ -94,6 +94,7 @@ final class FinanceAuthorizations
         return DB::transaction(function()use($u,$id,$decision,$reason){
             $u=$this->lock($u);$r=DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('id',$id)->lockForUpdate()->first();
             if(!$r)throw new OrderException('Dokumen tidak ditemukan.',404);
+            self::assertFingerprint($r);
             $own=(int)$r->requested_by===(int)$u->id;
             $state=match($decision){'approve'=>'approved','reject'=>'rejected','cancel'=>'cancelled',default=>throw new OrderException('Keputusan tidak valid.',422)};
             if(trim($reason)===''||($decision==='cancel'?!$own:($own||!$u->hasRole('owner'))))throw new OrderException('Keputusan memerlukan operator berwenang berbeda.',403);
@@ -204,8 +205,14 @@ final class FinanceAuthorizations
         return (int)$r->supplier_id;
     }
 
+    public static function assertFingerprint(object $r): void
+    {
+        if(!is_string($r->request_hash)||!hash_equals($r->request_hash,FinanceRequestFingerprint::hash((array)$r)))
+            throw new OrderException('Fingerprint dokumen tidak cocok.',409);
+    }
     public function verifyApproved(User $u,object $r): void
     {
+        self::assertFingerprint($r);
         if(DB::transactionLevel()<1||$r->state!=='approved'||(int)$r->store_id!==(int)$u->store_id||
             $this->validate($u,(array)$r,(int)$r->id)!=(int)$r->supplier_id)throw new OrderException('Bukti persetujuan berubah.',409);
     }

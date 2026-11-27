@@ -32,6 +32,7 @@ final class PartialCreditAllocations
                 $entry=DB::table('supplier_payable_entries')->where('store_id',$store)->where('authorization_id',$id)->where('kind','invoice')->first();
                 if(!$inv||!$entry||(int)$inv->subject_id!==$receipt['batch_id']||(int)$entry->receipt_batch_id!==$receipt['batch_id']||
                     (int)$inv->supplier_id!==$receipt['supplier_id']||(int)$entry->supplier_id!==$receipt['supplier_id']||(int)$entry->amount_minor!==(int)$inv->amount_minor)throw new \InvalidArgumentException('Invoice scope');
+                FinanceAuthorizations::assertFingerprint($inv);
                 $m=PartialInvoicePolicy::match($receipt['lines'],[],json_decode($inv->invoice_lines,true,512,JSON_THROW_ON_ERROR),(int)$inv->tax_minor,(int)$inv->freight_minor,(int)$inv->amount_minor);
                 $invoices[$id]=array_column($m['lines'],null,'ledger_id');
             }

@@ -22,6 +22,7 @@ final class InvoiceExpenseCredits
         if(!$a||(int)$a->amount_minor!==(int)$r->amount_minor||(int)$a->supplier_id!==(int)$r->supplier_id||(int)$a->decided_by!==(int)$r->actor_id||
             (int)$a->subject_id!==($r->kind==='expense_credit'?(int)$r->invoice_authorization_id:(int)$r->reverses_id))
             throw new \InvalidArgumentException('Expense authorization');
+        FinanceAuthorizations::assertFingerprint($a);
         return $a;
     }
     public function verifiedPosting(object $r): array
