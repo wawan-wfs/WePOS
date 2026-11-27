@@ -8,6 +8,7 @@ import io.flutter.plugin.common.StandardMethodCodec
 import java.security.KeyStore
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 
 /** Key remains in Android Keystore, separate from login/token storage. Never reset on failure. */
 object JournalKeyChannel {
@@ -36,6 +37,16 @@ object JournalKeyChannel {
                         val data = call.argument<ByteArray>("data") ?: throw IllegalArgumentException()
                         val k = key(false)
                         result.success(if (call.method == "seal") JournalAead.seal(k, aad, data) else JournalAead.open(k, aad, data))
+                    }
+                    "portableSeal", "portableOpen" -> {
+                        val raw = call.argument<ByteArray>("key") ?: throw IllegalArgumentException()
+                        try {
+                            if (raw.size != 32) throw IllegalArgumentException()
+                            val data = call.argument<ByteArray>("data") ?: throw IllegalArgumentException()
+                            val aad = "wepos-portable-pending-v1".toByteArray(Charsets.UTF_8)
+                            val k = SecretKeySpec(raw, "AES")
+                            result.success(if (call.method == "portableSeal") JournalAead.seal(k, aad, data) else JournalAead.open(k, aad, data))
+                        } finally { raw.fill(0) }
                     }
                     else -> result.notImplemented()
                 }

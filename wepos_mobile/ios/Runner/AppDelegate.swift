@@ -48,6 +48,23 @@ private enum JournalKeyBridge {
           _ = try key(create: args["create"] as? Bool == true)
           DispatchQueue.main.async { result(true) }; return
         }
+        if call.method == "portableSeal" || call.method == "portableOpen" {
+          guard let raw = args["key"] as? FlutterStandardTypedData, raw.data.count == 32,
+            let input = args["data"] as? FlutterStandardTypedData, !input.data.isEmpty,
+            input.data.count <= (call.method == "portableSeal" ? 262144 : 262172) else { throw Failure.unavailable }
+          let k = SymmetricKey(data: raw.data)
+          let aad = Data("wepos-portable-pending-v1".utf8)
+          let output: Data
+          if call.method == "portableSeal" {
+            let box = try AES.GCM.seal(input.data, using: k, authenticating: aad)
+            guard let combined = box.combined else { throw Failure.unavailable }
+            output = combined
+          } else {
+            guard input.data.count >= 29 else { throw Failure.unavailable }
+            output = try AES.GCM.open(AES.GCM.SealedBox(combined: input.data), using: k, authenticating: aad)
+          }
+          DispatchQueue.main.async { result(FlutterStandardTypedData(bytes: output)) }; return
+        }
         guard call.method == "seal" || call.method == "open" else {
           DispatchQueue.main.async { result(FlutterMethodNotImplemented) }; return
         }
