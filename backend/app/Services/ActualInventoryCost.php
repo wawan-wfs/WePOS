@@ -64,14 +64,14 @@ final class ActualInventoryCost
             }elseif($m->reference_type==='order'&&in_array($m->type,['sale','refund'],true)){
                 $orders[$ref]??=Order::withTrashed()->where('store_id',$p->store_id)->whereKey($ref)->first();
                 $o=$orders[$ref];
-                if(!$o||!in_array($o->payment_status,['paid','refunded'],true)||
+                if(!$o||(!in_array($o->payment_status,['paid','refunded'],true)&&!($o->credit_state!==null&&DB::table('pos_credit_accounts')->where('store_id',$o->store_id)->where('order_id',$o->id)->exists()))||
                     (int)$o->items()->where('product_id',$p->id)->when($variant,fn($q)=>$q->where('variant_id',$variant))->sum('quantity')!==abs((int)$m->quantity))
                     throw new OrderException('Bukti order actual cost tidak cocok.',409);
                 if($m->type==='sale'){
                     if(isset($saleByOrder[$ref]))throw new OrderException('Mutasi penjualan ganda.',409);
                     $saleByOrder[$ref]=(int)$m->id;$r+=['kind'=>'sale'];
                 }else{
-                    if(!isset($saleByOrder[$ref])||$o->payment_status!=='refunded'||!DB::table('refunds')->where('order_id',$ref)->where('status','approved')->exists())
+                    if(!isset($saleByOrder[$ref])||!(($o->payment_status==='refunded'&&DB::table('refunds')->where('order_id',$ref)->where('status','approved')->exists())||($o->credit_state==='void'&&DB::table('pos_credit_accounts as a')->join('pos_credit_entries as e','e.account_id','=','a.id')->where('a.store_id',$o->store_id)->where('a.order_id',$ref)->where('e.kind','void')->exists())))
                         throw new OrderException('Bukti refund historis tidak cocok.',409);
                     $r+=['kind'=>'refund','source_id'=>$saleByOrder[$ref]];
                 }

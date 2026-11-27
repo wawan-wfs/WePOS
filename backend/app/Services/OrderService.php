@@ -386,6 +386,7 @@ class OrderService
                 throw new OrderException('Shift asal order tidak aktif. Hubungi supervisor.', 409);
             }
 
+            if($order->credit_state!==null)throw new OrderException('Gunakan lifecycle piutang POS.',409);
             if ($order->payment_status === 'paid') {
                 throw new OrderException('Order sudah dibayar.');
             }
@@ -502,6 +503,7 @@ class OrderService
                 throw new OrderException('Order yang sudah selesai tidak bisa dibatalkan. Gunakan fitur refund.');
             }
 
+            if($order->credit_state!==null)throw new OrderException('Gunakan pembatalan kredit yang disetujui.',409);
             $wasPaid = $order->payment_status === 'paid';
             if ($wasPaid && !$user->can('void_order')) {
                 throw new OrderException('Anda tidak memiliki izin untuk membatalkan order yang sudah dibayar.', 403);
@@ -552,6 +554,7 @@ class OrderService
         return DB::transaction(function () use ($order, $user, $reason) {
             $order = Order::where('store_id',$user->store_id)->lockForUpdate()->findOrFail($order->id);
 
+            if($order->credit_state!==null)throw new OrderException('Gunakan pembatalan kredit yang disetujui.',409);
             if ($order->payment_status !== 'paid') {
                 throw new OrderException('Hanya order yang sudah dibayar yang bisa direfund.');
             }
@@ -600,6 +603,34 @@ class OrderService
     }
 
     /* ------------------------------------------------------------------ */
+
+    public function issueCredit(Order $o,User $u): void
+    {
+        if(DB::transactionLevel()<1||$o->credit_state!==null||$o->status!=='pending'||$o->payment_status!=='unpaid'||
+            (int)$o->store_id!==(int)$u->store_id||!DB::table('pos_credit_accounts')->where('store_id',$u->store_id)->where('order_id',$o->id)->exists())
+            throw new OrderException('Scope penerbitan kredit tidak valid.',409);
+        $this->validateRoute((int)$o->store_id,$o->warehouse_id,true);
+        $o->load('items.product');
+        if($o->items->contains(fn($i)=>!$i->product))throw new OrderException('Produk order sudah tidak tersedia.',409);
+        $this->assertStock($o->items->map(fn($i)=>['product'=>$i->product,'quantity'=>$i->quantity,'variant_id'=>$i->variant_id])->all(),lock:true,warehouseId:$o->warehouse_id);
+        DB::table('orders')->where('id',$o->id)->update(['credit_state'=>'open','status'=>'completed','completed_at'=>now(),'updated_at'=>now()]);
+        $o->refresh();$o->load('items.product');
+        $this->deductStock($o,$u);app(StandardCostSnapshots::class)->sale($o);app(ActualInventoryCost::class)->sale($o);
+        app(InventoryGl::class)->syncOrder($o,$u,'sale');
+        // No tender, drawer cash, fake refund or loyalty increment.
+    }
+
+    public function voidCredit(Order $o,User $u,string $reason): void
+    {
+        if(DB::transactionLevel()<1||$o->credit_state!=='open'||$o->status!=='completed'||(int)$o->store_id!==(int)$u->store_id||
+            !DB::table('pos_credit_accounts as a')->join('pos_credit_entries as e','e.account_id','=','a.id')->where('a.store_id',$u->store_id)
+                ->where('a.order_id',$o->id)->where('e.kind','void')->exists())throw new OrderException('Scope pembatalan kredit tidak valid.',409);
+        DB::table('orders')->where('id',$o->id)->update(['credit_state'=>'void','status'=>'cancelled','cancelled_at'=>now(),'cancel_reason'=>$reason,'updated_at'=>now()]);
+        $o->refresh();$this->restoreStock($o,$u,'Void kredit');
+        app(StandardCostSnapshots::class)->reversal($o);app(ActualInventoryCost::class)->reversal($o);
+        if($o->discount_id)Discount::where('store_id',$o->store_id)->whereKey($o->discount_id)->where('usage_count','>',0)->decrement('usage_count');
+        app(InventoryGl::class)->syncOrder($o,$u,'refund');
+    }
 
     public function validateRoute(int $storeId,?int $warehouseId,bool $lock=false): void
     {

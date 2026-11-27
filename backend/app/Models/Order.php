@@ -54,6 +54,7 @@ class Order extends Model
     protected static function booted(): void
     {
         static::updating(function(self $order){
+            if($order->isDirty('credit_state')||($order->isDirty(['status','payment_status','total','customer_id','paid_amount','change_amount'])&&self::withTrashed()->whereKey($order->id)->whereNotNull('credit_state')->exists()))throw new \App\Services\OrderException('Gunakan lifecycle kredit POS.',409);
             if($order->isDirty('warehouse_id'))throw new \App\Services\OrderException('Lokasi order tidak dapat diubah.',409);
         });
     }
@@ -153,6 +154,7 @@ class Order extends Model
      */
     public function getPaymentStatusLabelAttribute(): string
     {
+        if($this->credit_state!==null)return match($this->credit_state){'open'=>'Piutang terbuka','partial'=>'Piutang sebagian','settled'=>'Piutang dilunasi (bukti eksternal)','void'=>'Kredit dibatalkan',default=>'Kredit perlu rekonsiliasi'};
         return match ($this->payment_status) {
             'unpaid' => 'Belum Bayar',
             'partial' => 'Bayar Sebagian',

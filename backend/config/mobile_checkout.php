@@ -16,6 +16,8 @@ return [
     'accounting_journal_enabled' => env('WEPOS_ACCOUNTING_JOURNAL_ENABLED', false),
     'entity_gl_enabled'=>env('WEPOS_ENTITY_GL_ENABLED',false),
     'bank_document_matching_enabled'=>env('WEPOS_BANK_DOCUMENT_MATCHING_ENABLED',false),
+    'pos_credit_enabled'=>env('WEPOS_POS_CREDIT_ENABLED',false),
+    'pos_credit_limit_minor'=>env('WEPOS_POS_CREDIT_LIMIT_MINOR',0),
     'receivable_gl_enabled'=>env('WEPOS_RECEIVABLE_GL_ENABLED',false),
     'inventory_gl_enabled'=>env('WEPOS_INVENTORY_GL_ENABLED',false),
     'actual_cost_enabled'=>env('WEPOS_ACTUAL_COST_ENABLED',false),
