@@ -19,6 +19,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
   late bool _sales;
   bool _busy = false;
   bool _reconcile = false;
+  bool _credit=false;
+  Map<String,dynamic>? _creditData;
   String _period = 'today', _status = 'all';
   int _page = 1;
   Map<String, dynamic>? _data;
@@ -35,13 +37,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
 
   Future<void> _load() async {
     if (_busy) return;
-    setState(() { _busy = true; _error = null; _data = null; });
+    setState(() { _busy = true; _error = null; _data = null; _creditData=null; });
     try {
       final response = await widget.api.checkoutRequest('GET',
-        _sales ? (_reconcile ? '/insights/reconciliation' : '/insights/dashboard') : '/insights/inventory',
+        _sales ? (_credit?'/insights/credit-aging':(_reconcile ? '/insights/reconciliation' : '/insights/dashboard')) : '/insights/inventory',
         origin: _origin, epoch: _epoch, queryParams: _sales
           ? {'period': _period} : {'status': _status, 'page': _page});
-      if (mounted && widget.api.sessionEpoch == _epoch && widget.api.origin == _origin) setState(() => _data = Map<String, dynamic>.from(response.data as Map));
+      if (mounted && widget.api.sessionEpoch == _epoch && widget.api.origin == _origin) setState(() {final result=Map<String,dynamic>.from(response.data as Map);if(_sales&&_credit){if(result['scope']!='pos_credit_orders_only')throw const FormatException('Credit scope');_creditData=result;}else{_data=result;}});
     } on DioException catch (e) {
       if (mounted) setState(() => _error = e.response?.statusCode == 403
         ? 'Akses laporan tidak diizinkan.' : 'Data terbaru belum tersedia. Coba lagi.');
@@ -92,10 +94,11 @@ class _InsightsScreenState extends State<InsightsScreen> {
               setState(() { _sales = values.first; _page = 1; }); _load();
             },
           ),
-        if(_sales) SwitchListTile(value:_reconcile,title:const Text('Rekonsiliasi payment ledger'),
+        if(_sales) SwitchListTile(value:_credit,title:const Text('Piutang penjualan POS'),subtitle:const Text('Saldo berdasarkan replay jurnal; bukan kas shift'),onChanged:_busy?null:(v){setState(()=>_credit=v);_load();}),
+        if(_sales&&!_credit) SwitchListTile(value:_reconcile,title:const Text('Rekonsiliasi payment ledger'),
           onChanged:_busy?null:(v){setState(()=>_reconcile=v);_load();}),
         const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
+        if(!_sales||!_credit)DropdownButtonFormField<String>(
           key: ValueKey(_sales), initialValue: _sales ? _period : _status,
           decoration: InputDecoration(labelText: _sales ? 'Periode' : 'Kondisi stok',
             border: const OutlineInputBorder()),
@@ -110,6 +113,11 @@ class _InsightsScreenState extends State<InsightsScreen> {
         if (_busy) const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: LinearProgressIndicator()),
         if (_error != null) ListTile(title: Text(_error!), leading: const Icon(Icons.info_outline),
           trailing: TextButton(onPressed: _load, child: const Text('Ulangi'))),
+        if(_creditData!=null)...[
+          _metric('Outstanding POS',_money((_creditData!['total_minor'] as num)/100),Icons.account_balance_wallet_outlined),
+          Text('Per '+_creditData!['as_of'].toString()),
+          for(final r in _creditData!['data'] as List)Card(child:ListTile(title:Text('Order #'+r['order_id'].toString()+' · '+r['state'].toString()),subtitle:Text('Jatuh tempo '+r['due_date'].toString()+' · '+r['bucket'].toString()),trailing:Text(_money((r['outstanding_minor'] as num)/100)))),
+        ],
         if (data != null) ...[
           const SizedBox(height: 12),
           Text('Diperbarui: '+(DateTime.tryParse(data['as_of'].toString())?.toLocal().toString() ?? '—'),

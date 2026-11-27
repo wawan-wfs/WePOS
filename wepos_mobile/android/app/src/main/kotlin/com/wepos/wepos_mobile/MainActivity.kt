@@ -5,6 +5,9 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.content.pm.PackageManager
+import android.content.Intent
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import android.os.Build
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -32,10 +35,13 @@ class MainActivity : FlutterActivity() {
     @Volatile private var printerStatus = "disconnected"
     private val printerQueue = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(4))
     private val watchdog = Executors.newSingleThreadScheduledExecutor()
+    private val activePrints = ConcurrentHashMap.newKeySet<String>()
+    private val archiveFiles by lazy { ArchiveFileBridge(this) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         JournalKeyChannel.register(flutterEngine.dartExecutor.binaryMessenger)
+        archiveFiles.register(flutterEngine.dartExecutor.binaryMessenger)
         
         bluetoothAdapter = BluetoothAdapter.getDefaultAdapter()
         
@@ -136,14 +142,14 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Serialize transport writes; any timeout is uncertain, never auto-resend. */
-    private fun submitPrinter(result: MethodChannel.Result, operation: String, task: () -> Boolean) {
+    private fun submitPrinter(result: MethodChannel.Result, operation: String, done: () -> Unit = {}, task: (AtomicBoolean) -> Boolean) {
         try {
             printerQueue.execute {
                 val completed = AtomicBoolean(false)
                 val timeout = try {
                     watchdog.schedule({
-                        val timedOutSocket = bluetoothSocket
                         if (completed.compareAndSet(false, true)) {
+                            val timedOutSocket = bluetoothSocket
                             printerStatus = "uncertain"
                             try { timedOutSocket?.close() } catch (_: Exception) {}
                             runOnUiThread { result.error("TRANSPORT_TIMEOUT", "Hasil transport tidak pasti. Periksa printer sebelum mengulang.", null) }
@@ -151,10 +157,10 @@ class MainActivity : FlutterActivity() {
                     }, 15, TimeUnit.SECONDS)
                 } catch (_: RejectedExecutionException) {
                     runOnUiThread { result.error("PRINTER_CLOSED", "Printer transport closed", null) }
-                    return@execute
+                    done(); return@execute
                 }
                 try {
-                    val sent = task()
+                    val sent = task(completed)
                     if (completed.compareAndSet(false, true)) {
                         printerStatus = when (operation) {
                             "print" -> "sent_unverified"
@@ -173,11 +179,11 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.error("TRANSPORT_ERROR", "Operasi printer gagal atau belum terkonfirmasi. Tidak ada retry otomatis.", null) }
                     }
                 } finally {
-                    timeout.cancel(false)
+                    timeout.cancel(false); done()
                 }
             }
         } catch (_: RejectedExecutionException) {
-            result.error("PRINTER_BUSY", "Antrean printer penuh atau telah ditutup", null)
+            done(); result.error("PRINTER_BUSY", "Antrean printer penuh atau telah ditutup", null)
         }
     }
 
@@ -185,13 +191,15 @@ class MainActivity : FlutterActivity() {
         if (bluetoothAdapter == null || !hasBluetoothPermissions() || !BluetoothAdapter.checkBluetoothAddress(address)) {
             result.error("PRINTER_UNAVAILABLE", "Bluetooth, izin atau alamat tidak valid", null); return
         }
-        submitPrinter(result, "connect") {
+        submitPrinter(result, "connect") { completed ->
+            if (completed.get()) throw IOException("Connection timed out")
             closePrinter()
             val adapter = bluetoothAdapter ?: throw IOException("Bluetooth unavailable")
             val device = adapter.getRemoteDevice(address)
             if (device.bondState != BluetoothDevice.BOND_BONDED) throw IOException("Device not paired")
             val socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
             bluetoothSocket = socket
+            if (completed.get()) { socket.close(); throw IOException("Connection timed out") }
             adapter.cancelDiscovery()
             socket.connect()
             outputStream = socket.outputStream
@@ -225,7 +233,10 @@ class MainActivity : FlutterActivity() {
             result.error("PERMISSION_DENIED", "Bluetooth permissions not granted", null); return
         }
         val payload = bytes.copyOf()
-        submitPrinter(result, "print") {
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        if (!activePrints.add(fingerprint)) { result.error("PRINT_DUPLICATE_PENDING", "Salinan yang sama masih diproses. Periksa hasil sebelum mencetak ulang.", null); return }
+        submitPrinter(result, "print", { activePrints.remove(fingerprint) }) { completed ->
+            if (completed.get()) throw IOException("Print timed out")
             val stream = outputStream ?: throw IOException("Printer not connected")
             if (bluetoothSocket?.isConnected != true) throw IOException("Printer not connected")
             stream.write(payload)
@@ -254,7 +265,14 @@ class MainActivity : FlutterActivity() {
         return bytes.toByteArray()
     }
 
+    @Deprecated("Activity result bridge")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!archiveFiles.onResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun onDestroy() {
+        archiveFiles.close()
+        activePrints.clear()
         printerQueue.shutdownNow()
         watchdog.shutdownNow()
         closePrinter()

@@ -31,6 +31,7 @@ final class RestoreSnapshotGuard
         self::verifyWarehouseEvidence($current,$candidate);
         self::verifyOrderRoutes($current,$candidate);
         self::verifyFinanceEvidence($current,$candidate);
+        self::verifyCreditOrders($current,$candidate);
         self::verifyVariantModifierPolicy($current,$candidate);
         self::verifyVariantOptionPolicy($current,$candidate);
 
@@ -222,6 +223,20 @@ final class RestoreSnapshotGuard
             if($row!==$saved)throw new RuntimeException('Kebijakan modifier varian berbeda.');
         }
         $rows->closeCursor();
+    }
+
+    private static function verifyCreditOrders(PDO $current,PDO $candidate): void
+    {
+        $has=fn(PDO $db)=>in_array('credit_state',array_column($db->query('PRAGMA table_info(orders)')->fetchAll(PDO::FETCH_ASSOC),'name'),true);
+        if(!$has($current))return;
+        $rows=$current->query('SELECT id,store_id,customer_id,total,status,payment_status,credit_state FROM orders WHERE credit_state IS NOT NULL');
+        $lookup=$has($candidate)?$candidate->prepare('SELECT id,store_id,customer_id,total,status,payment_status,credit_state FROM orders WHERE id=?'):null;
+        $count=0;while($row=$rows->fetch(PDO::FETCH_ASSOC)){
+            if(!$lookup)throw new RuntimeException('Snapshot kehilangan status kredit POS.');
+            $lookup->execute([$row['id']]);$saved=$lookup->fetch(PDO::FETCH_ASSOC);$lookup->closeCursor();
+            if($saved!==$row)throw new RuntimeException('Snapshot mengubah status kredit POS.');$count++;
+        }
+        if($lookup&&$count!==(int)$candidate->query('SELECT COUNT(*) FROM orders WHERE credit_state IS NOT NULL')->fetchColumn())throw new RuntimeException('Jumlah order kredit berbeda.');
     }
 
     private static function verifyFinanceEvidence(PDO $current,PDO $candidate): void

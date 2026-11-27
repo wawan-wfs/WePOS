@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import '../../services/chunked_journal_envelope.dart';
 import '../../services/api_service.dart';
 import '../../services/checkout_outbox.dart';
@@ -16,10 +17,20 @@ class _JournalRecoveryScreenState extends State<JournalRecoveryScreen>{
   final _bundle=TextEditingController(),_key=TextEditingController();
   late final int _session=widget.api.sessionEpoch;
   bool _busy=false;
+  String? _pickedBundle;
+  static const _file=MethodChannel('wepos/archive-file');
+  bool get _android=>defaultTargetPlatform==TargetPlatform.android&&!kIsWeb;
+  Future<void> _pick(bool save)async{
+    if(_busy||!_valid||!_android)return;setState(()=>_busy=true);
+    try{
+      if(save){final result=await _file.invokeMethod<bool>('save',{'bundle':_export!['bundle']!});if(_valid&&result==true)setState(()=>_message='Arsip terenkripsi disimpan. Kunci tidak ikut disimpan.');}
+      else{final value=await _file.invokeMethod<String>('open');if(_valid&&value!=null)setState((){_pickedBundle=value;_bundle.clear();_message='File arsip dipilih: '+value.length.toString()+' karakter. Verifikasi belum dilakukan.';});}
+    }catch(_){if(_valid)setState(()=>_message='File arsip belum berhasil diproses.');}finally{if(mounted)setState(()=>_busy=false);}
+  }
   Map<String,String>? _export;
   String? _message;
   bool get _valid=>mounted&&widget.api.origin==widget.scope.origin&&widget.api.sessionEpoch==_session&&widget.api.isAuthenticated;
-  @override void dispose(){_bundle.dispose();_key.dispose();_export=null;super.dispose();}
+  @override void dispose(){_bundle.dispose();_key.dispose();_export=null;_pickedBundle=null;super.dispose();}
   Future<void> _run(bool export,{bool archive=false,bool large=false})async{
     if(_busy||!_valid)return;
     setState((){_busy=true;_message=null;_export=null;});
@@ -28,13 +39,14 @@ class _JournalRecoveryScreenState extends State<JournalRecoveryScreen>{
         final value=archive?await PortableJournalArchive.exportAll(widget.scope,large:large):await PortableJournal.exportPending(widget.scope);
         if(_valid)setState(()=>_export=value);
       }else{
-        if(_bundle.text.trim().startsWith(PortableJournalArchive.prefix)||_bundle.text.trim().startsWith(ChunkedJournalEnvelope.prefix)){
-          final result=await PortableJournalArchive.restoreAll(widget.scope,widget.api,_session,_bundle.text.trim(),_key.text.trim());
-          if(_valid)setState((){_message='Arsip diverifikasi: '+result['inserted'].toString()+' baru, '+result['updated'].toString()+' diperbarui, '+result['existing'].toString()+' sudah ada. Pending: '+result['pending'].toString()+'. Tidak ada transaksi dikirim.';_bundle.clear();_key.clear();});
+        final input=_pickedBundle??_bundle.text.trim();
+        if(input.startsWith(PortableJournalArchive.prefix)||input.startsWith(ChunkedJournalEnvelope.prefix)){
+          final result=await PortableJournalArchive.restoreAll(widget.scope,widget.api,_session,input,_key.text.trim());
+          if(_valid)setState((){_message='Arsip diverifikasi: '+result['inserted'].toString()+' baru, '+result['updated'].toString()+' diperbarui, '+result['existing'].toString()+' sudah ada. Pending: '+result['pending'].toString()+'. Tidak ada transaksi dikirim.';_bundle.clear();_key.clear();_pickedBundle=null;});
           return;
         }
-        final state=await PortableJournal.restore(widget.scope,widget.api,_session,_bundle.text.trim(),_key.text.trim());
-        if(_valid)setState((){_message=state=='confirmed'?'Bukti terminal cocok dengan server dan telah disimpan.':'Server belum memiliki bukti. Intent asli dipulihkan sebagai tertunda, tidak dikirim ulang otomatis.';_bundle.clear();_key.clear();});
+        final state=await PortableJournal.restore(widget.scope,widget.api,_session,input,_key.text.trim());
+        if(_valid)setState((){_message=state=='confirmed'?'Bukti terminal cocok dengan server dan telah disimpan.':'Server belum memiliki bukti. Intent asli dipulihkan sebagai tertunda, tidak dikirim ulang otomatis.';_bundle.clear();_key.clear();_pickedBundle=null;});
       }
     }catch(_){if(_valid)setState(()=>_message='Recovery tidak berhasil. Periksa kunci, akun, koneksi dan histori. Tidak ada transaksi baru dikirim.');}
     finally{if(mounted)setState(()=>_busy=false);}
@@ -52,13 +64,17 @@ class _JournalRecoveryScreenState extends State<JournalRecoveryScreen>{
       if(_export!=null&&_valid)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         const Text('Bundle terenkripsi'),if(_export!['bundle']!.startsWith(ChunkedJournalEnvelope.prefix))...[
           Text('WA2 · '+_export!['bundle']!.length.toString()+' karakter'),
-          OutlinedButton(onPressed:()async{await Clipboard.setData(ClipboardData(text:_export!['bundle']!));if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Bundle terenkripsi disalin. Simpan secara aman.')));},child:const Text('Salin bundle WA2')),
+          if(_android)FilledButton(onPressed:allowed?()=>_pick(true):null,child:const Text('Simpan file arsip terenkripsi')),
+          if(_export!['bundle']!.length<=500000)OutlinedButton(onPressed:()async{try{await Clipboard.setData(ClipboardData(text:_export!['bundle']!));if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Bundle terenkripsi disalin. Simpan secara aman.')));}catch(_){if(mounted)setState(()=>_message='Clipboard tidak mendukung ukuran arsip.');}},child:const Text('Salin bundle WA2')),
+          if(!_android&&_export!['bundle']!.length>500000)const Text('Ekspor file besar saat ini memerlukan Android. Gunakan WA1 untuk arsip kecil.'),
         ]else SelectableText(_export!['bundle']!),const Divider(),
         const Text('Kunci pemulihan rahasia (simpan terpisah)'),SelectableText(_export!['key']!),
         OutlinedButton(onPressed:()=>setState(()=>_export=null),child:const Text('Sembunyikan salinan')),
       ]))),
       const SizedBox(height:20),Text('Impor dan periksa server',style:Theme.of(context).textTheme.titleLarge),
-      TextField(controller:_bundle,enabled:allowed,maxLength:ChunkedJournalEnvelope.maxBundleChars,maxLines:4,decoration:const InputDecoration(labelText:'Bundle WP1 / WA1 / WA2')),
+      if(_android)OutlinedButton.icon(onPressed:allowed?()=>_pick(false):null,icon:const Icon(Icons.folder_open),label:const Text('Pilih file arsip')),
+      if(_pickedBundle!=null)ListTile(title:const Text('File terenkripsi dipilih'),trailing:IconButton(onPressed:allowed?()=>setState(()=>_pickedBundle=null):null,icon:const Icon(Icons.close))),
+      TextField(controller:_bundle,enabled:allowed&&_pickedBundle==null,maxLength:500000,maxLines:4,decoration:const InputDecoration(labelText:'Bundle WP1 / WA1 / WA2 kecil')),
       TextField(controller:_key,enabled:allowed,obscureText:true,enableSuggestions:false,autocorrect:false,maxLength:44,decoration:const InputDecoration(labelText:'Kunci pemulihan')),
       FilledButton(onPressed:allowed?()=>_run(false):null,child:const Text('Verifikasi dan pulihkan')),
       if(_busy)const LinearProgressIndicator(),

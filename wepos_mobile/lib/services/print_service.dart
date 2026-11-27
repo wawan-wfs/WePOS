@@ -111,7 +111,8 @@ class PrintService {
     try { sdk=await _channel.invokeMethod<int>('sdkInt'); } catch (_) {}
     final permitted=await hasBluetoothPermissions();
     if(permitted){await _checkConnection();}else{_isConnected=false;}
-    return {'sdk':sdk,'permission_granted':permitted,'connected':_isConnected,
+    Map? transport;try{transport=await _channel.invokeMapMethod<String,dynamic>('transportStatus');}catch(_){}
+    return {'sdk':sdk,'permission_granted':permitted,'connected':_isConnected,'transport_state':transport?['state']??'unknown','queued':transport?['queued']??0,
       'saved_printer':_printerName,'auto_print_preference':_autoPrint,
       'physical_print_verified':false};
   }
@@ -214,7 +215,7 @@ class PrintService {
   /// Explicit printable text from a fresh server order. A successful socket write
   /// does not prove the paper was actually printed.
   Future<bool> printServerCopy(String text) async {
-    if(text.isEmpty||text.length>64000||text.codeUnits.any((c)=>c!=10&&(c<32||c>126)))return false;
+    if(text.isEmpty||text.length>16000||text.codeUnits.any((c)=>c!=10&&(c<32||c>126)))return false;
     await _checkConnection();
     if(!_isConnected)return false;
     try{return await _channel.invokeMethod<bool>('print',{'content':text})==true;}
@@ -375,7 +376,7 @@ class PrintService {
     // ========== FOOTER ==========
     buffer.writeln('');
     buffer.writeln(_center(_receiptFooter, width));
-    buffer.writeln(_center('Powered by WePOS', width));
+    buffer.writeln(_center('WePOS by WFS Project', width));
     buffer.writeln('');
     buffer.writeln('');
     buffer.writeln('');
