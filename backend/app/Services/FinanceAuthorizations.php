@@ -30,6 +30,7 @@ final class FinanceAuthorizations
             'ap_bank_match','ar_bank_match'=>(bool)config('mobile_checkout.bank_document_matching_enabled'),
             'bank_match_reverse','pos_credit_reverse','pos_credit_void'=>true,
             'historical_tender'=>(bool)config('mobile_checkout.historical_tender_enabled'),
+            'warehouse_history_open'=>(bool)config('mobile_checkout.warehouse_historical_sales_enabled'),
             'pos_credit_issue','pos_credit_collection'=>(bool)config('mobile_checkout.pos_credit_enabled'),default=>false};
     }
 
@@ -63,6 +64,11 @@ final class FinanceAuthorizations
             if($kind==='entity_opening'){
                 $lines=array_map(fn($l)=>['account'=>$l['account'],'debit'=>(int)$l['debit'],'credit'=>(int)$l['credit']],$input['opening_lines']??[]);
                 usort($lines,fn($x,$y)=>strcmp($x['account'],$y['account']));$payload['opening_lines']=json_encode($lines,JSON_THROW_ON_ERROR);
+            }
+            if($kind==='warehouse_history_open'){
+                $payload['warehouse_mapping']=json_encode($input['warehouse_mapping']??[],JSON_THROW_ON_ERROR);
+                $payload['warehouse_physical']=json_encode($input['warehouse_physical']??[],JSON_THROW_ON_ERROR);
+                $payload['warehouse_default_id']=(int)($input['warehouse_default_id']??0);$payload['source_digest']=$input['source_digest']??null;
             }
             if($kind==='historical_tender')$payload['source_digest']=$input['source_digest']??null;
             if($kind==='pos_credit_issue'){$payload['source_digest']=$input['source_digest']??null;$payload['due_date']=$input['due_date']??null;}
@@ -113,6 +119,7 @@ final class FinanceAuthorizations
             if($state==='approved'&&in_array($r->kind,['pos_credit_issue','pos_credit_collection','pos_credit_reverse','pos_credit_void'],true))app(PosCreditSales::class)->post($u,DB::table('finance_authorizations')->where('id',$id)->first());
             if($state==='approved'&&$r->kind==='historical_tender')app(AccountingJournal::class)->historical($u,DB::table('finance_authorizations')->where('id',$id)->first());
             if($state==='approved'&&in_array($r->kind,['supplier_expense_credit','supplier_expense_reverse'],true))app(ProcurementAccounts::class)->expenseCorrection($u,DB::table('finance_authorizations')->where('id',$id)->first());
+            if($state==='approved'&&$r->kind==='warehouse_history_open')app(WarehouseHistoricalSales::class)->post($u,DB::table('finance_authorizations')->where('id',$id)->first());
             $this->audit($u,$id,$state);
             return $this->project(DB::table('finance_authorizations')->where('id',$id)->first());
         },3);
@@ -130,6 +137,7 @@ final class FinanceAuthorizations
     {
         if(trim($p['reason'])===''||!preg_match('/\A[A-Z0-9][A-Z0-9 ._\/-]{0,79}\z/',$p['document_ref'])||!preg_match('/\A[a-f0-9]{64}\z/',$p['document_sha256']))
             throw new OrderException('Referensi dan SHA-256 dokumen wajib.',422);
+        if($p['kind']==='warehouse_history_open'){app(WarehouseHistoricalSales::class)->plan($u,$p,$except);return null;}
         if($p['kind']==='historical_tender'){app(HistoricalTender::class)->plan($u,$p,$except);return null;}
         if(in_array($p['kind'],['pos_credit_issue','pos_credit_collection','pos_credit_reverse','pos_credit_void'],true)){app(PosCreditSales::class)->plan($u,$p,$except);return null;}
         if(in_array($p['kind'],['entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse'],true)){app(EntityLedger::class)->plan($u,$p,$except);return null;}
@@ -224,7 +232,7 @@ final class FinanceAuthorizations
             'standard_cost_enabled'=>$this->flag('standard_cost'),'supplier_credit_enabled'=>$this->flag('supplier_credit'),'supplier_payable_enabled'=>$this->flag('supplier_invoice'),
             'inventory_gl_enabled'=>$this->flag('inventory_opening'),'invoice_expense_credit_enabled'=>$this->flag('supplier_expense_credit'),'partial_credit_enabled'=>(bool)config('mobile_checkout.partial_credit_enabled'),'partial_invoice_enabled'=>$this->flag('supplier_invoice_partial'),'line_matching_enabled'=>(bool)config('mobile_checkout.invoice_line_matching_enabled'),'supplier_payment_enabled'=>$this->flag('supplier_payment'),
             'midtrans_status_enabled'=>(bool)config('mobile_checkout.midtrans_status_enabled')&&(int)config('mobile_checkout.midtrans_store_id')===(int)$u->store_id,
-            'provider_evidence'=>app(MidtransStatusEvidence::class)->listing($u),'historical_tender_enabled'=>$this->flag('historical_tender'),'pos_credit_cash_enabled'=>(bool)config('mobile_checkout.pos_credit_cash_enabled'),'pos_credit_enabled'=>$this->flag('pos_credit_issue'),'receivable_gl_enabled'=>$this->flag('receivable_opening'),'receivable'=>app(ReceivableGl::class)->listing($u),
+            'provider_evidence'=>app(MidtransStatusEvidence::class)->listing($u),'warehouse_historical_sales_enabled'=>$this->flag('warehouse_history_open'),'historical_tender_enabled'=>$this->flag('historical_tender'),'pos_credit_cash_enabled'=>(bool)config('mobile_checkout.pos_credit_cash_enabled'),'pos_credit_enabled'=>$this->flag('pos_credit_issue'),'receivable_gl_enabled'=>$this->flag('receivable_opening'),'receivable'=>app(ReceivableGl::class)->listing($u),
             'entity_gl_enabled'=>$this->flag('entity_opening'),'bank_document_matching_enabled'=>$this->flag('ap_bank_match'),'entity'=>app(EntityLedger::class)->listing($u),'store_id'=>(int)$u->store_id,
             'payable'=>app(ProcurementAccounts::class)->listing($u)];
     }

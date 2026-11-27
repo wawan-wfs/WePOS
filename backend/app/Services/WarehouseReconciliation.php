@@ -53,7 +53,8 @@ final class WarehouseReconciliation
             $actual=$balances->map(fn($b)=>['variant_key'=>(int)$b->variant_key,'warehouse_id'=>(int)$b->warehouse_id,'quantity'=>(int)$b->quantity,'revision'=>(int)$b->revision])->all();
             try{$r=WarehouseReconcilePolicy::replay($rows,$source,$actual,$expected,$anchor);}
             catch(\InvalidArgumentException){throw new OrderException('Rantai lokasi tidak cocok dengan ledger/saldo; rekonsiliasi manual diperlukan.',409);}
-            return $r+['product_id'=>$id,'tracking'=>true,'verified'=>true,'unlocated_ledger_count'=>$r['preopening_ledger_count'],'read_only'=>true,'source_document_verified'=>false];
+            $historical=app(WarehouseHistoricalSales::class)->verified($p);
+            return $r+['historical_sale_mapping_attested'=>$historical!==null,'product_id'=>$id,'tracking'=>true,'verified'=>true,'unlocated_ledger_count'=>$r['preopening_ledger_count'],'read_only'=>true,'source_document_verified'=>false];
         },3);
     }
 }

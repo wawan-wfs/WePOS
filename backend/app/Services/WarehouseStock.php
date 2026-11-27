@@ -89,6 +89,20 @@ final class WarehouseStock
                 $allocation=[0=>WarehouseOpeningPolicy::allocation($plan['stock'],$data['default_warehouse_id'],$data['allocations'])];
             }
         }catch(\InvalidArgumentException){throw new OrderException('Jumlah alokasi tidak sama dengan stok sumber per varian.',409);}
+        return $this->applyOpening($p,$u,$data,$plan,$allocation,$expected,$variantMode);
+    }
+
+    public function historicalSalesOpening(Product $p,User $u,array $r,object $a): array
+    {
+        $this->transaction($p,$u->id);
+        if($a->state!=='approved'||$a->kind!=='warehouse_history_open'||(int)$a->subject_id!==(int)$p->id||
+            (int)$a->store_id!==(int)$p->store_id||$p->warehouse_tracking)throw new OrderException('Scope pembukaan historis tidak valid.',409);
+        return $this->applyOpening($p,$u,['default_warehouse_id'=>(int)$a->warehouse_default_id,'reason'=>$a->reason],
+            ['stock'=>$r['stock'],'history_digest'=>$r['digest'],'last_ledger_id'=>$r['last_ledger_id']],[0=>$r['allocation']],[0=>$r['stock']],false);
+    }
+
+    private function applyOpening(Product $p,User $u,array $data,array $plan,array $allocation,array $expected,bool $variantMode): array
+    {
         $locations=[$data['default_warehouse_id']];
         foreach($allocation as $cells)$locations=array_merge($locations,array_keys($cells));
         $locations=array_unique($locations);sort($locations,SORT_NUMERIC);
@@ -218,6 +232,8 @@ final class WarehouseStock
             ->where('s.reference_type','order')->where('s.reference_id',$orderId)->where('s.type','sale')
             ->when($variant===0,fn($q)=>$q->whereNull('s.variant_id'),fn($q)=>$q->where('s.variant_id',$variant))
             ->limit(2)->get(['s.quantity as sale_quantity','m.source_id','m.destination_id','m.kind','m.quantity','m.variant_key']);
+        if($variant===0&&$rows->count()===1&&$rows->first()->variant_key===null&&$route===null&&(int)$rows->first()->sale_quantity===-$quantity)
+            return app(WarehouseHistoricalSales::class)->originalLocation($p,$orderId,$quantity);
         if($rows->contains(fn($r)=>$r->variant_key===null||(int)$r->variant_key!==$variant))
             throw new OrderException('Varian bukti lokasi penjualan tidak valid.',409);
         try{return WarehouseSalePolicy::reversal($rows->map(fn($r)=>$r->getAttributes())->all(),$quantity,$route);}

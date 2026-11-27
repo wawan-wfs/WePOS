@@ -16,13 +16,17 @@ final class FinanceEvidenceController extends Controller
     public function draft(Request $request,FinanceAuthorizations $service)
     {
         abort_unless(FinanceAuthorizations::canDraft($request->user()),403);
-        $data=$request->validate(['request_key'=>['required','uuid'],'kind'=>['required','in:standard_cost,supplier_credit,supplier_invoice,supplier_invoice_partial,supplier_payment,inventory_opening,receivable_opening,receivable_collection,entity_opening,ap_bank_match,ar_bank_match,bank_match_reverse,pos_credit_issue,pos_credit_collection,pos_credit_reverse,pos_credit_void,historical_tender,supplier_expense_credit,supplier_expense_reverse'],
+        $data=$request->validate(['request_key'=>['required','uuid'],'kind'=>['required','in:standard_cost,supplier_credit,supplier_invoice,supplier_invoice_partial,supplier_payment,inventory_opening,receivable_opening,receivable_collection,entity_opening,ap_bank_match,ar_bank_match,bank_match_reverse,pos_credit_issue,pos_credit_collection,pos_credit_reverse,pos_credit_void,historical_tender,supplier_expense_credit,supplier_expense_reverse,warehouse_history_open'],
             'opening_lines'=>['required_if:kind,entity_opening','array','list','min:2','max:8'],'opening_lines.*'=>['required','array:account,debit,credit'],
             'opening_lines.*.account'=>['required','string','max:40','distinct'],'opening_lines.*.debit'=>['required','integer','min:0','max:999999999999999'],'opening_lines.*.credit'=>['required','integer','min:0','max:999999999999999'],
+            'warehouse_mapping'=>['required_if:kind,warehouse_history_open','array','list','min:1','max:500'],'warehouse_mapping.*'=>['required','array:ledger_id,warehouse_id,document_sha256'],
+            'warehouse_mapping.*.ledger_id'=>['required','integer','min:1','distinct'],'warehouse_mapping.*.warehouse_id'=>['required','integer','min:1'],'warehouse_mapping.*.document_sha256'=>['required','regex:/\A[a-f0-9]{64}\z/'],
+            'warehouse_physical'=>['required_if:kind,warehouse_history_open','array','list','min:1','max:100'],'warehouse_physical.*'=>['required','array:warehouse_id,quantity'],'warehouse_physical.*.warehouse_id'=>['required','integer','min:1','distinct'],'warehouse_physical.*.quantity'=>['required','integer','min:1','max:2147483647'],
+            'warehouse_default_id'=>['required_if:kind,warehouse_history_open','integer','min:1'],
             'credit_cash_minor'=>['sometimes','integer','min:0','max:999999999999999'],'credit_shift_id'=>['sometimes','integer','min:1'],
             'due_date'=>['required_if:kind,pos_credit_issue','nullable','date_format:Y-m-d'],
             'subject_id'=>['required','integer','min:1'],'variant_key'=>['nullable','integer','min:0'],
-            'valuation_method'=>['required_if:kind,inventory_opening','nullable','in:fifo,weighted_average'],'source_digest'=>['required_if:kind,inventory_opening,pos_credit_issue,historical_tender','nullable','regex:/\A[a-f0-9]{64}\z/'],
+            'valuation_method'=>['required_if:kind,inventory_opening','nullable','in:fifo,weighted_average'],'source_digest'=>['required_if:kind,inventory_opening,pos_credit_issue,historical_tender,warehouse_history_open','nullable','regex:/\A[a-f0-9]{64}\z/'],
             'tax_minor'=>['sometimes','integer','min:0','max:999999999999999'],'freight_minor'=>['sometimes','integer','min:0','max:999999999999999'],
             'credit_allocations'=>['sometimes','array','list','min:1','max:200'],'credit_allocations.*'=>['required','array:invoice_id,return_ledger_id,quantity'],
             'credit_allocations.*.invoice_id'=>['required','integer','min:1'],'credit_allocations.*.return_ledger_id'=>['required','integer','min:1'],'credit_allocations.*.quantity'=>['required','integer','min:1','max:2147483647'],
@@ -32,6 +36,15 @@ final class FinanceEvidenceController extends Controller
             'amount'=>['required','string','max:16'],'document_ref'=>['required','string','max:80'],
             'document_sha256'=>['required','regex:/\A[a-fA-F0-9]{64}\z/'],'reason'=>['required','string','max:255']]);
         return $this->respond(fn()=>$service->draft($request->user(),$data));
+    }
+    public function warehouseHistoryPreview(Request $request,int $id,\App\Services\WarehouseHistoricalSales $service)
+    {
+        $data=$request->validate(['warehouse_mapping'=>['required','array','list','min:1','max:500'],'warehouse_mapping.*'=>['required','array:ledger_id,warehouse_id,document_sha256'],
+            'warehouse_mapping.*.ledger_id'=>['required','integer','min:1','distinct'],'warehouse_mapping.*.warehouse_id'=>['required','integer','min:1'],'warehouse_mapping.*.document_sha256'=>['required','regex:/\A[a-f0-9]{64}\z/'],
+            'warehouse_physical'=>['required','array','list','min:1','max:100'],'warehouse_physical.*'=>['required','array:warehouse_id,quantity'],'warehouse_physical.*.warehouse_id'=>['required','integer','min:1','distinct'],'warehouse_physical.*.quantity'=>['required','integer','min:1','max:2147483647'],
+            'warehouse_default_id'=>['required','integer','min:1']]);
+        return $this->respond(fn()=>$service->preview($request->user(),$id,['warehouse_mapping'=>json_encode($data['warehouse_mapping'],JSON_THROW_ON_ERROR),
+            'warehouse_physical'=>json_encode($data['warehouse_physical'],JSON_THROW_ON_ERROR),'warehouse_default_id'=>(int)$data['warehouse_default_id']]));
     }
     public function decide(Request $request,int $id,FinanceAuthorizations $service)
     {

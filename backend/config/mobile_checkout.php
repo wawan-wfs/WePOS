@@ -20,6 +20,7 @@ return [
     'midtrans_store_id'=>env('WEPOS_MIDTRANS_STORE_ID',0),
     'midtrans_merchant_id'=>env('WEPOS_MIDTRANS_MERCHANT_ID',''),
     'midtrans_server_key'=>env('WEPOS_MIDTRANS_SERVER_KEY',''),
+    'warehouse_historical_sales_enabled'=>env('WEPOS_WAREHOUSE_HISTORICAL_SALES_ENABLED',false),
     'historical_tender_enabled'=>env('WEPOS_HISTORICAL_TENDER_ENABLED',false),
     'pos_credit_cash_enabled'=>env('WEPOS_POS_CREDIT_CASH_ENABLED',false),
     'pos_credit_enabled'=>env('WEPOS_POS_CREDIT_ENABLED',false),
