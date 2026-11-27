@@ -12,7 +12,7 @@ Baseline 622409a86c001d5c401606634b158a3e30af3541; PR #4 draft. Development firs
 - New finance workspace trial balance page, invoice line editor, approval forms, AP/AR views, mobile recovery and variant location allocation. Restore guards retain added finance evidence.
 
 ## Local evidence
-34 new named PHP checks (21 finance controls, 13 warehouse variant policy; 3,000 deterministic cases); 89 prior PHP/JVM checks re-run (11,000 deterministic cases), 123 total. No full Laravel, Flutter, target DB, device, printer or actual visual acceptance. Local source checkout unavailable (DNS); Composer, Flutter and PDO SQLite unavailable. Full source on GitHub; evidence ZIP contains only tested source and logs. Feature tests authored and not executed.
+34 new named PHP checks (21 finance controls, 13 warehouse variant policy; 3,000 deterministic cases); 89 prior PHP/JVM checks re-run (12,000 deterministic cases), 123 total. No full Laravel, Flutter, target DB, device, printer or actual visual acceptance. Local source checkout unavailable (DNS); Composer, Flutter and PDO SQLite unavailable. Full source on GitHub; evidence ZIP contains only tested source and logs. Feature tests authored and not executed.
 
 ## Remaining
 Full entity opening balance and general ledger reconciliation, AP bank settlement/payment verification, AR POS credit sales/aging, tax/freight/partial invoice matching, full encrypted archive transfer/device tests, historical transaction-bearing warehouse allocation with genuine original-location evidence, all master data, printer device acceptance and total independent redesign of all web/Flutter pages. Preserve default-off flags and existing features, run consolidated acceptance only after implementation.
