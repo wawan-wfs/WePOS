@@ -29,7 +29,8 @@ final class FinanceAuthorizations
             'receivable_opening','receivable_collection'=>(bool)config('mobile_checkout.receivable_gl_enabled'),
             'entity_opening'=>(bool)config('mobile_checkout.entity_gl_enabled'),
             'ap_bank_match','ar_bank_match'=>(bool)config('mobile_checkout.bank_document_matching_enabled'),
-            'bank_match_reverse','pos_credit_reverse','pos_credit_void'=>true,
+            'provider_payout'=>(bool)config('mobile_checkout.provider_payout_enabled'),
+            'provider_payout_rev','bank_match_reverse','pos_credit_reverse','pos_credit_void'=>true,
             'historical_tender'=>(bool)config('mobile_checkout.historical_tender_enabled'),
             'warehouse_history_open'=>(bool)config('mobile_checkout.warehouse_historical_sales_enabled'),
             'pos_credit_issue','pos_credit_collection'=>(bool)config('mobile_checkout.pos_credit_enabled'),default=>false};
@@ -89,6 +90,7 @@ final class FinanceAuthorizations
                 try{$payload['credit_noncash_tenders']=json_encode(CreditTenderPolicy::normalize(array_map(fn($r)=>['method'=>$r['method'],'amount_minor'=>(int)$r['amount_minor'],'reference'=>$r['reference'],'document_sha256'=>$r['document_sha256']],$input['credit_noncash_tenders'])),JSON_THROW_ON_ERROR);}
                 catch(\InvalidArgumentException){throw new OrderException('Bukti tender tidak valid.',422);}
             }
+            if(in_array($kind,['provider_payout','provider_payout_rev'],true)){$payload['payout_net_minor']=(int)($input['payout_net_minor']??0);$payload['payout_fee_minor']=(int)($input['payout_fee_minor']??0);}
             $hash=FinanceRequestFingerprint::hash($payload);
             $old=DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('requested_by',$u->id)->where('request_key',$key)->first();
             if($old){self::assertFingerprint($old);if(!hash_equals($old->request_hash,$hash))throw new OrderException('Kunci dokumen sudah dipakai.',409);return $this->project($old);}
@@ -132,6 +134,7 @@ final class FinanceAuthorizations
             if($state==='approved'&&$r->kind==='historical_tender')app(AccountingJournal::class)->historical($u,DB::table('finance_authorizations')->where('id',$id)->first());
             if($state==='approved'&&in_array($r->kind,['supplier_expense_credit','supplier_expense_reverse','supplier_expense_debit','supplier_expense_debit_rev'],true))app(ProcurementAccounts::class)->expenseCorrection($u,DB::table('finance_authorizations')->where('id',$id)->first());
             if($state==='approved'&&$r->kind==='warehouse_history_open')app(WarehouseHistoricalSales::class)->post($u,DB::table('finance_authorizations')->where('id',$id)->first());
+            if($state==='approved'&&in_array($r->kind,['provider_payout','provider_payout_rev'],true))app(ProviderPayoutEvidence::class)->post($u,DB::table('finance_authorizations')->where('id',$id)->first());
             $this->audit($u,$id,$state);
             return $this->project(DB::table('finance_authorizations')->where('id',$id)->first());
         },3);
@@ -150,6 +153,7 @@ final class FinanceAuthorizations
         if(trim($p['reason'])===''||!preg_match('/\A[A-Z0-9][A-Z0-9 ._\/-]{0,79}\z/',$p['document_ref'])||!preg_match('/\A[a-f0-9]{64}\z/',$p['document_sha256']))
             throw new OrderException('Referensi dan SHA-256 dokumen wajib.',422);
         if($p['kind']==='warehouse_history_open'){app(WarehouseHistoricalSales::class)->plan($u,$p,$except);return null;}
+        if(in_array($p['kind'],['provider_payout','provider_payout_rev'],true)){app(ProviderPayoutEvidence::class)->plan($u,$p,$except);return null;}
         if($p['kind']==='historical_tender'){app(HistoricalTender::class)->plan($u,$p,$except);return null;}
         if(in_array($p['kind'],['pos_credit_issue','pos_credit_collection','pos_credit_reverse','pos_credit_void'],true)){app(PosCreditSales::class)->plan($u,$p,$except);return null;}
         if(in_array($p['kind'],['entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse'],true)){app(EntityLedger::class)->plan($u,$p,$except);return null;}
@@ -237,7 +241,7 @@ final class FinanceAuthorizations
     private function project(object $r): array
     {
         $out=(array)$r;unset($out['request_hash'],$out['request_key']);
-        return $out+['financial_posting'=>in_array($r->kind,['supplier_invoice','supplier_invoice_partial','supplier_payment','inventory_opening','receivable_opening','receivable_collection','entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse','pos_credit_issue','pos_credit_collection','pos_credit_reverse','pos_credit_void','historical_tender','supplier_expense_credit','supplier_expense_reverse','supplier_expense_debit','supplier_expense_debit_rev'],true)&&$r->state==='approved','settlement_verified'=>false];
+        return $out+['financial_posting'=>in_array($r->kind,['supplier_invoice','supplier_invoice_partial','supplier_payment','inventory_opening','receivable_opening','receivable_collection','entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse','pos_credit_issue','pos_credit_collection','pos_credit_reverse','pos_credit_void','historical_tender','supplier_expense_credit','supplier_expense_reverse','supplier_expense_debit','supplier_expense_debit_rev','provider_payout','provider_payout_rev'],true)&&$r->state==='approved','settlement_verified'=>false];
     }
 
     public function listing(User $u,?int $before): array
@@ -250,7 +254,7 @@ final class FinanceAuthorizations
             'can_draft'=>self::canDraft($u),'can_approve'=>self::canDraft($u)&&$u->hasRole('owner'),'actor_id'=>(int)$u->id,
             'standard_cost_enabled'=>$this->flag('standard_cost'),'supplier_credit_enabled'=>$this->flag('supplier_credit'),'supplier_payable_enabled'=>$this->flag('supplier_invoice'),
             'inventory_gl_enabled'=>$this->flag('inventory_opening'),'invoice_debit_adjustment_enabled'=>$this->flag('supplier_expense_debit'),'invoice_expense_credit_enabled'=>$this->flag('supplier_expense_credit'),'partial_credit_enabled'=>(bool)config('mobile_checkout.partial_credit_enabled'),'partial_invoice_enabled'=>$this->flag('supplier_invoice_partial'),'line_matching_enabled'=>(bool)config('mobile_checkout.invoice_line_matching_enabled'),'supplier_payment_enabled'=>$this->flag('supplier_payment'),
-            'midtrans_status_enabled'=>MidtransStatusEvidence::available($u),'midtrans_environment'=>(string)config('mobile_checkout.midtrans_environment'),
+            'provider_payout_enabled'=>$this->flag('provider_payout'),'midtrans_status_enabled'=>MidtransStatusEvidence::available($u),'midtrans_environment'=>(string)config('mobile_checkout.midtrans_environment'),
             'provider_evidence'=>app(MidtransStatusEvidence::class)->listing($u),'warehouse_historical_sales_enabled'=>$this->flag('warehouse_history_open'),'historical_tender_enabled'=>$this->flag('historical_tender'),'pos_credit_noncash_enabled'=>(bool)config('mobile_checkout.pos_credit_noncash_enabled'),'pos_credit_cash_enabled'=>(bool)config('mobile_checkout.pos_credit_cash_enabled'),'pos_credit_enabled'=>$this->flag('pos_credit_issue'),'receivable_gl_enabled'=>$this->flag('receivable_opening'),'receivable'=>app(ReceivableGl::class)->listing($u),
             'entity_gl_enabled'=>$this->flag('entity_opening'),'bank_document_matching_enabled'=>$this->flag('ap_bank_match'),'entity'=>app(EntityLedger::class)->listing($u),'store_id'=>(int)$u->store_id,
             'payable'=>app(ProcurementAccounts::class)->listing($u)];

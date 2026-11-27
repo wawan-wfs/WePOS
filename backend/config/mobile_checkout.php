@@ -17,6 +17,7 @@ return [
     'entity_gl_enabled'=>env('WEPOS_ENTITY_GL_ENABLED',false),
     'bank_document_matching_enabled'=>env('WEPOS_BANK_DOCUMENT_MATCHING_ENABLED',false),
     'midtrans_status_enabled'=>env('WEPOS_MIDTRANS_STATUS_ENABLED',false),
+    'provider_payout_enabled'=>env('WEPOS_PROVIDER_PAYOUT_ENABLED',false),
     'midtrans_environment'=>env('WEPOS_MIDTRANS_ENVIRONMENT','sandbox'),
     'midtrans_production_status_enabled'=>env('WEPOS_MIDTRANS_PRODUCTION_STATUS_ENABLED',false),
     'midtrans_production_store_id'=>env('WEPOS_MIDTRANS_PRODUCTION_STORE_ID',0),

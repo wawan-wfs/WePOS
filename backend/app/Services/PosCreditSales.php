@@ -96,6 +96,7 @@ final class PosCreditSales
         if($kind==='pos_credit_reverse'){
             $original=DB::table(self::ENT)->where('store_id',$u->store_id)->where('id',$id)->where('kind','collection')->lockForUpdate()->first();
             if(!$original||(int)$original->amount_minor!==$amount||DB::table(self::ENT)->where('reverses_id',$id)->exists())throw new OrderException('Penerimaan awal tidak dapat direversal.',409);
+            ProviderPayoutEvidence::guardCollection((int)$u->store_id,$id);
             $a=DB::table(self::ACC)->where('store_id',$u->store_id)->where('id',$original->account_id)->lockForUpdate()->first();
             if(!$a)throw new OrderException('Akun piutang hilang.',409);
         }else $a=$this->account($u,$id);

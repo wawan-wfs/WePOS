@@ -13,7 +13,7 @@ final class LedgerPeriodPolicy
     public static function report(array $entries,string $from,string $to): array
     {
         self::date($from);self::date($to);
-        if($to<$from||count($entries)>26000)throw new \InvalidArgumentException('Invalid period bounds');
+        if($to<$from||count($entries)>31000)throw new \InvalidArgumentException('Invalid period bounds');
         $opening=[];$moves=[];$closing=[];
         foreach($entries as $e){
             $date=self::date($e['date']);$lines=$e['lines'];

@@ -44,7 +44,7 @@ final class GeneralLedgerReport
                 }catch(\InvalidArgumentException){throw new OrderException('Bukti tender tidak valid.',409);}
             }
             $counts['tender']=$tender->count();
-            foreach(['supplier_payable_entries'=>'payable','receivable_gl_entries'=>'receivable','inventory_gl_entries'=>'inventory','entity_gl_entries'=>'entity','pos_credit_entries'=>'pos_credit'] as $table=>$kind){
+            foreach(['supplier_payable_entries'=>'payable','receivable_gl_entries'=>'receivable','inventory_gl_entries'=>'inventory','entity_gl_entries'=>'entity','pos_credit_entries'=>'pos_credit','provider_payout_entries'=>'provider_payout'] as $table=>$kind){
                 $rows=DB::table($table)->where('store_id',$store)->orderBy('id')->limit(5001)->get();
                 if($rows->count()>5000)throw new OrderException('Jurnal '.$kind.' melebihi batas laporan.',409);
                 foreach($rows as $r){
@@ -56,6 +56,7 @@ final class GeneralLedgerReport
                         if($r->kind==='opening')$arBalance=LedgerReconciliationPolicy::add($arBalance,app(ReceivableGl::class)->balance($u,$r));
                     }
                     elseif($kind==='pos_credit')$sets[]=app(PosCreditSales::class)->verifiedLines($r);
+                    elseif($kind==='provider_payout')$sets[]=app(ProviderPayoutEvidence::class)->verifiedLines($r);
                     elseif($kind==='entity')$sets[]=app(EntityLedger::class)->verifiedLines($r);
                     else{
                         if(!$profiles->contains(fn($p)=>(int)$p->id===(int)$r->profile_id))throw new OrderException('Profil jurnal tidak ditemukan.',409);
