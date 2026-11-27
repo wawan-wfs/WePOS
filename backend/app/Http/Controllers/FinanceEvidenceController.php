@@ -16,7 +16,7 @@ final class FinanceEvidenceController extends Controller
     public function draft(Request $request,FinanceAuthorizations $service)
     {
         abort_unless(FinanceAuthorizations::canDraft($request->user()),403);
-        $data=$request->validate(['request_key'=>['required','uuid'],'kind'=>['required','in:standard_cost,supplier_credit,supplier_invoice,supplier_payment,inventory_opening'],
+        $data=$request->validate(['request_key'=>['required','uuid'],'kind'=>['required','in:standard_cost,supplier_credit,supplier_invoice,supplier_payment,inventory_opening,receivable_opening,receivable_collection'],
             'subject_id'=>['required','integer','min:1'],'variant_key'=>['nullable','integer','min:0'],
             'valuation_method'=>['required_if:kind,inventory_opening','nullable','in:fifo,weighted_average'],'source_digest'=>['required_if:kind,inventory_opening','nullable','regex:/\A[a-f0-9]{64}\z/'],
             'invoice_lines'=>['sometimes','array','list','min:1','max:100'],'invoice_lines.*'=>['required','array:ledger_id,quantity,unit_minor'],
@@ -48,6 +48,12 @@ final class FinanceEvidenceController extends Controller
         abort_unless(FinanceAuthorizations::canDraft($request->user())&&$request->user()->hasRole('owner'),403);
         $data=$request->validate(['reason'=>['required','string','max:255'],'confirm'=>['required','accepted']]);
         return $this->respond(fn()=>$service->reversePayment($request->user(),$id,$data['reason']));
+    }
+    public function reverseCollection(Request $request,int $id,\App\Services\ReceivableGl $service)
+    {
+        abort_unless(FinanceAuthorizations::canDraft($request->user())&&$request->user()->hasRole('owner'),403);
+        $data=$request->validate(['reason'=>['required','string','max:255'],'confirm'=>['required','accepted']]);
+        return $this->respond(fn()=>$service->reverse($request->user(),$id,$data['reason']));
     }
     private function respond(callable $fn)
     {

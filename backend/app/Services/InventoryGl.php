@@ -79,7 +79,7 @@ final class InventoryGl
         }
     }
 
-    public function sync(User $u,Product $p,int $variant): array
+    public function sync(User $u,Product $p,int $variant,bool $allowAppend=true): array
     {
         if(DB::transactionLevel()<1||(int)$u->store_id!==(int)$p->store_id)throw new OrderException('Scope GL tidak valid.',409);
         $profile=DB::table(self::PROFILE)->where('store_id',$u->store_id)->where('product_id',$p->id)->where('variant_key',$variant)->lockForUpdate()->first();
@@ -110,6 +110,7 @@ final class InventoryGl
                 $this->assertEntry($old,$profile,$kind,$event['cost_minor'],$event['stock_after'],$event['value_after'],$digest);
                 $rows->forget($id);
             }else{
+                if(!$allowAppend)throw new OrderException('Mutasi inventory belum diposting.',409);
                 $gap=true;
                 $this->append($profile,$u,$id,$kind,$event['cost_minor'],$event['stock_after'],$event['value_after'],$digest);
                 $added++;

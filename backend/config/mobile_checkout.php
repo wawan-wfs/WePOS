@@ -14,6 +14,7 @@ return [
     'warehouse_sale_routing_enabled' => env('WEPOS_WAREHOUSE_SALE_ROUTING_ENABLED', false),
     'warehouse_receipt_routing_enabled' => env('WEPOS_WAREHOUSE_RECEIPT_ROUTING_ENABLED', false),
     'accounting_journal_enabled' => env('WEPOS_ACCOUNTING_JOURNAL_ENABLED', false),
+    'receivable_gl_enabled'=>env('WEPOS_RECEIVABLE_GL_ENABLED',false),
     'inventory_gl_enabled'=>env('WEPOS_INVENTORY_GL_ENABLED',false),
     'actual_cost_enabled'=>env('WEPOS_ACTUAL_COST_ENABLED',false),
     'actual_cost_method'=>env('WEPOS_ACTUAL_COST_METHOD','disabled'),

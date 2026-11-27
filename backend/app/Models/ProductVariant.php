@@ -48,7 +48,7 @@ class ProductVariant extends Model
                 throw new \App\Services\OrderException('Saldo varian lokasi harus melalui ledger.',409);
         });
         static::creating(function($v){if((int)$v->stock_quantity!==0&&Product::whereKey($v->product_id)->where('warehouse_tracking',true)->exists())throw new \App\Services\OrderException('Varian lokasi baru harus kosong.',409);});
-        static::deleting(function($v){if(Product::withTrashed()->whereKey($v->product_id)->where('warehouse_tracking',true)->exists())throw new \App\Services\OrderException('Arsipkan varian lokasi.',409);});
+        static::deleting(function($v){if(\Illuminate\Support\Facades\DB::table('inventory_gl_profiles')->where('product_id',$v->product_id)->where('variant_key',$v->id)->exists())throw new \App\Services\OrderException('Histori varian GL harus dipertahankan.',409);if(Product::withTrashed()->whereKey($v->product_id)->where('warehouse_tracking',true)->exists())throw new \App\Services\OrderException('Arsipkan varian lokasi.',409);});
     }
 
     /**
