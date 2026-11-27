@@ -51,7 +51,7 @@ final class WarehouseHistoricalSales
             DB::table('warehouse_stock_profiles')->where('product_id',$p->id)->exists()||
             DB::table('warehouse_stock_movements')->where('product_id',$p->id)->exists()||
             DB::table('warehouse_stock_balances')->where('product_id',$p->id)->exists())throw new OrderException('Produk tidak memenuhi scope histori penjualan.',409);
-        if(DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('kind','warehouse_history_open')->where('subject_id',$p->id)
+        if(DB::table('finance_authorizations')->where('store_id',$u->store_id)->whereIn('kind',['warehouse_history_open','warehouse_history_v2'])->where('subject_id',$p->id)
             ->whereIn('state',['pending','approved'])->when($except!==null,fn($q)=>$q->where('id','!=',$except))->exists())throw new OrderException('Dokumen pembukaan sudah ada.',409);
         $r=$this->replay($p,$a,(int)$p->stock_quantity);
         if(!hash_equals($r['digest'],$a['source_digest']??''))throw new OrderException('Digest histori/physical count berubah.',409);
@@ -78,19 +78,19 @@ final class WarehouseHistoricalSales
     {
         $e=DB::table('warehouse_historical_sale_evidence')->where('store_id',$p->store_id)->where('product_id',$p->id)->first();
         if(!$e)return null;
-        $a=DB::table('finance_authorizations')->where('store_id',$p->store_id)->where('id',$e->authorization_id)->where('kind','warehouse_history_open')->where('state','approved')->first();
+        $a=DB::table('finance_authorizations')->where('store_id',$p->store_id)->where('id',$e->authorization_id)->whereIn('kind',['warehouse_history_open','warehouse_history_v2'])->where('state','approved')->first();
         $o=DB::table('warehouse_opening_evidence')->where('store_id',$p->store_id)->where('product_id',$p->id)->where('id',$e->opening_id)->first();
         if(!$a||!$o||(int)$a->subject_id!==(int)$p->id||(int)$o->last_ledger_id!==(int)$e->last_ledger_id||
             (int)$o->default_warehouse_id!==(int)$a->warehouse_default_id||$a->source_digest!==$e->digest||$o->history_digest!==$e->digest)
             throw new OrderException('Bukti lokasi historis berubah.',409);
         FinanceAuthorizations::assertFingerprint($a);
-        $r=$this->replay($p,(array)$a,(int)$o->stock,(int)$e->last_ledger_id);
+        $r=$a->kind==='warehouse_history_v2'?app(WarehouseHistoricalTransactions::class)->replay($p,(array)$a,(int)$o->stock,(int)$e->last_ledger_id):$this->replay($p,(array)$a,(int)$o->stock,(int)$e->last_ledger_id);
         if(!hash_equals($e->digest,$r['digest'])||$r['last_ledger_id']!==(int)$e->last_ledger_id)throw new OrderException('Digest histori lokasi berbeda.',409);
         return $r;
     }
-    public function originalLocation(Product $p,int $order,int $quantity): int
+    public function originalLocation(Product $p,int $order,int $quantity,int $variant=0): int
     {
-        $r=$this->verified($p);$sale=$r['sales'][$order]??null;
+        $r=$this->verified($p);$sale=$r['sales'][$variant.':'.$order]??($variant===0?($r['sales'][$order]??null):null);
         if(!$sale||$sale[1]!==$quantity)throw new OrderException('Lokasi asli penjualan belum terbukti.',409);
         return $sale[0];
     }

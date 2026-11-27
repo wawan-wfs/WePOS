@@ -15,7 +15,7 @@ final class FinanceRequestFingerprint
         }
         if($k==='inventory_opening'){$p['valuation_method']=$r['valuation_method'];$p['source_digest']=$r['source_digest'];}
         if($k==='entity_opening')$p['opening_lines']=$r['opening_lines'];
-        if($k==='warehouse_history_open'){
+        if(in_array($k,['warehouse_history_open','warehouse_history_v2'],true)){
             $p['warehouse_mapping']=$r['warehouse_mapping'];$p['warehouse_physical']=$r['warehouse_physical'];
             $p['warehouse_default_id']=(int)$r['warehouse_default_id'];$p['source_digest']=$r['source_digest'];
         }

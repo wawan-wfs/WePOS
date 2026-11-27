@@ -133,11 +133,15 @@ final class SupplierReturns
                 $profile=DB::table('warehouse_stock_profiles')->where('store_id',$u->store_id)->where('product_id',$p->id)->lockForUpdate()->first();
                 $original=DB::table('warehouse_stock_movements')->where('store_id',$u->store_id)->where('product_id',$p->id)
                     ->where('stock_ledger_id',$line['receipt_ledger_id'])->where('variant_key',$variant??0)->where('kind','aggregate')->first();
-                if(!$profile||!$original||$original->source_id!==null||(int)$original->quantity!==$line['received']||
-                    (int)$original->destination_id<1||
-                    (isset($line['warehouse_id'])&&(int)$line['warehouse_id']!==(int)$original->destination_id))
-                    throw new OrderException('Lokasi penerimaan asli tidak cocok.',409);
-                $location=(int)$original->destination_id;
+                if(!$profile)throw new OrderException('Profil gudang tidak tersedia.',409);
+                if(!$original){
+                    $location=app(WarehouseHistoricalTransactions::class)->receiptLocation($p,(int)$line['receipt_ledger_id'],(int)($variant??0),(int)$line['received']);
+                }else{
+                    if($original->source_id!==null||(int)$original->quantity!==$line['received']||(int)$original->destination_id<1)
+                        throw new OrderException('Lokasi penerimaan asli tidak cocok.',409);
+                    $location=(int)$original->destination_id;
+                }
+                if(isset($line['warehouse_id'])&&(int)$line['warehouse_id']!==$location)throw new OrderException('Lokasi receipt berubah.',409);
             }
             if(VariantStock::isVariant($p)){
                 if(!$variant)throw new OrderException('Varian retur tidak valid.',409);

@@ -114,6 +114,7 @@ jobs:
         php scripts/check-ledger-period.php
         php scripts/check-invoice-debit.php
         php scripts/check-provider-payout.php
+        php scripts/check-warehouse-history-v2.php
         php scripts/check-midtrans-status.php
         php scripts/check-historical-tender.php
         python3 -W error::ResourceWarning scripts/check-recovery-history-sql.py
