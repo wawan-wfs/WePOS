@@ -32,7 +32,7 @@ final class VariantMasterDataGuard
     {
         if(DB::transactionLevel()<1)throw new \LogicException('Policy guard requires transaction');
         $products=$m->products()->where('products.store_id',$m->store_id)
-            ->whereHas('variants',fn($q)=>$q->whereNotNull('modifier_group_ids')->orWhereNotNull('modifier_option_ids'))
+            ->whereHas('variants',fn($q)=>$q->where(fn($x)=>$x->whereNotNull('modifier_group_ids')->orWhereNotNull('modifier_option_ids')))
             ->orderBy('products.id')->limit(101)->lockForUpdate()->get();
         if($products->count()>100)throw new OrderException('Batas produk terkait terlampaui; perubahan tidak diterapkan.',409);
         foreach($products as $p)self::product($p);

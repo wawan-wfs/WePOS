@@ -130,6 +130,14 @@ final class IntegratedWarehouseReceiptTest extends TestCase
         $this->assertDatabaseCount('warehouse_opening_evidence',1);
     }
 
+    public function test_untracked_warehouse_reconciliation_does_not_invent_location(): void
+    {
+        $p=$this->productFixture();$p->adjustStock(10,'in','Historical count',$this->owner->id);
+        $this->actingAs($this->owner)->getJson('/warehouse-reconciliation/'.$p->id)->assertOk()
+            ->assertJsonPath('verified',false)->assertJsonPath('unlocated_ledger_count',1);
+        $this->assertFalse((bool)$p->fresh()->warehouse_tracking);
+    }
+
     public function test_historical_variant_opening_from_actual_opname(): void
     {
         $p=$this->productFixture();$a=$this->location('VOPEN-A');$b=$this->location('VOPEN-B');

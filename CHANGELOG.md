@@ -1,5 +1,14 @@
 # WePOS changelog
 
+## Phase 11 — entity opening, partial invoice and archive reconciliation (CI deferred)
+- Two-person incremental entity opening with disjoint account scope, exact documented AP/AR bank clearing and original-match reversal guard; no provider settlement claim.
+- External AR due dates and verified aging; unknown historic due dates are explicit.
+- Partial receipt invoice quantity reservations, nonrecoverable tax and freight expense policy; existing full invoices and credit reversal retained. Partial invoice credits require future exact allocation.
+- WA1 complete scoped encrypted journal snapshot within 100 records/240 KB, atomic import after batched read-only receipt reconciliation, no automatic resend.
+- Warehouse location movement replay and reconciliation against persisted balances/revisions, no inferred historical locations. Web/mobile API and web ledger panel.
+- Persistent variant policy protection across web/mobile master data changes and staged product-image replacement.
+- 46 new standalone PHP checks and 123 re-run prior PHP/JVM checks (169 total); framework and device acceptance pending.
+
 ## Phase 11 — inventory GL, approved AP/AR and portable recovery (CI deferred)
 - Default-off line-level invoice matching with exact receipt quantities and minor-unit prices; approved external AP payment evidence and original reversal share balance cap with supplier credits.
 - Approved inventory opening uses verified FIFO/weighted average and digest; enrolled inventory receipt, sale/COGS, refund and supplier return postings share source transaction. Historical refund before opening posts to opening equity, not current COGS.

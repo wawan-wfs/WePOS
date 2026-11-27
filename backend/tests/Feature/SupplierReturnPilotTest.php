@@ -227,6 +227,58 @@ final class SupplierReturnPilotTest extends TestCase
         $this->assertDatabaseCount('accounting_entries',0);
     }
 
+    public function test_partial_invoice_reservations_and_document_matched_bank_reversal(): void
+    {
+        [$p,$po,$item,$batch]=$this->fixture();
+        $this->manager->givePermissionTo(['view_finance','manage_expenses']);
+        config(['mobile_checkout.entity_gl_enabled'=>true,'mobile_checkout.accounting_journal_enabled'=>true,
+            'mobile_checkout.bank_document_matching_enabled'=>true,'mobile_checkout.supplier_payable_enabled'=>true,
+            'mobile_checkout.partial_invoice_enabled'=>true,'mobile_checkout.supplier_payment_enabled'=>true]);
+        $path='/operations/finance-evidence';
+        $draft=function(array $data)use($path){return $this->actingAs($this->manager)->postJson($path,$data+[
+            'request_key'=>(string)Str::uuid(),'variant_key'=>0,'reason'=>'Review original evidence']);};
+        $approve=function(int $id)use($path){return $this->actingAs($this->owner)->postJson($path.'/'.$id.'/decision',['decision'=>'approve','reason'=>'Reviewed independently']);};
+        $opening=$draft(['kind'=>'entity_opening','subject_id'=>$this->store->id,'amount'=>'1000.00','document_ref'=>'ENTITY-OPEN',
+            'document_sha256'=>str_repeat('a',64),'opening_lines'=>[['account'=>'bank','debit'=>100000,'credit'=>0],['account'=>'capital','debit'=>0,'credit'=>100000]]])->assertOk()->json('id');
+        $approve($opening)->assertOk();
+        $receipt=$this->actingAs($this->manager)->getJson($path.'/receipt/'.$batch)->assertOk()->json();
+        $line=array_values($receipt['lines'])[0];
+        $doc=['kind'=>'supplier_invoice_partial','subject_id'=>$batch,'amount'=>'330.00','document_ref'=>'PARTIAL-ONE','document_sha256'=>str_repeat('b',64),
+            'invoice_lines'=>[['ledger_id'=>$line['ledger_id'],'quantity'=>3,'unit_minor'=>10000]],'tax_minor'=>1000,'freight_minor'=>2000];
+        $id=$draft($doc)->assertOk()->json('id');
+        $draft(array_replace($doc,['document_ref'=>'OVER','document_sha256'=>str_repeat('c',64),'amount'=>'400.00','tax_minor'=>0,'freight_minor'=>0,
+            'invoice_lines'=>[['ledger_id'=>$line['ledger_id'],'quantity'=>4,'unit_minor'=>10000]]]))->assertConflict();
+        $approve($id)->assertOk();
+        $id2=$draft(array_replace($doc,['document_ref'=>'PARTIAL-TWO','document_sha256'=>str_repeat('d',64),'amount'=>'300.00','tax_minor'=>0,'freight_minor'=>0]))->assertOk()->json('id');
+        $approve($id2)->assertOk();
+        $pay=$draft(['kind'=>'supplier_payment','subject_id'=>$id,'amount'=>'330.00','document_ref'=>'PARTIAL-PAY','document_sha256'=>str_repeat('e',64)])->assertOk()->json('id');
+        $approve($pay)->assertOk();
+        $entry=DB::table('supplier_payable_entries')->where('authorization_id',$pay)->where('kind','payment')->first();
+        $match=$draft(['kind'=>'ap_bank_match','subject_id'=>$entry->id,'amount'=>'330.00','document_ref'=>'BANK-LINE-001','document_sha256'=>str_repeat('f',64)])->assertOk()->json('id');
+        $approve($match)->assertOk()->assertJsonPath('settlement_verified',false);
+        $this->actingAs($this->owner)->postJson($path.'/'.$pay.'/payment-reversal',['reason'=>'Attempt before match reversal','confirm'=>true])->assertConflict();
+        $bank=DB::table('entity_gl_entries')->where('authorization_id',$match)->first();
+        config(['mobile_checkout.bank_document_matching_enabled'=>false]);
+        $reverse=$draft(['kind'=>'bank_match_reverse','subject_id'=>$bank->id,'amount'=>'330.00','document_ref'=>'BANK-REV-001','document_sha256'=>str_repeat('1',64)])->assertOk()->json('id');
+        $approve($reverse)->assertOk();
+        $this->actingAs($this->owner)->postJson($path.'/'.$pay.'/payment-reversal',['reason'=>'Corrected original payment','confirm'=>true])->assertOk();
+        $this->assertDatabaseCount('entity_gl_entries',3);
+        $report=$this->actingAs($this->owner)->getJson('/operations/general-ledger/report')->assertOk()->json();
+        $this->assertSame($report['debit'],$report['credit']);
+    }
+
+    public function test_receivable_aging_preserves_unknown_due_dates(): void
+    {
+        $this->manager->givePermissionTo(['view_finance','manage_expenses']);
+        config(['mobile_checkout.receivable_gl_enabled'=>true]);$path='/operations/finance-evidence';
+        $c=\App\Models\Customer::create(['store_id'=>$this->store->id,'name'=>'Aging fixture']);
+        $id=$this->actingAs($this->manager)->postJson($path,['request_key'=>(string)Str::uuid(),'kind'=>'receivable_opening','subject_id'=>$c->id,
+            'variant_key'=>0,'amount'=>'100.00','document_ref'=>'AGING-1','document_sha256'=>str_repeat('a',64),'reason'=>'External opening',
+            'due_date'=>now()->subDays(31)->toDateString()])->assertOk()->json('id');
+        $this->actingAs($this->owner)->postJson($path.'/'.$id.'/decision',['decision'=>'approve','reason'=>'Reviewed opening'])->assertOk();
+        $this->actingAs($this->owner)->getJson('/operations/general-ledger/aging')->assertOk()->assertJsonPath('buckets.31_60',10000)->assertJsonPath('total_minor',10000);
+    }
+
     public function test_competing_draft_and_overreturn_rejected_without_double_stock(): void
     {
         [$p,$po,$item,$batch]=$this->fixture(true);

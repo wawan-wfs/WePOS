@@ -66,8 +66,19 @@ final class EntityLedger
         try{
             if(!hash_equals($r->digest,$this->digest((array)$r)))throw new \InvalidArgumentException('Digest');
             $lines=json_decode($r->lines,true,512,JSON_THROW_ON_ERROR);$amount=(int)$r->amount_minor;
-            if($r->kind==='entity_opening')$expected=EntityLedgerPolicy::opening($lines,$amount);
-            elseif(in_array($r->kind,['ap_bank_match','ar_bank_match'],true))$expected=EntityLedgerPolicy::bank($r->kind,$amount,$amount);
+            $auth=DB::table('finance_authorizations')->where('store_id',$r->store_id)->where('id',$r->authorization_id)->where('state','approved')->first();
+            if(!$auth||$auth->kind!==$r->kind||(int)$auth->subject_id!==(int)$r->source_id||(int)$auth->amount_minor!==$amount||
+                (int)$auth->decided_by!==(int)$r->actor_id)throw new \InvalidArgumentException('Authorization');
+            if($r->kind==='entity_opening')$expected=EntityLedgerPolicy::opening(json_decode($auth->opening_lines,true,512,JSON_THROW_ON_ERROR),$amount);
+            elseif(in_array($r->kind,['ap_bank_match','ar_bank_match'],true)){
+                $ap=$r->kind==='ap_bank_match';$table=$ap?'supplier_payable_entries':'receivable_gl_entries';
+                $source=DB::table($table)->where('store_id',$r->store_id)->where('id',$r->source_id)->where('kind',$ap?'payment':'collection')->first();
+                if(!$source)throw new \InvalidArgumentException('Missing bank source');
+                if($ap)app(ProcurementAccounts::class)->verifiedLines($source);else app(ReceivableGl::class)->verifiedLines($source);
+                if(DB::table($table)->where('reverses_id',$source->id)->exists()&&!DB::table(self::TABLE)->where('reverses_id',$r->id)->exists())
+                    throw new \InvalidArgumentException('Reversed source with unmatched bank reversal');
+                $expected=EntityLedgerPolicy::bank($r->kind,$amount,(int)$source->amount_minor);
+            }
             elseif($r->kind==='bank_match_reverse'){
                 $o=DB::table(self::TABLE)->where('store_id',$r->store_id)->where('id',$r->reverses_id)->whereIn('kind',['ap_bank_match','ar_bank_match'])->first();
                 if(!$o||(int)$r->source_id!==(int)$o->id||$amount!==(int)$o->amount_minor)throw new \InvalidArgumentException('Original');

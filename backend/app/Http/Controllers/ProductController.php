@@ -299,9 +299,8 @@ class ProductController extends Controller
         $newImage=null;$oldImage=null;
         if($request->hasFile('image')){
             $file=$request->file('image');
-            $newImage=$file->storeAs('public','products/'.Str::uuid().'.'.$file->extension());
+            $newImage=$file->storeAs('products',Str::uuid().'.'.$file->extension(),'public');
             if(!$newImage)return back()->withErrors(['image'=>'Gambar tidak dapat disimpan.']);
-            $newImage=preg_replace('/\Apublic\//','',$newImage);
         }
         try{
             \Illuminate\Support\Facades\DB::transaction(function()use($user,$product,$validated,$newImage,&$oldImage){
