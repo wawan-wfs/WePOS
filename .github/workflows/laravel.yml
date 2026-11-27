@@ -111,6 +111,7 @@ jobs:
         php scripts/check-warehouse-historical-sales.php
         php scripts/check-finance-fingerprint.php
         php scripts/check-credit-tender.php
+        php scripts/check-ledger-period.php
         php scripts/check-midtrans-status.php
         php scripts/check-historical-tender.php
         python3 -W error::ResourceWarning scripts/check-recovery-history-sql.py

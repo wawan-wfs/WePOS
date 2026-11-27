@@ -23,6 +23,7 @@ final class PartialInvoices
             foreach($rows as $r){
                 if($r->document_ref===$p['document_ref']||(int)$r->subject_id!==(int)$p['subject_id']||$r->kind==='supplier_invoice')
                     throw new \InvalidArgumentException('Duplicate invoice or full invoice already used');
+                FinanceAuthorizations::assertFingerprint($r);
                 $m=$this->match($receipt,$reserved,(array)$r);
                 foreach($m['lines'] as $l)$reserved[$l['ledger_id']]=($reserved[$l['ledger_id']]??0)+$l['quantity'];
             }
@@ -40,7 +41,22 @@ final class PartialInvoices
         if(!$a||(int)$a->subject_id!==(int)$entry->receipt_batch_id||(int)$a->supplier_id!==(int)$entry->supplier_id||(int)$a->amount_minor!==(int)$entry->amount_minor)
             throw new OrderException('Otorisasi invoice parsial tidak cocok.',409);
         $receipt=app(ReceiptEvidence::class)->batch((int)$entry->store_id,(int)$entry->receipt_batch_id);
-        try{$m=$this->match($receipt,[],(array)$a);return PartialInvoicePolicy::posting($m['goods_minor'],$m['tax_minor'],$m['freight_minor'],$m['total_minor']);}
+        FinanceAuthorizations::assertFingerprint($a);
+        try{
+            $rows=DB::table('finance_authorizations')->where('store_id',$entry->store_id)->where('subject_id',$entry->receipt_batch_id)
+                ->whereIn('kind',['supplier_invoice','supplier_invoice_partial'])->where('state','approved')->orderBy('id')->limit(101)->get();
+            if($rows->count()>100)throw new \InvalidArgumentException('Receipt invoice bound');
+            $reserved=[];$matched=null;
+            foreach($rows as $r){
+                if($r->kind!=='supplier_invoice_partial')throw new \InvalidArgumentException('Mixed full and partial invoice');
+                FinanceAuthorizations::assertFingerprint($r);
+                $m=$this->match($receipt,$reserved,(array)$r);
+                foreach($m['lines'] as $l)$reserved[$l['ledger_id']]=($reserved[$l['ledger_id']]??0)+$l['quantity'];
+                if((int)$r->id===(int)$a->id)$matched=$m;
+            }
+            if(!$matched)throw new \InvalidArgumentException('Missing invoice');
+            return PartialInvoicePolicy::posting($matched['goods_minor'],$matched['tax_minor'],$matched['freight_minor'],$matched['total_minor']);
+        }
         catch(\InvalidArgumentException|\JsonException){throw new OrderException('Bukti posting invoice parsial tidak valid.',409);}
     }
 }

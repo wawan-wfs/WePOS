@@ -42,7 +42,8 @@ final class GeneralLedgerController extends Controller
     public function report(Request $r,GeneralLedgerReport $service)
     {
         abort_unless(FinanceAuthorizations::canRead($r->user()),403);
-        try{return response()->json($service->report($r->user()))->header('Cache-Control','no-store, private');}
+        $d=$r->validate(['from'=>['required_with:to','date_format:Y-m-d'],'to'=>['required_with:from','date_format:Y-m-d','after_or_equal:from']]);
+        try{return response()->json($service->report($r->user(),$d['from']??null,$d['to']??null))->header('Cache-Control','no-store, private');}
         catch(OrderException $e){return response()->json(['message'=>$e->getMessage()],$e->status)->header('Cache-Control','no-store, private');}
     }
 }

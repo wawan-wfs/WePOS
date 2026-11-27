@@ -5,7 +5,7 @@ import {apiRequest} from '@/lib/api';
 
 type Aging={as_of:string;buckets:Record<string,number>;total_minor:number;data:{customer_id:number;authorization_id:number;due_date:string|null;outstanding_minor:number;bucket:string}[];scope:string};
 type CreditAging={as_of:string;total_minor:number;scope:string;data:{order_id:number;customer_id:number;due_date:string;outstanding_minor:number;collected_minor:number;state:string;bucket:string}[];entries:{id:number;kind:string;amount_minor:number;authorization_id:number}[]};
-type Trial={accounts:{account:string;debit:number;credit:number}[];debit:number;credit:number;counts:Record<string,number>;inventory_profiles:number;scope:string;source_coverage:Record<string,{count:number;sample_ids:number[]}|boolean|string[]>;subledger_reconciliation:Record<string,{journal_minor:number;source_minor:number}>};
+type Trial={accounts:{account:string;debit:number;credit:number}[];debit:number;credit:number;counts:Record<string,number>;inventory_profiles:number;scope:string;posting_period?:{from:string;to:string;accounts:{account:string;opening_minor:number;debit_minor:number;credit_minor:number;closing_minor:number}[]};source_coverage:Record<string,{count:number|null;sample_ids:number[]}|boolean|string[]>;subledger_reconciliation:Record<string,{journal_minor:number;source_minor:number}>};
 const money=(n:number)=>new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',minimumFractionDigits:2}).format(n/100);
 const names:Record<string,string>={inventory:'Persediaan',opening_equity:'Ekuitas pembukaan persediaan',cost_of_goods_sold:'Harga pokok penjualan',supplier_payable:'Utang supplier',accounts_receivable:'Piutang pelanggan',receivable_opening_equity:'Ekuitas pembukaan piutang',cash:'Kas',sales_revenue:'Pendapatan penjualan',tax_payable:'Utang pajak',goods_received_clearing:'Clearing barang diterima',supplier_return_clearing:'Clearing retur supplier',payment_attestation_clearing:'Clearing bukti pembayaran',collection_attestation_clearing:'Clearing bukti penerimaan'};
 export default function GeneralLedger(){
@@ -13,12 +13,13 @@ export default function GeneralLedger(){
     const [aging,setAging]=useState<Aging|null>(null);
     const [credit,setCredit]=useState<CreditAging|null>(null);
     const lock=useRef(false);
+    const [from,setFrom]=useState(''),[to,setTo]=useState('');
     async function loadCredit(){if(lock.current)return;lock.current=true;setBusy(true);setError('');setCredit(null);try{const r=await apiRequest<CreditAging>('/operations/general-ledger/credit-aging');if(!r.ok||r.data.scope!=='pos_credit_orders_only'){setError(r.error??'Piutang POS belum terverifikasi.');return;}setCredit(r.data);}finally{lock.current=false;setBusy(false);}}
     async function loadAging(){if(lock.current)return;lock.current=true;setBusy(true);setError('');setAging(null);try{const r=await apiRequest<Aging>('/operations/general-ledger/aging');if(!r.ok||r.data.scope!=='approved_external_openings_only'){setError(r.error??'Aging belum terverifikasi.');return;}setAging(r.data);}finally{lock.current=false;setBusy(false);}}
     async function run(){
         if(lock.current)return;lock.current=true;setBusy(true);setReport(null);setError('');
         try{
-            const r=await apiRequest<Trial>('/operations/general-ledger/report');
+            const r=await apiRequest<Trial>('/operations/general-ledger/report'+(from&&to?'?'+new URLSearchParams({from,to}).toString():''));
             if(!r.ok||r.data.scope!=='enrolled_pilot_entries_only'||r.data.debit!==r.data.credit){setError(r.error??'Neraca belum terverifikasi.');return;}
             setReport(r.data);
         }finally{lock.current=false;setBusy(false);}
@@ -31,6 +32,7 @@ export default function GeneralLedger(){
                     <div><p className="text-xs uppercase tracking-widest text-muted">WePOS by WFS Project · Finance workspace</p><h2 className="text-3xl font-bold mt-2">Neraca saldo pilot</h2></div>
                     <button className="border rounded-xl px-5 py-3 font-semibold" disabled={busy} onClick={run}>{busy?'Memverifikasi…':'Verifikasi dan muat'}</button>
                 </div>
+                <div className="flex flex-wrap gap-3"><label>Posting mulai<input type="date" value={from} onChange={e=>setFrom(e.target.value)} className="block border rounded-lg p-2 bg-transparent"/></label><label>Sampai<input type="date" value={to} onChange={e=>setTo(e.target.value)} className="block border rounded-lg p-2 bg-transparent"/></label></div>
                 <p className="text-sm text-muted">Kumulatif sejak posting pertama: tender, persediaan yang memiliki pembukaan disetujui, utang supplier, dan piutang pembukaan. Bukan laporan keuangan seluruh toko. Clearing bukan verifikasi rekening bank.</p>
                 <nav className="flex flex-wrap gap-4 text-sm underline"><Link href="/operations/finance-evidence">Register persetujuan</Link><Link href="/operations/reconciliation">Rekonsiliasi periode</Link></nav>
             </section>
@@ -46,6 +48,7 @@ export default function GeneralLedger(){
                 {credit&&<><strong>Total outstanding {money(credit.total_minor)}</strong><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th>Order</th><th>Pelanggan</th><th>Jatuh tempo</th><th>Status</th><th>Saldo</th></tr></thead><tbody>{credit.data.map(r=><tr className="border-t" key={r.order_id}><td>#{r.order_id}</td><td>#{r.customer_id}</td><td>{r.due_date}</td><td>{r.state} / {r.bucket}</td><td>{money(r.outstanding_minor)}</td></tr>)}</tbody></table></div><details><summary>Jurnal terbaru</summary>{credit.entries.map(e=><p key={e.id}>#{e.id} · {e.kind} · {money(e.amount_minor)} · otorisasi #{e.authorization_id}</p>)}</details></>}
             </section>
             {report&&<>
+                {report.posting_period&&<section className="border rounded-2xl p-5 space-y-3"><h3 className="font-semibold">Mutasi posting {report.posting_period.from} — {report.posting_period.to}</h3><p className="text-sm text-muted">Tanggal posting, bukan tanggal ekonomi historis; saldo awal + mutasi = saldo akhir.</p><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th>Akun</th><th>Awal</th><th>Debit</th><th>Kredit</th><th>Akhir</th></tr></thead><tbody>{report.posting_period.accounts.map(r=><tr key={r.account} className="border-t"><td>{names[r.account]??r.account}</td><td>{money(r.opening_minor)}</td><td>{money(r.debit_minor)}</td><td>{money(r.credit_minor)}</td><td>{money(r.closing_minor)}</td></tr>)}</tbody></table></div></section>}
                 <section className="grid sm:grid-cols-3 gap-3" aria-label="Ringkasan neraca">
                     {[['Total debit',money(report.debit)],['Total kredit',money(report.credit)],['Profil persediaan',String(report.inventory_profiles)]].map(([k,v])=><div className="border rounded-2xl p-5" key={k}><p className="text-sm text-muted">{k}</p><strong className="text-xl tabular-nums">{v}</strong></div>)}
                 </section>
