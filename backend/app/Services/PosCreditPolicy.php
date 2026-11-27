@@ -4,10 +4,11 @@ namespace App\Services;
 /** No tender is created by credit issuance or documented external collections. */
 final class PosCreditPolicy
 {
-    public static function issue(int $total,int $tax,int $service): array
+    public static function issue(int $total,int $tax,int $service,int $cash=0): array
     {
-        if($total<1||$total>FinanceControlPolicy::MAX||$tax<0||$service<0||$tax>$total||$service>$total-$tax)throw new \InvalidArgumentException('Credit total');
-        $lines=[['account'=>'accounts_receivable','debit'=>$total,'credit'=>0]];
+        if($total<1||$total>FinanceControlPolicy::MAX||$tax<0||$service<0||$tax>$total||$service>$total-$tax||$cash<0||$cash>=$total)throw new \InvalidArgumentException('Credit total');
+        $lines=[['account'=>'accounts_receivable','debit'=>$total-$cash,'credit'=>0]];
+        if($cash)$lines[]=['account'=>'cash','debit'=>$cash,'credit'=>0];
         foreach(['sales_revenue'=>$total-$tax-$service,'tax_payable'=>$tax,'service_charge_clearing'=>$service] as $a=>$v)if($v)$lines[]=['account'=>$a,'debit'=>0,'credit'=>$v];
         usort($lines,fn($a,$b)=>strcmp($a['account'],$b['account']));FinanceControlPolicy::trial([$lines]);return $lines;
     }

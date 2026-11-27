@@ -37,7 +37,7 @@ final class PosCreditSales
     {
         $o=Order::withTrashed()->where('store_id',$a->store_id)->whereKey($a->order_id)->first();
         if(!$o||$o->trashed()||!hash_equals($a->source_digest,self::digestOrder($o))||(int)$o->customer_id!==(int)$a->customer_id||
-            AccountingPolicy::minor($o->total)!==(int)$a->amount_minor||$o->payments()->exists()||$o->payment_status!=='unpaid')
+            AccountingPolicy::minor($o->total)!==(int)$a->amount_minor+(int)$a->deposit_minor||$o->payments()->exists()||$o->payment_status!=='unpaid')
             throw new OrderException('Bukti order kredit berubah.',409);
         return $o;
     }
@@ -58,9 +58,11 @@ final class PosCreditSales
     {
         if(DB::transactionLevel()<1||(int)$p['variant_key']!==0||(int)$p['amount_minor']<1)throw new OrderException('Scope kredit tidak valid.',409);
         $kind=$p['kind'];$id=(int)$p['subject_id'];$amount=(int)$p['amount_minor'];
+        $deposit=(int)($p['credit_cash_minor']??0);
+        if($kind!=='pos_credit_issue'&&$deposit!==0)throw new OrderException('Uang muka hanya untuk penerbitan kredit.',422);
         if(DB::table('finance_authorizations')->where('store_id',$u->store_id)->whereIn('kind',['pos_credit_issue','pos_credit_collection','pos_credit_reverse','pos_credit_void'])
             ->whereIn('state',['pending','approved'])->when($except!==null,fn($q)=>$q->where('id','!=',$except))
-            ->where(fn($q)=>$q->where('document_ref',$p['document_ref'])->orWhere(fn($x)=>$x->where('kind',$kind)->whereIn('kind',['pos_credit_issue','pos_credit_void','pos_credit_reverse'])->where('subject_id',$id)))->exists())
+            ->where(fn($q)=>$q->where('document_ref',$p['document_ref'])->orWhere('document_sha256',$p['document_sha256'])->orWhere(fn($x)=>$x->where('kind',$kind)->whereIn('kind',['pos_credit_issue','pos_credit_void','pos_credit_reverse'])->where('subject_id',$id)))->exists())
             throw new OrderException('Dokumen atau sumber kredit sudah dipakai.',409);
         if($kind==='pos_credit_issue'){
             if(!$u->checkPermissionTo('access_pos','web'))throw new OrderException('Izin POS wajib.',403);
@@ -82,8 +84,11 @@ final class PosCreditSales
             $external=DB::table('receivable_gl_entries')->where('store_id',$u->store_id)->where('customer_id',$customer->id)->where('kind','opening')->limit(2)->get();
             if($external->count()>1)throw new OrderException('Saldo awal piutang ganda.',409);
             foreach($external as $a){$balance=app(ReceivableGl::class)->balance($u,$a);if($balance>$limit-$used)throw new OrderException('Limit kredit terlampaui.',409);$used+=$balance;}
-            if($amount>$limit-$used)throw new OrderException('Limit kredit pelanggan terlampaui.',409);
-            return ['order'=>$o,'kind'=>'issue','lines'=>PosCreditPolicy::issue($amount,AccountingPolicy::minor($o->tax_amount),AccountingPolicy::minor($o->service_charge))];
+            if($deposit<0||$deposit>=$amount)throw new OrderException('Uang muka harus lebih kecil dari tagihan.',422);
+            $signed=CreditCashPolicy::movement('issue',$amount,$deposit,false);
+            $drawer=app(CreditCashEvidence::class)->plan($u,$p,$signed,(int)$o->shift_id);
+            if($amount-$deposit>$limit-$used)throw new OrderException('Limit kredit pelanggan terlampaui.',409);
+            return ['order'=>$o,'kind'=>'issue','deposit'=>$deposit,'signed'=>$signed,'drawer'=>$drawer,'lines'=>PosCreditPolicy::issue($amount,AccountingPolicy::minor($o->tax_amount),AccountingPolicy::minor($o->service_charge),$deposit)];
         }
         $original=null;
         if($kind==='pos_credit_reverse'){
@@ -96,15 +101,19 @@ final class PosCreditSales
         if($state['state']==='void')throw new OrderException('Piutang telah dibatalkan.',409);
         if($kind==='pos_credit_collection'){
             if($amount>$state['outstanding_minor'])throw new OrderException('Penerimaan melebihi saldo.',409);
-            $event='collection';$lines=FinanceControlPolicy::pair('collection_attestation_clearing','accounts_receivable',$amount);
+            $event='collection';$cash=($p['credit_shift_id']??null)!==null;
+            $lines=FinanceControlPolicy::pair($cash?'cash':'collection_attestation_clearing','accounts_receivable',$amount);
         }elseif($kind==='pos_credit_reverse'){
-            $event='collection_reverse';$lines=PosCreditPolicy::reversal($this->verifiedLines($original));
+            $event='collection_reverse';$originalAuth=DB::table('finance_authorizations')->where('id',$original->authorization_id)->first();
+            $cash=$originalAuth?->credit_shift_id!==null;$lines=PosCreditPolicy::reversal($this->verifiedLines($original));
         }elseif($kind==='pos_credit_void'){
             if(!$u->checkPermissionTo('refund_orders','web'))throw new OrderException('Izin refund wajib.',403);
             if($amount!==(int)$a->amount_minor||$state['collected_minor']!==0)throw new OrderException('Reverse seluruh penerimaan dahulu.',409);
-            $event='void';$lines=PosCreditPolicy::reversal(PosCreditPolicy::issue($amount,AccountingPolicy::minor($o->tax_amount),AccountingPolicy::minor($o->service_charge)));
+            $event='void';$lines=PosCreditPolicy::reversal(PosCreditPolicy::issue($amount+(int)$a->deposit_minor,AccountingPolicy::minor($o->tax_amount),AccountingPolicy::minor($o->service_charge),(int)$a->deposit_minor));
         }else throw new OrderException('Jenis kredit tidak valid.',422);
-        return ['account'=>$a,'order'=>$o,'kind'=>$event,'lines'=>$lines,'reverses_id'=>$original?->id];
+        $signed=CreditCashPolicy::movement($event,$amount,(int)$a->deposit_minor,$cash??false);
+        $drawer=app(CreditCashEvidence::class)->plan($u,$p,$signed);
+        return ['account'=>$a,'order'=>$o,'kind'=>$event,'lines'=>$lines,'reverses_id'=>$original?->id,'signed'=>$signed,'drawer'=>$drawer];
     }
     public function post(User $u,object $auth): void
     {
@@ -112,11 +121,12 @@ final class PosCreditSales
         $p=$this->plan($u,(array)$auth,(int)$auth->id);$o=$p['order'];$kind=$p['kind'];
         if($kind==='issue'){
             $id=DB::table(self::ACC)->insertGetId(['store_id'=>$u->store_id,'order_id'=>$o->id,'customer_id'=>$o->customer_id,'authorization_id'=>$auth->id,
-                'amount_minor'=>$auth->amount_minor,'due_date'=>$auth->due_date,'source_digest'=>$auth->source_digest,'created_at'=>now()]);
+                'amount_minor'=>(int)$auth->amount_minor-$p['deposit'],'deposit_minor'=>$p['deposit'],'due_date'=>$auth->due_date,'source_digest'=>$auth->source_digest,'created_at'=>now()]);
         }else $id=(int)$p['account']->id;
         $row=['store_id'=>$u->store_id,'account_id'=>$id,'authorization_id'=>$auth->id,'actor_id'=>$u->id,'kind'=>$kind,'amount_minor'=>$auth->amount_minor,
             'reverses_id'=>$p['reverses_id']??null,'lines'=>json_encode($p['lines'],JSON_THROW_ON_ERROR),'created_at'=>now()];
         $row['digest']=$this->digest($row);$eid=DB::table(self::ENT)->insertGetId($row);
+        app(CreditCashEvidence::class)->append($u,$auth,$eid,$p['signed'],$p['drawer']);
         if($kind==='issue')app(OrderService::class)->issueCredit($o,$u);
         elseif($kind==='void')app(OrderService::class)->voidCredit($o,$u,$auth->reason);
         else{
@@ -140,11 +150,20 @@ final class PosCreditSales
                 (int)$auth->subject_id!==($r->kind==='collection_reverse'?(int)$r->reverses_id:(int)$a->order_id)||!hash_equals($r->digest,$this->digest((array)$r)))
                 throw new \InvalidArgumentException('Authorization');
             $o=$this->order($a);$amount=(int)$r->amount_minor;$total=(int)$a->amount_minor;
-            $issue=PosCreditPolicy::issue($total,AccountingPolicy::minor($o->tax_amount),AccountingPolicy::minor($o->service_charge));
-            if(in_array($r->kind,['issue','void'],true)&&$amount!==$total)throw new \InvalidArgumentException('Total');
+            $deposit=(int)$a->deposit_minor;
+            $issue=PosCreditPolicy::issue($total+$deposit,AccountingPolicy::minor($o->tax_amount),AccountingPolicy::minor($o->service_charge),$deposit);
+            if(($r->kind==='issue'&&($amount!==$total+$deposit||(int)$auth->credit_cash_minor!==$deposit))||($r->kind==='void'&&$amount!==$total))throw new \InvalidArgumentException('Total');
             if($r->kind==='issue'&&((int)$a->authorization_id!==(int)$auth->id||$a->due_date!==$auth->due_date||$a->source_digest!==$auth->source_digest))throw new \InvalidArgumentException('Opening evidence');
-            $expected=match($r->kind){'issue'=>$issue,'void'=>PosCreditPolicy::reversal($issue),'collection'=>FinanceControlPolicy::pair('collection_attestation_clearing','accounts_receivable',$amount),
-                'collection_reverse'=>FinanceControlPolicy::pair('accounts_receivable','collection_attestation_clearing',$amount)};
+            $cash=$auth->credit_shift_id!==null;
+            if($r->kind==='collection_reverse'){
+                $original=DB::table(self::ENT)->where('store_id',$r->store_id)->where('account_id',$r->account_id)->where('id',$r->reverses_id)->where('kind','collection')->first();
+                if(!$original||(int)$original->amount_minor!==$amount)throw new \InvalidArgumentException('Original collection');
+                $oa=DB::table('finance_authorizations')->where('id',$original->authorization_id)->first();
+                if(!$oa||($oa->credit_shift_id!==null)!==$cash)throw new \InvalidArgumentException('Collection method mismatch');
+            }
+            $expected=match($r->kind){'issue'=>$issue,'void'=>PosCreditPolicy::reversal($issue),'collection'=>FinanceControlPolicy::pair($cash?'cash':'collection_attestation_clearing','accounts_receivable',$amount),
+                'collection_reverse'=>FinanceControlPolicy::pair('accounts_receivable',$cash?'cash':'collection_attestation_clearing',$amount)};
+            app(CreditCashEvidence::class)->verify($r,$auth,CreditCashPolicy::movement($r->kind,$amount,$deposit,$cash));
             if(json_decode($r->lines,true,512,JSON_THROW_ON_ERROR)!==$expected)throw new \InvalidArgumentException('Lines');
             return $expected;
         }catch(\InvalidArgumentException|\JsonException){throw new OrderException('Integritas jurnal kredit gagal.',409);}
@@ -159,7 +178,7 @@ final class PosCreditSales
             foreach($rows as $a){
                 $s=$this->state($a);if($s['outstanding_minor']>FinanceControlPolicy::MAX-$total)throw new OrderException('Batas saldo kredit.',409);
                 $total+=$s['outstanding_minor'];$out[]=['order_id'=>(int)$a->order_id,'customer_id'=>(int)$a->customer_id,'due_date'=>$a->due_date,
-                    'amount_minor'=>(int)$a->amount_minor,'bucket'=>EntityLedgerPolicy::aging($asOf,$a->due_date,$s['outstanding_minor'])]+$s;
+                    'amount_minor'=>(int)$a->amount_minor,'deposit_minor'=>(int)$a->deposit_minor,'gross_minor'=>(int)$a->amount_minor+(int)$a->deposit_minor,'bucket'=>EntityLedgerPolicy::aging($asOf,$a->due_date,$s['outstanding_minor'])]+$s;
             }
             $entries=DB::table(self::ENT)->where('store_id',$u->store_id)->orderByDesc('id')->limit(101)->get();
             $recent=[];foreach($entries->take(100) as $e){$this->verifiedLines($e);$recent[]=['id'=>(int)$e->id,'kind'=>$e->kind,'amount_minor'=>(int)$e->amount_minor,'authorization_id'=>(int)$e->authorization_id,'reverses_id'=>$e->reverses_id===null?null:(int)$e->reverses_id];}

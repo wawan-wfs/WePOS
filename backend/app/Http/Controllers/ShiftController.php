@@ -226,6 +226,7 @@ class ShiftController extends Controller
             'cash_out' => $shift->cashLogs()->where('type', 'cash_out')->sum('amount'),
         ];
 
+        $stats['credit_cash']=app(\App\Services\CreditCashEvidence::class)->shiftSummary($shift);
         $stats['expected_cash'] = $shift->opening_cash + $stats['cash_sales'] + $stats['cash_in'] - $stats['cash_out'];
 
         return response()->json([
@@ -282,6 +283,7 @@ class ShiftController extends Controller
         $stats['cash_sales'] = $shift->cashSales();
         $stats['cash_in'] = (float) $shift->cashLogs->where('type', 'cash_in')->sum('amount');
         $stats['cash_out'] = (float) $shift->cashLogs->where('type', 'cash_out')->sum('amount');
+        $stats['credit_cash']=app(\App\Services\CreditCashEvidence::class)->shiftSummary($shift);
         $stats['expected_cash'] = $shift->calculateExpectedCash();
 
         // Slim order list for the page; the full relation (items, payments) is not sent to the browser

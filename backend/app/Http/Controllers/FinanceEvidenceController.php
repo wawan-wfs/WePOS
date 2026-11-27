@@ -19,6 +19,7 @@ final class FinanceEvidenceController extends Controller
         $data=$request->validate(['request_key'=>['required','uuid'],'kind'=>['required','in:standard_cost,supplier_credit,supplier_invoice,supplier_invoice_partial,supplier_payment,inventory_opening,receivable_opening,receivable_collection,entity_opening,ap_bank_match,ar_bank_match,bank_match_reverse,pos_credit_issue,pos_credit_collection,pos_credit_reverse,pos_credit_void,historical_tender'],
             'opening_lines'=>['required_if:kind,entity_opening','array','list','min:2','max:8'],'opening_lines.*'=>['required','array:account,debit,credit'],
             'opening_lines.*.account'=>['required','string','max:40','distinct'],'opening_lines.*.debit'=>['required','integer','min:0','max:999999999999999'],'opening_lines.*.credit'=>['required','integer','min:0','max:999999999999999'],
+            'credit_cash_minor'=>['sometimes','integer','min:0','max:999999999999999'],'credit_shift_id'=>['sometimes','integer','min:1'],
             'due_date'=>['required_if:kind,pos_credit_issue','nullable','date_format:Y-m-d'],
             'subject_id'=>['required','integer','min:1'],'variant_key'=>['nullable','integer','min:0'],
             'valuation_method'=>['required_if:kind,inventory_opening','nullable','in:fifo,weighted_average'],'source_digest'=>['required_if:kind,inventory_opening,pos_credit_issue,historical_tender','nullable','regex:/\A[a-f0-9]{64}\z/'],

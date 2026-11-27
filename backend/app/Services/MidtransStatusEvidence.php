@@ -13,7 +13,7 @@ final class MidtransStatusEvidence
         if(!$r||DB::table('pos_credit_entries')->where('reverses_id',$id)->exists())throw new OrderException('Collection asli tidak tersedia.',409);
         app(PosCreditSales::class)->verifiedLines($r);
         $auth=DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('id',$r->authorization_id)->first();
-        if(!$auth||$auth->document_ref!==strtoupper($order))throw new OrderException('Referensi provider tidak cocok dengan bukti collection.',409);
+        if(!$auth||$auth->credit_shift_id!==null||$auth->document_ref!==strtoupper($order))throw new OrderException('Referensi provider tidak cocok dengan bukti collection.',409);
         return $r;
     }
     public function verify(User $u,int $entry,string $order): array
