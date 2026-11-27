@@ -54,6 +54,7 @@ final class MasterDataController
                 if(!in_array($kind,['variants','options'],true))$model->store_id=$u->store_id;
             }
             $model->fill($data)->save();
+            $this->guardPolicies($kind,$model);
             if($kind==='variants')$this->syncVariantFlag((int)$model->product_id,$u->store_id);
             $this->audit($u,$kind,$model,$id===null?'created':'updated');
             return $this->project($kind,$u,$model->fresh());
@@ -94,6 +95,7 @@ final class MasterDataController
                 $m->update(['is_active'=>$active]);
                 if($kind==='variants')$this->syncVariantFlag((int)$m->product_id,$u->store_id);
             }
+            $this->guardPolicies($kind,$m);
             $this->audit($u,$kind,$m,$active?'activated':'archived');
             return $this->project($kind,$u,$m);
         });
@@ -110,7 +112,7 @@ final class MasterDataController
                 throw new OrderException('Relasi produk berubah.',409);
             $ids=Modifier::where('store_id',$u->store_id)->active()->whereIn('id',$data['modifier_ids'])->orderBy('id')->lockForUpdate()->pluck('id')->all();
             if(count($ids)!==count($data['modifier_ids']))throw new OrderException('Modifier tidak valid.');
-            $p->modifiers()->sync($ids);$p->update(['has_modifiers'=>count($ids)>0]);
+            $p->modifiers()->sync($ids);\App\Services\VariantMasterDataGuard::product($p);$p->update(['has_modifiers'=>count($ids)>0]);
             $this->audit($u,'attachments',$p,'updated');
             return ['id'=>$id,'modifier_ids'=>$ids,'revision'=>MasterDataRevision::hash('attachments',$u->store_id,$id,['ids'=>array_map('intval',$ids)])];
         });
@@ -183,6 +185,13 @@ final class MasterDataController
         }
         if($kind==='suppliers'&&$model&&$model->status!==$data['status'])throw new OrderException('Gunakan tindakan status terpisah.');
         if($kind==='customers'&&$model?->trashed())throw new OrderException('Aktifkan pelanggan terlebih dahulu.');
+    }
+
+    private function guardPolicies(string $kind,Model $m): void
+    {
+        if($kind==='modifiers')\App\Services\VariantMasterDataGuard::modifier($m);
+        elseif($kind==='options')\App\Services\VariantMasterDataGuard::modifier($m->modifier()->firstOrFail());
+        elseif($kind==='variants')\App\Services\VariantMasterDataGuard::product($m->product()->lockForUpdate()->firstOrFail());
     }
 
     private function syncVariantFlag(int $id,int $store): void

@@ -94,6 +94,7 @@ class ModifierController extends Controller
         DB::transaction(function()use($user,$modifier,$validated){
             $u=PosWriteGuard::operator($user);
             abort_unless($u->checkPermissionTo('edit_products','web'),403);
+            \App\Models\Store::whereKey($u->store_id)->lockForUpdate()->firstOrFail();
             $locked=Modifier::where('store_id',$u->store_id)->whereKey($modifier->id)->lockForUpdate()->firstOrFail();
             $ids=collect($validated['options'])->pluck('id')->filter()->map(fn($id)=>(int)$id)->values()->all();
             if($locked->options()->whereIn('id',$ids)->count()!==count($ids))
@@ -110,6 +111,8 @@ class ModifierController extends Controller
                 if(!empty($option['id']))$locked->options()->whereKey($option['id'])->update($fields);
                 else $locked->options()->create($fields);
             }
+            try{\App\Services\VariantMasterDataGuard::modifier($locked);}
+            catch(\App\Services\OrderException $e){throw \Illuminate\Validation\ValidationException::withMessages(['options'=>$e->getMessage()]);}
         },3);
 
         return back()->with('success', 'Modifier berhasil diperbarui.');
@@ -129,8 +132,11 @@ class ModifierController extends Controller
         DB::transaction(function()use($user,$modifier){
             $u=PosWriteGuard::operator($user);
             abort_unless($u->checkPermissionTo('edit_products','web'),403);
+            \App\Models\Store::whereKey($u->store_id)->lockForUpdate()->firstOrFail();
             $locked=Modifier::where('store_id',$u->store_id)->whereKey($modifier->id)->lockForUpdate()->firstOrFail();
             $locked->update(['is_active'=>false]);
+            try{\App\Services\VariantMasterDataGuard::modifier($locked);}
+            catch(\App\Services\OrderException $e){throw \Illuminate\Validation\ValidationException::withMessages(['modifier'=>$e->getMessage()]);}
         },3);
 
         return back()->with('success', 'Modifier diarsipkan; histori opsi dipertahankan.');

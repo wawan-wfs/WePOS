@@ -295,21 +295,29 @@ class ProductController extends Controller
             return back()->withErrors(['category_id' => 'Kategori tidak valid.']);
         }
 
-        // Image: replace, remove, or keep
-        $imagePath = $product->image;
-        if ($request->hasFile('image')) {
-            $file = $request->file('image');
-            $filename = 'products/'.Str::slug($validated['name']).'_'.time().'.'.$file->getClientOriginalExtension();
-            $file->storeAs('public', $filename);
-            $this->deleteImage($product->image);
-            $imagePath = $filename;
-        } elseif (!empty($validated['remove_image'])) {
-            $this->deleteImage($product->image);
-            $imagePath = null;
+        // Stage a new image; never delete the previous image before DB commit.
+        $newImage=null;$oldImage=null;
+        if($request->hasFile('image')){
+            $file=$request->file('image');
+            $newImage=$file->storeAs('public','products/'.Str::uuid().'.'.$file->extension());
+            if(!$newImage)return back()->withErrors(['image'=>'Gambar tidak dapat disimpan.']);
+            $newImage=preg_replace('/\Apublic\//','',$newImage);
         }
-
-        if($product->stock_mode==='variant' && !($validated['track_stock']??true)) return back()->withErrors(['track_stock'=>'Stok varian wajib dilacak.']);
-        $product->update([
+        try{
+            \Illuminate\Support\Facades\DB::transaction(function()use($user,$product,$validated,$newImage,&$oldImage){
+                $u=\App\Services\PosWriteGuard::operator($user);
+                \App\Models\Store::whereKey($u->store_id)->lockForUpdate()->firstOrFail();
+                abort_unless($u->checkPermissionTo('edit_products','web'),403);
+                $product=Product::where('store_id',$u->store_id)->whereKey($product->id)->lockForUpdate()->firstOrFail();
+                $oldImage=$product->image;
+                $imagePath=$newImage!==null?$newImage:(!empty($validated['remove_image'])?null:$oldImage);
+                if($product->stock_mode==='variant'&&!($validated['track_stock']??true))throw new \App\Services\OrderException('Stok varian wajib dilacak.',409);
+                if(!empty($validated['category_id'])&&!Category::where('store_id',$u->store_id)->whereKey($validated['category_id'])->exists())
+                    throw new \App\Services\OrderException('Kategori tidak valid.',409);
+                $ids=$validated['modifier_ids']??[];
+                if(\App\Models\Modifier::where('store_id',$u->store_id)->whereIn('id',$ids)->count()!==count($ids))
+                    throw new \App\Services\OrderException('Modifier tidak valid.',409);
+                $product->update([
             'image' => $imagePath,
             'name' => $validated['name'],
             'slug' => $product->name === $validated['name']
@@ -327,9 +335,17 @@ class ProductController extends Controller
             'is_active' => $validated['is_active'] ?? true,
             'is_featured' => $validated['is_featured'] ?? false,
         ]);
-
-        // Sync modifiers
-        $product->modifiers()->sync($validated['modifier_ids'] ?? []);
+                $product->modifiers()->sync($ids);
+                \App\Services\VariantMasterDataGuard::product($product);
+            },3);
+        }catch(\App\Services\OrderException $e){
+            if($newImage!==null)$this->deleteImage($newImage);
+            return back()->withErrors(['modifier_ids'=>$e->getMessage()]);
+        }catch(\Throwable $e){
+            if($newImage!==null)$this->deleteImage($newImage);
+            throw $e;
+        }
+        if(($newImage!==null||!empty($validated['remove_image']))&&$oldImage!==null)$this->deleteImage($oldImage);
 
         return redirect()->route('products.index')
             ->with('success', 'Produk berhasil diupdate.');
