@@ -99,6 +99,8 @@ private final class ArchiveDocumentBridge: NSObject, UIDocumentPickerDelegate {
   private var pending: FlutterResult?
   private var exportFolder: URL?
   private var exporting = false
+  private var streaming = false
+  private let maxStreamBytes=64*1024*1024
   private let maxBytes = 16_500_000
   private let channel: FlutterMethodChannel
   init(controller: FlutterViewController) {
@@ -129,11 +131,26 @@ private final class ArchiveDocumentBridge: NSObject, UIDocumentPickerDelegate {
     guard pending == nil, let controller = controller, controller.presentedViewController == nil else {
       result(FlutterError(code: "ARCHIVE_BUSY", message: "Picker unavailable or busy", details: nil)); return
     }
-    if call.method == "open" {
+    if call.method == "open" || call.method == "openStream" {
+      streaming = call.method == "openStream"
       pending = result; exporting = false
       let picker = UIDocumentPickerViewController(documentTypes: ["public.data"], in: .import)
       picker.delegate = self; picker.allowsMultipleSelection = false
       controller.present(picker, animated: true); return
+    }
+    if call.method == "saveStream" {
+      guard let args=call.arguments as? [String:Any],let path=args["path"] as? String,
+        let cache=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first else { result(failure());return }
+      let url=URL(fileURLWithPath:path).resolvingSymlinksInPath()
+      guard url.deletingLastPathComponent().path==cache.resolvingSymlinksInPath().path,
+        url.lastPathComponent.range(of:"^wepos-wa3-[A-Za-z0-9-]+\\.wa3$",options:.regularExpression) != nil,
+        let size=(try? url.resourceValues(forKeys:[.fileSizeKey]))?.fileSize,size>4,size<=maxStreamBytes,
+        let handle=try? FileHandle(forReadingFrom:url) else { result(failure());return }
+      let prefix=handle.readData(ofLength:4);handle.closeFile()
+      guard prefix==Data("WA3:".utf8) else { result(failure());return }
+      pending=result;exporting=true;streaming=true
+      let picker=UIDocumentPickerViewController(url:url,in:.exportToService)
+      picker.delegate=self;controller.present(picker,animated:true);return
     }
     guard call.method == "save" else { result(FlutterMethodNotImplemented); return }
     guard let args = call.arguments as? [String: Any], let bundle = args["bundle"] as? String,
@@ -167,17 +184,36 @@ private final class ArchiveDocumentBridge: NSObject, UIDocumentPickerDelegate {
   private func finish(_ value: Any?) {
     let result = pending; pending = nil
     if let folder = exportFolder { try? FileManager.default.removeItem(at: folder) }
-    exportFolder = nil; exporting = false; result?(value)
+    exportFolder = nil; exporting = false; streaming=false; result?(value)
   }
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(nil) }
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
     guard pending != nil, urls.count == 1, let url = urls.first else { finish(failure()); return }
     if exporting { finish(true); return }
+    let useStream=streaming
     worker.async {
       let scoped = url.startAccessingSecurityScopedResource()
       defer { if scoped { url.stopAccessingSecurityScopedResource() } }
       do {
         let handle = try FileHandle(forReadingFrom: url); defer { handle.closeFile() }
+        if useStream {
+          guard let cache=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first else { throw JournalKeyBridge.Failure.unavailable }
+          let file=cache.appendingPathComponent("wepos-wa3-"+UUID().uuidString+".wa3")
+          do {
+            let prefix=handle.readData(ofLength:4)
+            guard prefix==Data("WA3:".utf8) else { throw JournalKeyBridge.Failure.unavailable }
+            try prefix.write(to:file,options:[.atomic,.completeFileProtection])
+            let output=try FileHandle(forWritingTo:file);defer { output.closeFile() };output.seekToEndOfFile()
+            var total=4
+            while true {
+              let chunk=handle.readData(ofLength:65536);if chunk.isEmpty { break }
+              guard chunk.count<=self.maxStreamBytes-total else { throw JournalKeyBridge.Failure.unavailable }
+              output.write(chunk);total+=chunk.count
+            }
+            output.synchronizeFile()
+            DispatchQueue.main.async { self.finish(file.path) };return
+          }catch{try? FileManager.default.removeItem(at:file);throw error}
+        }
         var data = Data()
         while true {
           let next = handle.readData(ofLength: 65_536)

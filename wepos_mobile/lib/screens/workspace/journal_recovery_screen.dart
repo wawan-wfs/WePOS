@@ -6,6 +6,7 @@ import '../../services/api_service.dart';
 import '../../services/checkout_outbox.dart';
 import '../../services/portable_journal.dart';
 import '../../services/portable_journal_archive.dart';
+import 'stream_recovery_screen.dart';
 
 class JournalRecoveryScreen extends StatefulWidget{
   const JournalRecoveryScreen({super.key,required this.api,required this.scope});
@@ -60,6 +61,7 @@ class _JournalRecoveryScreenState extends State<JournalRecoveryScreen>{
       FilledButton.icon(onPressed:allowed?()=>_run(true):null,icon:const Icon(Icons.lock_outline),label:const Text('Buat salinan pemulihan')),
       OutlinedButton.icon(onPressed:allowed?()=>_run(true,archive:true):null,icon:const Icon(Icons.inventory_2_outlined),label:const Text('Buat arsip seluruh jurnal akun')),
       OutlinedButton.icon(onPressed:allowed?()=>_run(true,archive:true,large:true):null,icon:const Icon(Icons.archive_outlined),label:const Text('Buat arsip WA2 kapasitas besar')),
+      if(_nativePicker)OutlinedButton.icon(onPressed:allowed?()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>StreamRecoveryScreen(api:widget.api,scope:widget.scope))):null,icon:const Icon(Icons.storage_outlined),label:const Text('WA3 streaming kapasitas besar')),
       const Text('WA1: 100 record/240 KB. WA2: 1.000 record/8 MiB data, chunk terenkripsi. Tidak ada pemotongan histori.'),
       if(_export!=null&&_valid)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         const Text('Bundle terenkripsi'),if(_export!['bundle']!.startsWith(ChunkedJournalEnvelope.prefix))...[
