@@ -1,5 +1,14 @@
 # WePOS changelog
 
+## Phase 11 — Tender & streaming recovery (candidate)
+
+- Mixed noncash credit deposit and exact refund evidence, shift credit reporting, posting-date GL and receipt coverage.
+- Supplemental invoice debit/reversal, dynamic AP, approved production-status payout matching and fee accounting (document evidence, not verified bank settlement).
+- Historical warehouse V2 receipt/return and variant replay; WA3 framed encrypted streaming and native pickers; persistent SQLite printer history.
+- Master-data integrity and targeted finance/recovery UI improvements.
+- 309 standalone checks passed; full runtime acceptance pending. No CI dispatch or deployment.
+
+
 ## Phase 11 — cash credit, historical evidence and native recovery (CI deferred)
 - Cash deposit plus AR issue, shift-bound cash collection, exact reversal, deposit refund on void, and drawer evidence with no fictitious Payment or double counting. Separate posting-period finance report and mobile insights.
 - Exact tax/freight expense credit against approved partial invoice, original reversal, component and shared payable cap.
