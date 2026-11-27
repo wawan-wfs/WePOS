@@ -3,11 +3,14 @@ import {Head,Link,router} from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import {apiRequest} from '@/lib/api';
 
-type Row={id:number;kind:string;subject_id:number;variant_key:number;supplier_id:number|null;document_ref:string;document_sha256:string;amount_minor:number;requested_by:number;decided_by:number|null;state:string;reason:string;decision_reason:string|null;decided_at:string|null};
+type ReceiptLine={ledger_id:number;item_id:number;product_id:number;variant_key:number;quantity:number;unit_minor:number;value_minor:number};
+type MatchLine={ledger_id:number;quantity:string;unit_minor:string};
+type Receivable={id:number;kind:string;customer_id:number;authorization_id:number;opening_authorization_id:number;amount_minor:number;reverses_id:number|null;reason:string};
+type Row={id:number;kind:string;subject_id:number;variant_key:number;supplier_id:number|null;document_ref:string;document_sha256:string;amount_minor:number;requested_by:number;decided_by:number|null;state:string;reason:string;decision_reason:string|null;decided_at:string|null;invoice_lines?:string|null;valuation_method?:string|null;source_digest?:string|null};
 type Payable={id:number;kind:string;supplier_id:number;authorization_id:number;invoice_authorization_id:number;amount_minor:number;reverses_id:number|null;reason:string;created_at:string};
-type Register={data:Row[];next_before:number|null;actor_id:number;can_draft:boolean;can_approve:boolean;standard_cost_enabled:boolean;supplier_credit_enabled:boolean;supplier_payable_enabled:boolean;payable:{data:Payable[];truncated:boolean}};
+type Register={data:Row[];next_before:number|null;actor_id:number;can_draft:boolean;can_approve:boolean;standard_cost_enabled:boolean;supplier_credit_enabled:boolean;supplier_payable_enabled:boolean;supplier_payment_enabled:boolean;line_matching_enabled:boolean;inventory_gl_enabled:boolean;receivable_gl_enabled:boolean;receivable:{data:Receivable[];truncated:boolean};payable:{data:Payable[];truncated:boolean}};
 const path='/operations/finance-evidence';
-const initial={kind:'standard_cost',subject_id:'',variant_key:'0',amount:'',document_ref:'',document_sha256:'',reason:''};
+const initial={kind:'standard_cost',subject_id:'',variant_key:'0',amount:'',document_ref:'',document_sha256:'',reason:'',valuation_method:'fifo',source_digest:''};
 const format=(v:number)=>new Intl.NumberFormat('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2}).format(v/100);
 
 export default function FinanceEvidence({register}:{register:Register}){
@@ -18,19 +21,39 @@ export default function FinanceEvidence({register}:{register:Register}){
     const [reason,setReason]=useState('');
     const key=useRef<string|null>(null);
     const locked=useRef(false);
-    const enabled=form.kind==='standard_cost'?register.standard_cost_enabled:form.kind==='supplier_invoice'?register.supplier_payable_enabled:register.supplier_credit_enabled;
+    const enabled=({'standard_cost':register.standard_cost_enabled,'supplier_invoice':register.supplier_payable_enabled,'supplier_payment':register.supplier_payment_enabled,
+        'supplier_credit':register.supplier_credit_enabled,'inventory_opening':register.inventory_gl_enabled,'receivable_opening':register.receivable_gl_enabled,'receivable_collection':register.receivable_gl_enabled} as Record<string,boolean>)[form.kind];
+    const [receipt,setReceipt]=useState<ReceiptLine[]>([]),[match,setMatch]=useState<MatchLine[]>([]);
+    const [loadedBatch,setLoadedBatch]=useState('');
+    const [reverseKind,setReverseKind]=useState('payment-reversal'),[reverseId,setReverseId]=useState(''),[reverseReason,setReverseReason]=useState('');
+    const stockKind=['standard_cost','inventory_opening'].includes(form.kind);
+    const labels:Record<string,string>={standard_cost:'Standar biaya',supplier_invoice:'Invoice supplier',supplier_payment:'Bukti pembayaran supplier',supplier_credit:'Kredit supplier',inventory_opening:'Pembukaan inventory GL',receivable_opening:'Saldo awal piutang',receivable_collection:'Penerimaan piutang'};
+    const subjectLabels:Record<string,string>={standard_cost:'ID produk',inventory_opening:'ID produk',supplier_invoice:'ID batch penerimaan',supplier_payment:'ID otorisasi invoice',supplier_credit:'ID retur disetujui',receivable_opening:'ID pelanggan',receivable_collection:'ID otorisasi saldo awal'};
+    async function loadReceipt(){
+        if(locked.current||!form.subject_id)return;locked.current=true;setBusy(true);setMessage('');setReceipt([]);setMatch([]);setLoadedBatch('');
+        try{
+            const r=await apiRequest<{batch_id:number;lines:Record<string,ReceiptLine>}>('/operations/finance-evidence/receipt/'+Number(form.subject_id));
+            if(!r.ok){setMessage(r.error??'Bukti penerimaan belum tersedia.');return;}
+            const lines=Object.values(r.data.lines);setReceipt(lines);setMatch(lines.map(l=>({ledger_id:l.ledger_id,quantity:'',unit_minor:''})));setLoadedBatch(String(r.data.batch_id));
+        }finally{locked.current=false;setBusy(false);}
+    }
     const [creditAction,setCreditAction]=useState<'apply'|'reverse'>('apply');
     const [creditId,setCreditId]=useState('');
     const [creditReason,setCreditReason]=useState('');
-    const update=(k:keyof typeof initial,v:string)=>setForm(f=>({...f,[k]:v}));
+    const update=(k:keyof typeof initial,v:string)=>{setForm(f=>({...f,[k]:v}));if(k==='kind'||k==='subject_id'){setReceipt([]);setMatch([]);setLoadedBatch('');}};
     async function draft(e:React.FormEvent){
         e.preventDefault();if(locked.current||!enabled||!register.can_draft)return;
         locked.current=true;setBusy(true);setMessage('');
         try{
+            if(form.kind==='supplier_invoice'&&(register.line_matching_enabled||match.length>0)&&
+                (loadedBatch!==form.subject_id||!match.length||match.some(l=>!l.quantity||!l.unit_minor))){setMessage('Muat penerimaan dan salin setiap nilai dari invoice asli.');return;}
             key.current??=crypto.randomUUID();
-            const result=await apiRequest(path,'POST',{...form,subject_id:Number(form.subject_id),variant_key:form.kind==='standard_cost'?Number(form.variant_key):0,request_key:key.current});
+            const {valuation_method,source_digest,...base}=form;
+            const result=await apiRequest(path,'POST',{...base,subject_id:Number(form.subject_id),variant_key:stockKind?Number(form.variant_key):0,request_key:key.current,
+                ...(form.kind==='inventory_opening'?{valuation_method,source_digest}:{}),
+                ...(form.kind==='supplier_invoice'&&match.length?{invoice_lines:match.map(l=>({ledger_id:l.ledger_id,quantity:Number(l.quantity),unit_minor:Number(l.unit_minor)}))}:{})});
             if(!result.ok){setMessage(result.error??'Dokumen belum terkonfirmasi. Jangan ganti data sebelum rekonsiliasi.');return;}
-            key.current=null;setForm(initial);setMessage('Dokumen tersimpan. Persetujuan operator lain diperlukan; invoice yang cocok akan diposting ke subledger payable.');router.reload({only:['register']});
+            key.current=null;setForm(initial);setReceipt([]);setMatch([]);setLoadedBatch('');setMessage('Dokumen tersimpan. Persetujuan operator lain diperlukan; invoice yang cocok akan diposting ke subledger payable.');router.reload({only:['register']});
         }catch{setMessage('Respons tidak pasti. Ulangi dengan data dan kunci yang sama.');}
         finally{locked.current=false;setBusy(false);}
     }
@@ -53,6 +76,15 @@ export default function FinanceEvidence({register}:{register:Register}){
             setMessage('Jurnal kredit tersimpan. Tidak ada pembayaran bank.');setCreditReason('');setCreditId('');router.reload({only:['register']});
         }finally{locked.current=false;setBusy(false);}
     }
+    async function reverseDocument(e:React.FormEvent){
+        e.preventDefault();if(locked.current||!register.can_approve||!reverseId||!reverseReason.trim())return;
+        locked.current=true;setBusy(true);setMessage('');
+        try{
+            const r=await apiRequest(path+'/'+Number(reverseId)+'/'+reverseKind,'POST',{reason:reverseReason,confirm:true});
+            if(!r.ok){setMessage(r.error??'Reversal belum terkonfirmasi.');return;}
+            setMessage('Reversal bukti tercatat. Tidak ada perpindahan dana otomatis.');setReverseId('');setReverseReason('');router.reload({only:['register']});
+        }finally{locked.current=false;setBusy(false);}
+    }
     return <AuthenticatedLayout title="Bukti finansial">
         <Head title="Bukti finansial"/>
         <div className="space-y-5">
@@ -60,26 +92,34 @@ export default function FinanceEvidence({register}:{register:Register}){
                 <p className="text-xs uppercase tracking-widest text-muted">WePOS by WFS Project · Finance controls</p>
                 <h2 className="text-2xl font-bold">Register persetujuan finansial</h2>
                 <p className="text-sm">Standar biaya berlaku untuk penjualan setelah persetujuan. Kredit supplier adalah bukti dokumen yang ditinjau operator, bukan pembayaran, saldo utang atau settlement bank.</p>
-                <Link className="underline text-sm" href="/operations/reconciliation">Buka mutasi jurnal dan rekonsiliasi</Link>
+                <div className="flex flex-wrap gap-4"><Link className="underline text-sm" href="/operations/reconciliation">Buka mutasi jurnal dan rekonsiliasi</Link><Link className="underline text-sm" href="/operations/general-ledger">Neraca saldo pilot</Link></div>
                 <div className="grid sm:grid-cols-2 gap-3 pt-2">
                     <div className="rounded-xl border p-3">Standar biaya: {register.standard_cost_enabled?'Pilot aktif':'Nonaktif'}</div>
                     <div className="rounded-xl border p-3">Kredit supplier: {register.supplier_credit_enabled?'Pilot aktif':'Nonaktif'}</div>
                 </div>
             </section>
             {message&&<p role="status" className="border rounded-xl p-4">{message}</p>}
-            {register.can_draft&&(register.standard_cost_enabled||register.supplier_credit_enabled||register.supplier_payable_enabled)&&
+            {register.can_draft&&(register.standard_cost_enabled||register.supplier_credit_enabled||register.supplier_payable_enabled||register.supplier_payment_enabled||register.inventory_gl_enabled||register.receivable_gl_enabled)&&
             <form onSubmit={draft} className="border rounded-2xl p-5 space-y-4">
                 <h3 className="text-lg font-semibold">Ajukan bukti baru</h3>
                 <div className="grid sm:grid-cols-2 gap-3">
                     <label>Jenis<select className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.kind} onChange={e=>update('kind',e.target.value)}>
-                        <option value="standard_cost">Standar biaya prospektif</option><option value="supplier_credit">Dokumen kredit supplier</option><option value="supplier_invoice">Invoice batch penerimaan</option>
+                        {Object.entries(labels).map(([k,v])=><option value={k} key={k}>{v}</option>)}
                     </select></label>
-                    <label>{form.kind==='standard_cost'?'ID produk':form.kind==='supplier_invoice'?'ID batch penerimaan':'ID retur disetujui'}<input required type="number" min="1" className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.subject_id} onChange={e=>update('subject_id',e.target.value)}/></label>
-                    {form.kind==='standard_cost'&&<label>ID varian (0 untuk produk biasa)<input required type="number" min="0" className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.variant_key} onChange={e=>update('variant_key',e.target.value)}/></label>}
+                    <label>{subjectLabels[form.kind]}<input required type="number" min="1" className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.subject_id} onChange={e=>update('subject_id',e.target.value)}/></label>
+                    {stockKind&&<label>ID varian (0 untuk produk biasa)<input required type="number" min="0" className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.variant_key} onChange={e=>update('variant_key',e.target.value)}/></label>}
                     <label>{form.kind==='standard_cost'?'Biaya per unit (Rp)':'Nilai dokumen (Rp)'}<input required inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.amount} onChange={e=>update('amount',e.target.value)}/></label>
                     <label>Nomor dokumen asli<input required maxLength={80} className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.document_ref} onChange={e=>update('document_ref',e.target.value)}/></label>
                     <label>SHA-256 dokumen asli<input required pattern="[a-fA-F0-9]{64}" className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.document_sha256} onChange={e=>update('document_sha256',e.target.value)}/></label>
                 </div>
+                {form.kind==='inventory_opening'&&<div className="grid sm:grid-cols-2 gap-3"><label>Metode<select className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.valuation_method} onChange={e=>update('valuation_method',e.target.value)}><option value="fifo">FIFO</option><option value="weighted_average">Weighted average</option></select></label><label>Digest pratinjau valuasi<input required pattern="[a-f0-9]{64}" className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.source_digest} onChange={e=>update('source_digest',e.target.value)}/></label><p className="sm:col-span-2 text-sm">Gunakan pratinjau valuasi pada detail produk. Nilai pembukaan dan digest harus sama persis saat persetujuan. Mutasi tanpa bukti biaya akan diblokir untuk profil aktif.</p></div>}
+                {form.kind==='supplier_invoice'&&<section className="border rounded-xl p-4 space-y-3">
+                    <div className="flex justify-between gap-2 flex-wrap"><strong>Pencocokan baris invoice {register.line_matching_enabled?'· wajib':'· opsional'}</strong><button type="button" disabled={busy||!form.subject_id} onClick={loadReceipt} className="border rounded-lg p-2">Muat bukti penerimaan</button></div>
+                    <p className="text-sm text-muted">Isi kuantitas dan harga per unit dari dokumen invoice asli (harga dalam minor units: Rp100,00 = 10000). Jangan menyalin angka tanpa memeriksa dokumen.</p>
+                    {receipt.map((r,i)=><div key={r.ledger_id} className="grid sm:grid-cols-3 gap-2 border rounded-lg p-3"><div className="text-sm">Ledger #{r.ledger_id}<br/>Produk #{r.product_id} / varian {r.variant_key}<br/>Diterima {r.quantity} × {format(r.unit_minor)}</div>
+                        <label>Kuantitas invoice<input type="number" min="1" max="2147483647" required className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={match[i]?.quantity??''} onChange={e=>setMatch(a=>a.map((x,j)=>j===i?{...x,quantity:e.target.value}:x))}/></label>
+                        <label>Harga minor/unit<input type="number" min="0" max="999999999999999" required className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={match[i]?.unit_minor??''} onChange={e=>setMatch(a=>a.map((x,j)=>j===i?{...x,unit_minor:e.target.value}:x))}/></label></div>)}
+                </section>}
                 <label>Dasar kebijakan / alasan<textarea required maxLength={255} className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.reason} onChange={e=>update('reason',e.target.value)}/></label>
                 <button disabled={busy||!enabled} className="border rounded-lg px-4 py-2 font-semibold disabled:opacity-50">Ajukan untuk persetujuan</button>
                 {key.current&&<p className="text-xs break-all">Kunci pengajuan {key.current}. Jika respons tidak pasti, periksa histori dan gunakan data yang sama.</p>}
@@ -88,9 +128,9 @@ export default function FinanceEvidence({register}:{register:Register}){
                 <h3 className="text-lg font-semibold">Histori dokumen</h3>
                 {!register.data.length&&<p>Tidak ada dokumen pada halaman ini.</p>}
                 {register.data.map(r=><article key={r.id} className="border rounded-xl p-4 space-y-2">
-                    <div className="flex flex-wrap justify-between gap-2"><strong>#{r.id} · {r.kind==='standard_cost'?'Standar biaya':r.kind==='supplier_invoice'?'Invoice':'Kredit supplier'} · {format(r.amount_minor)} IDR</strong><span>{r.state}</span></div>
+                    <div className="flex flex-wrap justify-between gap-2"><strong>#{r.id} · {labels[r.kind]??r.kind} · {format(r.amount_minor)} IDR</strong><span>{r.state}</span></div>
                     <p className="text-sm">Subjek #{r.subject_id} {r.variant_key>0?' / varian #'+r.variant_key:''} · {r.document_ref} · pengaju #{r.requested_by}</p>
-                    <p className="text-sm">{r.reason}</p><details><summary>Detail bukti</summary><p className="break-all text-xs">{r.document_sha256}</p><p>{r.decided_at??'Belum diputuskan'} · {r.decision_reason??'—'}</p></details>
+                    <p className="text-sm">{r.reason}</p><details><summary>Detail bukti</summary><p className="break-all text-xs">{r.document_sha256}</p>{r.invoice_lines&&<pre className="text-xs whitespace-pre-wrap break-all">{r.invoice_lines}</pre>}{r.source_digest&&<p className="text-xs break-all">{r.valuation_method} · {r.source_digest}</p>}<p>{r.decided_at??'Belum diputuskan'} · {r.decision_reason??'—'}</p></details>
                     {register.can_draft&&r.state==='pending'&&(r.requested_by===register.actor_id||register.can_approve)&&<button disabled={busy} className="border rounded-lg p-2" onClick={()=>{setSelected(r);setReason('');}}>Tinjau keputusan</button>}
                 </article>)}
                 {register.next_before!==null&&<Link href={path+'?before='+register.next_before} className="underline">Halaman berikutnya</Link>}
@@ -98,7 +138,7 @@ export default function FinanceEvidence({register}:{register:Register}){
             </section>
             <section className="border rounded-2xl p-5 space-y-4">
                 <h3 className="text-lg font-semibold">Subledger payable · {register.supplier_payable_enabled?'Pilot aktif':'Nonaktif'}</h3>
-                <p className="text-sm text-muted">Invoice harus cocok dengan total satu batch receipt; approval memposting debit clearing dan kredit payable. Kredit hanya untuk invoice terkait. Tidak ada pembayaran, pajak/freight atau saldo AP lengkap.</p>
+                <p className="text-sm text-muted">Invoice harus cocok dengan total satu batch receipt; approval memposting debit clearing dan kredit payable. Kredit hanya untuk invoice terkait. Pembayaran berbukti dicatat di akun clearing, bukan settlement bank. Pajak/freight dan saldo AP historis belum termasuk.</p>
                 {register.can_approve&&<form className="grid gap-3 sm:grid-cols-2" onSubmit={postCredit}>
                     <label>Aksi<select className="block w-full border rounded-lg p-2 bg-transparent" value={creditAction} onChange={e=>setCreditAction(e.target.value as 'apply'|'reverse')} disabled={busy}><option value="apply">Aplikasikan kredit</option><option value="reverse">Reverse kredit</option></select></label>
                     <label>ID otorisasi kredit<input className="block w-full border rounded-lg p-2 bg-transparent" required type="number" min="1" value={creditId} onChange={e=>setCreditId(e.target.value)} disabled={busy}/></label>
@@ -109,9 +149,21 @@ export default function FinanceEvidence({register}:{register:Register}){
                 {!register.payable.data.length&&<p>Belum ada posting payable.</p>}
                 {register.payable.data.map(p=><article className="border rounded-xl p-3" key={p.id}><div className="flex justify-between gap-2"><strong>#{p.id} · {p.kind}</strong><strong>{format(p.amount_minor)} IDR</strong></div><p className="text-sm">Supplier #{p.supplier_id} · invoice #{p.invoice_authorization_id} · dokumen #{p.authorization_id}{p.reverses_id?' · reversal #'+p.reverses_id:''}</p><p className="text-xs text-muted">{p.reason} · {p.created_at}</p></article>)}
             </section>
+            <section className="border rounded-2xl p-5 space-y-3">
+                <h3 className="text-lg font-semibold">Piutang pembukaan dan penerimaan</h3><p className="text-sm text-muted">Dokumen eksternal yang disetujui; tidak mengubah penjualan POS, kas fisik atau loyalty.</p>
+                {register.receivable.truncated&&<p>100 posting terbaru saja.</p>}
+                {register.receivable.data.map(r=><article className="border rounded-xl p-3" key={r.id}><strong>#{r.id} · {r.kind} · {format(r.amount_minor)} IDR</strong><p className="text-sm">Pelanggan #{r.customer_id} · pembukaan #{r.opening_authorization_id} · otorisasi #{r.authorization_id}{r.reverses_id?' · reversal #'+r.reverses_id:''}</p><p className="text-xs">{r.reason}</p></article>)}
+                {!register.receivable.data.length&&<p>Belum ada jurnal piutang.</p>}
+                {register.can_approve&&<form onSubmit={reverseDocument} className="grid sm:grid-cols-2 gap-3">
+                    <label>Jenis reversal<select className="block w-full border rounded-lg p-2 bg-transparent" value={reverseKind} disabled={busy} onChange={e=>setReverseKind(e.target.value)}><option value="payment-reversal">Pembayaran supplier</option><option value="collection-reversal">Penerimaan piutang</option></select></label>
+                    <label>ID otorisasi asli<input type="number" min="1" required className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={reverseId} onChange={e=>setReverseId(e.target.value)}/></label>
+                    <label className="sm:col-span-2">Alasan reversal<textarea required maxLength={255} className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={reverseReason} onChange={e=>setReverseReason(e.target.value)}/></label>
+                    <button disabled={busy} className="border rounded-xl p-2">Konfirmasi reversal bukti</button>
+                </form>}
+            </section>
             {selected&&<section className="border rounded-2xl p-5 space-y-3" aria-label="Keputusan dokumen">
                 <h3 className="font-semibold">Tinjau #{selected.id} · {selected.document_ref}</h3>
-                <p className="text-sm">Bandingkan dokumen asli dengan hash dan nilai. Persetujuan bukan verifikasi eksternal otomatis.</p>
+                <p className="text-sm">Bandingkan dokumen asli dengan hash dan nilai. Persetujuan bukan verifikasi eksternal otomatis.</p>{selected.invoice_lines&&<pre className="text-xs whitespace-pre-wrap break-all">{selected.invoice_lines}</pre>}{selected.source_digest&&<p className="text-xs break-all">{selected.valuation_method} · {selected.source_digest}</p>}
                 <label>Alasan keputusan<textarea required maxLength={255} className="block w-full border rounded-lg p-2 bg-transparent" value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/></label>
                 <div className="flex flex-wrap gap-2">
                     {selected.requested_by===register.actor_id?<button disabled={busy||!reason.trim()} className="border rounded-lg p-2" onClick={()=>decide('cancel')}>Batalkan</button>:<>

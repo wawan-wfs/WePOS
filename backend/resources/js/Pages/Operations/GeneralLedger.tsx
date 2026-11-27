@@ -1,0 +1,50 @@
+import React,{useRef,useState} from 'react';
+import {Head,Link} from '@inertiajs/react';
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import {apiRequest} from '@/lib/api';
+
+type Trial={accounts:{account:string;debit:number;credit:number}[];debit:number;credit:number;counts:Record<string,number>;inventory_profiles:number;scope:string};
+const money=(n:number)=>new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',minimumFractionDigits:2}).format(n/100);
+const names:Record<string,string>={inventory:'Persediaan',opening_equity:'Ekuitas pembukaan persediaan',cost_of_goods_sold:'Harga pokok penjualan',supplier_payable:'Utang supplier',accounts_receivable:'Piutang pelanggan',receivable_opening_equity:'Ekuitas pembukaan piutang',cash:'Kas',sales_revenue:'Pendapatan penjualan',tax_payable:'Utang pajak',goods_received_clearing:'Clearing barang diterima',supplier_return_clearing:'Clearing retur supplier',payment_attestation_clearing:'Clearing bukti pembayaran',collection_attestation_clearing:'Clearing bukti penerimaan'};
+export default function GeneralLedger(){
+    const [report,setReport]=useState<Trial|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+    const lock=useRef(false);
+    async function run(){
+        if(lock.current)return;lock.current=true;setBusy(true);setReport(null);setError('');
+        try{
+            const r=await apiRequest<Trial>('/operations/general-ledger/report');
+            if(!r.ok||r.data.scope!=='enrolled_pilot_entries_only'||r.data.debit!==r.data.credit){setError(r.error??'Neraca belum terverifikasi.');return;}
+            setReport(r.data);
+        }finally{lock.current=false;setBusy(false);}
+    }
+    return <AuthenticatedLayout title="General ledger pilot">
+        <Head title="General ledger pilot"/>
+        <main className="space-y-6">
+            <section className="rounded-3xl border p-6 sm:p-8 space-y-4">
+                <div className="flex flex-wrap justify-between items-start gap-4">
+                    <div><p className="text-xs uppercase tracking-widest text-muted">WePOS by WFS Project · Finance workspace</p><h2 className="text-3xl font-bold mt-2">Neraca saldo pilot</h2></div>
+                    <button className="border rounded-xl px-5 py-3 font-semibold" disabled={busy} onClick={run}>{busy?'Memverifikasi…':'Verifikasi dan muat'}</button>
+                </div>
+                <p className="text-sm text-muted">Kumulatif sejak posting pertama: tender, persediaan yang memiliki pembukaan disetujui, utang supplier, dan piutang pembukaan. Bukan laporan keuangan seluruh toko. Clearing bukan verifikasi rekening bank.</p>
+                <nav className="flex flex-wrap gap-4 text-sm underline"><Link href="/operations/finance-evidence">Register persetujuan</Link><Link href="/operations/reconciliation">Rekonsiliasi periode</Link></nav>
+            </section>
+            {error&&<p role="alert" className="border rounded-xl p-4">{error}</p>}
+            {!report&&!busy&&!error&&<p className="text-muted text-sm">Jalankan verifikasi untuk menampilkan saldo. Tidak ada posting baru saat membaca laporan.</p>}
+            {report&&<>
+                <section className="grid sm:grid-cols-3 gap-3" aria-label="Ringkasan neraca">
+                    {[['Total debit',money(report.debit)],['Total kredit',money(report.credit)],['Profil persediaan',String(report.inventory_profiles)]].map(([k,v])=><div className="border rounded-2xl p-5" key={k}><p className="text-sm text-muted">{k}</p><strong className="text-xl tabular-nums">{v}</strong></div>)}
+                </section>
+                <section className="border rounded-2xl p-5 space-y-3">
+                    <h3 className="font-semibold">Cakupan jurnal</h3><div className="grid grid-cols-2 sm:grid-cols-4 gap-3">{Object.entries(report.counts).map(([k,v])=><div key={k} className="border rounded-xl p-3"><p className="text-xs uppercase">{k}</p><strong>{v}</strong></div>)}</div>
+                    <p className="text-xs text-muted">Tidak mencakup transaksi lama yang tidak diposting, saldo kas eksternal, settlement, penjualan kredit POS atau jurnal penyesuaian umum.</p>
+                </section>
+                <section className="border rounded-2xl p-5 space-y-4"><h3 className="text-lg font-semibold">Mutasi dan saldo akun</h3>
+                    <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b"><th scope="col" className="text-left p-3">Akun</th><th scope="col" className="text-right p-3">Debit</th><th scope="col" className="text-right p-3">Kredit</th><th scope="col" className="text-right p-3">Saldo D/K</th></tr></thead><tbody>
+                        {report.accounts.map(a=><tr className="border-b" key={a.account}><th scope="row" className="text-left p-3"><span className="block">{names[a.account]??a.account}</span><span className="text-xs font-normal text-muted">{a.account}</span></th><td className="p-3 text-right tabular-nums">{money(a.debit)}</td><td className="p-3 text-right tabular-nums">{money(a.credit)}</td><td className="p-3 text-right tabular-nums">{money(Math.abs(a.debit-a.credit))} {a.debit>=a.credit?'D':'K'}</td></tr>)}
+                    </tbody></table></div>
+                    {!report.accounts.length&&<p className="text-sm text-muted">Belum ada jurnal yang diposting.</p>}
+                </section>
+            </>}
+        </main>
+    </AuthenticatedLayout>;
+}

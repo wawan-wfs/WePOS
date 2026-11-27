@@ -1,0 +1,55 @@
+<?php
+namespace App\Services;
+
+use App\Models\{Product,User};
+use Illuminate\Support\Facades\DB;
+
+/** Cumulative trial balance of enrolled pilot journals, not a statutory whole-store statement. */
+final class GeneralLedgerReport
+{
+    public function report(User $u): array
+    {
+        if(!FinanceAuthorizations::canRead($u))throw new OrderException('Akses GL ditolak.',403);
+        return DB::transaction(function()use($u){
+            $store=(int)$u->store_id;
+            $profiles=DB::table('inventory_gl_profiles')->where('store_id',$store)->orderBy('product_id')->orderBy('variant_key')->limit(51)->get();
+            if($profiles->count()>50)throw new OrderException('Profil GL melebihi batas laporan.',409);
+            // Verify each enrolled inventory source with no writes. Reject gaps instead of presenting a partial balance.
+            foreach($profiles as $p){
+                $product=Product::withTrashed()->where('store_id',$store)->whereKey($p->product_id)->lockForUpdate()->firstOrFail();
+                app(InventoryGl::class)->sync($u,$product,(int)$p->variant_key,false);
+            }
+            $sets=[];$counts=[];
+            $tender=DB::table('accounting_entries')->where('store_id',$store)->orderBy('id')->limit(1001)->get();
+            if($tender->count()>1000)throw new OrderException('Jurnal tender melebihi batas laporan.',409);
+            $lines=DB::table('accounting_lines')->whereIn('entry_id',$tender->pluck('id'))->orderBy('account')->limit(8001)->get();
+            if($lines->count()>8000)throw new OrderException('Baris tender melebihi batas laporan.',409);
+            $groups=$lines->groupBy('entry_id');
+            foreach($tender as $e){
+                try{
+                    $l=AccountingPolicy::balanced(($groups->get($e->id)??collect())->map(fn($r)=>['account'=>$r->account,'debit'=>(int)$r->debit,'credit'=>(int)$r->credit])->all());
+                    if($e->currency!=='IDR'||$e->policy!=='internal-tender-v1'||!hash_equals($e->digest,hash('sha256',json_encode($l,JSON_THROW_ON_ERROR))))throw new \InvalidArgumentException('Tender evidence');
+                    $sets[]=$l;
+                }catch(\InvalidArgumentException){throw new OrderException('Bukti tender tidak valid.',409);}
+            }
+            $counts['tender']=$tender->count();
+            foreach(['supplier_payable_entries'=>'payable','receivable_gl_entries'=>'receivable','inventory_gl_entries'=>'inventory'] as $table=>$kind){
+                $rows=DB::table($table)->where('store_id',$store)->orderBy('id')->limit(5001)->get();
+                if($rows->count()>5000)throw new OrderException('Jurnal '.$kind.' melebihi batas laporan.',409);
+                foreach($rows as $r){
+                    if($kind==='payable')$sets[]=app(ProcurementAccounts::class)->verifiedLines($r);
+                    elseif($kind==='receivable')$sets[]=app(ReceivableGl::class)->verifiedLines($r);
+                    else{
+                        if(!$profiles->contains(fn($p)=>(int)$p->id===(int)$r->profile_id))throw new OrderException('Profil jurnal tidak ditemukan.',409);
+                        $sets[]=json_decode($r->lines,true,512,JSON_THROW_ON_ERROR);
+                    }
+                }
+                $counts[$kind]=$rows->count();
+            }
+            try{$trial=FinanceControlPolicy::trial($sets);}
+            catch(\InvalidArgumentException){throw new OrderException('Neraca pilot tidak seimbang atau melampaui batas.',409);}
+            return $trial+['counts'=>$counts,'inventory_profiles'=>$profiles->count(),'currency'=>'IDR',
+                'scope'=>'enrolled_pilot_entries_only','full_general_ledger'=>false,'provider_settlement_verified'=>false];
+        },3);
+    }
+}

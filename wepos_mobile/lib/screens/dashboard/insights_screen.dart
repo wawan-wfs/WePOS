@@ -130,8 +130,14 @@ class _InsightsScreenState extends State<InsightsScreen> {
               if(data['finance_evidence']['payable'] is Map)...[
                 const Text('Mutasi payable pilot · bukan saldo utang lengkap'),
                 if(data['finance_evidence']['payable']['complete']==true)...[
-                  for(final key in ['invoice_minor','credit_minor','reversal_minor','movement_minor'])ListTile(title:Text(key),trailing:Text(_money((data['finance_evidence']['payable'][key] as num)/100))),
+                  for(final key in ['invoice_minor','credit_minor','reversal_minor','payment_minor','payment_reversal_minor','movement_minor'])ListTile(title:Text(key),trailing:Text(_money((data['finance_evidence']['payable'][key] as num)/100))),
                 ]else const Text('Bukti payable tidak lengkap.'),
+              ],
+              if(data['finance_evidence']['receivable'] is Map)...[
+                const Text('Piutang pembukaan · mutasi periode'),
+                if(data['finance_evidence']['receivable']['complete']==true)...[
+                  for(final key in ['opening_minor','collection_minor','reversal_minor','movement_minor'])ListTile(title:Text(key),trailing:Text(_money((data['finance_evidence']['receivable'][key] as num)/100))),
+                ]else const Text('Bukti piutang tidak lengkap.'),
               ],
               if(data['finance_evidence']['actual_cost'] is Map)...[
                 const Text('COGS replay biaya akuisisi · belum posting GL'),
