@@ -21,6 +21,7 @@ return [
     'actual_cost_enabled'=>env('WEPOS_ACTUAL_COST_ENABLED',false),
     'actual_cost_method'=>env('WEPOS_ACTUAL_COST_METHOD','disabled'),
     'standard_cost_enabled' => env('WEPOS_STANDARD_COST_ENABLED', false),
+    'partial_invoice_enabled'=>env('WEPOS_PARTIAL_INVOICE_ENABLED',false),
     'invoice_line_matching_enabled'=>env('WEPOS_INVOICE_LINE_MATCHING_ENABLED',false),
     'supplier_payment_enabled'=>env('WEPOS_SUPPLIER_PAYMENT_ENABLED',false),
     'supplier_payable_enabled'=>env('WEPOS_SUPPLIER_PAYABLE_ENABLED',false),

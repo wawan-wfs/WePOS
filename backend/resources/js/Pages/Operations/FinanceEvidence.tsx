@@ -9,9 +9,9 @@ type Receivable={id:number;kind:string;customer_id:number;authorization_id:numbe
 type Row={id:number;kind:string;subject_id:number;variant_key:number;supplier_id:number|null;document_ref:string;document_sha256:string;amount_minor:number;requested_by:number;decided_by:number|null;state:string;reason:string;decision_reason:string|null;decided_at:string|null;invoice_lines?:string|null;valuation_method?:string|null;source_digest?:string|null;opening_lines?:string|null;due_date?:string|null};
 type Payable={id:number;kind:string;supplier_id:number;authorization_id:number;invoice_authorization_id:number;amount_minor:number;reverses_id:number|null;reason:string;created_at:string};
 type EntityRow={id:number;kind:string;source_id:number;authorization_id:number;amount_minor:number;lines:{account:string;debit:number;credit:number}[];created_at:string};
-type Register={store_id:number;entity_gl_enabled:boolean;bank_document_matching_enabled:boolean;entity:{data:EntityRow[];truncated:boolean};data:Row[];next_before:number|null;actor_id:number;can_draft:boolean;can_approve:boolean;standard_cost_enabled:boolean;supplier_credit_enabled:boolean;supplier_payable_enabled:boolean;supplier_payment_enabled:boolean;line_matching_enabled:boolean;inventory_gl_enabled:boolean;receivable_gl_enabled:boolean;receivable:{data:Receivable[];truncated:boolean};payable:{data:Payable[];truncated:boolean}};
+type Register={store_id:number;partial_invoice_enabled:boolean;entity_gl_enabled:boolean;bank_document_matching_enabled:boolean;entity:{data:EntityRow[];truncated:boolean};data:Row[];next_before:number|null;actor_id:number;can_draft:boolean;can_approve:boolean;standard_cost_enabled:boolean;supplier_credit_enabled:boolean;supplier_payable_enabled:boolean;supplier_payment_enabled:boolean;line_matching_enabled:boolean;inventory_gl_enabled:boolean;receivable_gl_enabled:boolean;receivable:{data:Receivable[];truncated:boolean};payable:{data:Payable[];truncated:boolean}};
 const path='/operations/finance-evidence';
-const initial={kind:'standard_cost',subject_id:'',variant_key:'0',amount:'',document_ref:'',document_sha256:'',reason:'',valuation_method:'fifo',source_digest:'',due_date:''};
+const initial={kind:'standard_cost',subject_id:'',variant_key:'0',amount:'',document_ref:'',document_sha256:'',reason:'',valuation_method:'fifo',source_digest:'',due_date:'',tax_minor:'0',freight_minor:'0'};
 const format=(v:number)=>new Intl.NumberFormat('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2}).format(v/100);
 
 export default function FinanceEvidence({register}:{register:Register}){
@@ -22,16 +22,18 @@ export default function FinanceEvidence({register}:{register:Register}){
     const [reason,setReason]=useState('');
     const key=useRef<string|null>(null);
     const locked=useRef(false);
-    const enabled=({'standard_cost':register.standard_cost_enabled,'supplier_invoice':register.supplier_payable_enabled,'supplier_payment':register.supplier_payment_enabled,
+    const enabled=({'standard_cost':register.standard_cost_enabled,'supplier_invoice':register.supplier_payable_enabled,'supplier_invoice_partial':register.partial_invoice_enabled,'supplier_payment':register.supplier_payment_enabled,
         'supplier_credit':register.supplier_credit_enabled,'inventory_opening':register.inventory_gl_enabled,'receivable_opening':register.receivable_gl_enabled,'receivable_collection':register.receivable_gl_enabled,'entity_opening':register.entity_gl_enabled,'ap_bank_match':register.bank_document_matching_enabled,'ar_bank_match':register.bank_document_matching_enabled,'bank_match_reverse':true} as Record<string,boolean>)[form.kind];
     const [receipt,setReceipt]=useState<ReceiptLine[]>([]),[match,setMatch]=useState<MatchLine[]>([]);
     const [loadedBatch,setLoadedBatch]=useState('');
     const [reverseKind,setReverseKind]=useState('payment-reversal'),[reverseId,setReverseId]=useState(''),[reverseReason,setReverseReason]=useState('');
     const [opening,setOpening]=useState<Record<string,string>>({});
     const openingAccounts=['cash','bank','fixed_assets','prepaid_expenses','accumulated_depreciation','other_liabilities','capital','retained_earnings'];
+    const invoiceKind=['supplier_invoice','supplier_invoice_partial'].includes(form.kind);
+    const partial=form.kind==='supplier_invoice_partial';
     const stockKind=['standard_cost','inventory_opening'].includes(form.kind);
-    const labels:Record<string,string>={standard_cost:'Standar biaya',supplier_invoice:'Invoice supplier',supplier_payment:'Bukti pembayaran supplier',supplier_credit:'Kredit supplier',inventory_opening:'Pembukaan inventory GL',receivable_opening:'Saldo awal piutang',receivable_collection:'Penerimaan piutang',entity_opening:'Pembukaan entitas',ap_bank_match:'Matching pembayaran bank AP',ar_bank_match:'Matching penerimaan bank AR',bank_match_reverse:'Reversal matching bank'};
-    const subjectLabels:Record<string,string>={standard_cost:'ID produk',inventory_opening:'ID produk',supplier_invoice:'ID batch penerimaan',supplier_payment:'ID otorisasi invoice',supplier_credit:'ID retur disetujui',receivable_opening:'ID pelanggan',receivable_collection:'ID otorisasi saldo awal',entity_opening:'ID toko',ap_bank_match:'ID jurnal pembayaran AP',ar_bank_match:'ID jurnal penerimaan AR',bank_match_reverse:'ID jurnal matching bank'};
+    const labels:Record<string,string>={standard_cost:'Standar biaya',supplier_invoice:'Invoice supplier',supplier_invoice_partial:'Invoice parsial + biaya',supplier_payment:'Bukti pembayaran supplier',supplier_credit:'Kredit supplier',inventory_opening:'Pembukaan inventory GL',receivable_opening:'Saldo awal piutang',receivable_collection:'Penerimaan piutang',entity_opening:'Pembukaan entitas',ap_bank_match:'Matching pembayaran bank AP',ar_bank_match:'Matching penerimaan bank AR',bank_match_reverse:'Reversal matching bank'};
+    const subjectLabels:Record<string,string>={standard_cost:'ID produk',inventory_opening:'ID produk',supplier_invoice:'ID batch penerimaan',supplier_invoice_partial:'ID batch penerimaan',supplier_payment:'ID otorisasi invoice',supplier_credit:'ID retur disetujui',receivable_opening:'ID pelanggan',receivable_collection:'ID otorisasi saldo awal',entity_opening:'ID toko',ap_bank_match:'ID jurnal pembayaran AP',ar_bank_match:'ID jurnal penerimaan AR',bank_match_reverse:'ID jurnal matching bank'};
     async function loadReceipt(){
         if(locked.current||!form.subject_id)return;locked.current=true;setBusy(true);setMessage('');setReceipt([]);setMatch([]);setLoadedBatch('');
         try{
@@ -48,16 +50,17 @@ export default function FinanceEvidence({register}:{register:Register}){
         e.preventDefault();if(locked.current||!enabled||!register.can_draft)return;
         locked.current=true;setBusy(true);setMessage('');
         try{
-            if(form.kind==='supplier_invoice'&&(register.line_matching_enabled||match.length>0)&&
-                (loadedBatch!==form.subject_id||!match.length||match.some(l=>!l.quantity||!l.unit_minor))){setMessage('Muat penerimaan dan salin setiap nilai dari invoice asli.');return;}
+            if(invoiceKind&&(partial||register.line_matching_enabled||match.length>0)&&
+                (loadedBatch!==form.subject_id||!match.length||(partial?!match.some(l=>Number(l.quantity)>0)||match.some(l=>Number(l.quantity)>0&&!l.unit_minor):match.some(l=>!l.quantity||!l.unit_minor)))){setMessage('Muat penerimaan dan salin setiap nilai dari invoice asli.');return;}
             key.current??=crypto.randomUUID();
-            const {valuation_method,source_digest,due_date,...base}=form;
+            const {valuation_method,source_digest,due_date,tax_minor,freight_minor,...base}=form;
             const opening_lines=openingAccounts.filter(a=>Number(opening[a]??0)>0).map((account)=>({account,debit:openingAccounts.indexOf(account)<4?Number(opening[account]):0,credit:openingAccounts.indexOf(account)>=4?Number(opening[account]):0}));
             const result=await apiRequest(path,'POST',{...base,subject_id:form.kind==='entity_opening'?register.store_id:Number(form.subject_id),variant_key:stockKind?Number(form.variant_key):0,request_key:key.current,
                 ...(form.kind==='inventory_opening'?{valuation_method,source_digest}:{}),
                 ...(form.kind==='receivable_opening'&&due_date?{due_date}:{}),
                 ...(form.kind==='entity_opening'?{opening_lines}:{}),
-                ...(form.kind==='supplier_invoice'&&match.length?{invoice_lines:match.map(l=>({ledger_id:l.ledger_id,quantity:Number(l.quantity),unit_minor:Number(l.unit_minor)}))}:{})});
+                ...(partial?{tax_minor:Number(tax_minor),freight_minor:Number(freight_minor)}:{}),
+                ...(invoiceKind&&match.length?{invoice_lines:match.filter(l=>!partial||Number(l.quantity)>0).map(l=>({ledger_id:l.ledger_id,quantity:Number(l.quantity),unit_minor:Number(l.unit_minor)}))}:{})});
             if(!result.ok){setMessage(result.error??'Dokumen belum terkonfirmasi. Jangan ganti data sebelum rekonsiliasi.');return;}
             key.current=null;setForm(initial);setOpening({});setReceipt([]);setMatch([]);setLoadedBatch('');setMessage('Dokumen tersimpan. Persetujuan operator lain diperlukan; invoice yang cocok akan diposting ke subledger payable.');router.reload({only:['register']});
         }catch{setMessage('Respons tidak pasti. Ulangi dengan data dan kunci yang sama.');}
@@ -126,13 +129,14 @@ export default function FinanceEvidence({register}:{register:Register}){
                 </section>}
                 {['ap_bank_match','ar_bank_match','bank_match_reverse'].includes(form.kind)&&<p className="text-sm border rounded-lg p-3">Cocokkan bukti baris rekening koran asli, arah dan nilai dengan jurnal sumber. Tidak mengirim dana atau memverifikasi rekening secara otomatis.</p>}
                 {form.kind==='inventory_opening'&&<div className="grid sm:grid-cols-2 gap-3"><label>Metode<select className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.valuation_method} onChange={e=>update('valuation_method',e.target.value)}><option value="fifo">FIFO</option><option value="weighted_average">Weighted average</option></select></label><label>Digest pratinjau valuasi<input required pattern="[a-f0-9]{64}" className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.source_digest} onChange={e=>update('source_digest',e.target.value)}/></label><p className="sm:col-span-2 text-sm">Gunakan pratinjau valuasi pada detail produk. Nilai pembukaan dan digest harus sama persis saat persetujuan. Mutasi tanpa bukti biaya akan diblokir untuk profil aktif.</p></div>}
-                {form.kind==='supplier_invoice'&&<section className="border rounded-xl p-4 space-y-3">
-                    <div className="flex justify-between gap-2 flex-wrap"><strong>Pencocokan baris invoice {register.line_matching_enabled?'· wajib':'· opsional'}</strong><button type="button" disabled={busy||!form.subject_id} onClick={loadReceipt} className="border rounded-lg p-2">Muat bukti penerimaan</button></div>
+                {invoiceKind&&<section className="border rounded-xl p-4 space-y-3">
+                    <div className="flex justify-between gap-2 flex-wrap"><strong>Pencocokan baris invoice {partial||register.line_matching_enabled?'· wajib':'· opsional'}</strong><button type="button" disabled={busy||!form.subject_id} onClick={loadReceipt} className="border rounded-lg p-2">Muat bukti penerimaan</button></div>
                     <p className="text-sm text-muted">Isi kuantitas dan harga per unit dari dokumen invoice asli (harga dalam minor units: Rp100,00 = 10000). Jangan menyalin angka tanpa memeriksa dokumen.</p>
                     {receipt.map((r,i)=><div key={r.ledger_id} className="grid sm:grid-cols-3 gap-2 border rounded-lg p-3"><div className="text-sm">Ledger #{r.ledger_id}<br/>Produk #{r.product_id} / varian {r.variant_key}<br/>Diterima {r.quantity} × {format(r.unit_minor)}</div>
-                        <label>Kuantitas invoice<input type="number" min="1" max="2147483647" required className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={match[i]?.quantity??''} onChange={e=>setMatch(a=>a.map((x,j)=>j===i?{...x,quantity:e.target.value}:x))}/></label>
-                        <label>Harga minor/unit<input type="number" min="0" max="999999999999999" required className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={match[i]?.unit_minor??''} onChange={e=>setMatch(a=>a.map((x,j)=>j===i?{...x,unit_minor:e.target.value}:x))}/></label></div>)}
+                        <label>Kuantitas invoice<input type="number" min={partial?'0':'1'} max="2147483647" required={!partial} className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={match[i]?.quantity??''} onChange={e=>setMatch(a=>a.map((x,j)=>j===i?{...x,quantity:e.target.value}:x))}/></label>
+                        <label>Harga minor/unit<input type="number" min="0" max="999999999999999" required={!partial||Number(match[i]?.quantity)>0} className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={match[i]?.unit_minor??''} onChange={e=>setMatch(a=>a.map((x,j)=>j===i?{...x,unit_minor:e.target.value}:x))}/></label></div>)}
                 </section>}
+                {partial&&<section className="border rounded-xl p-4 space-y-3"><strong>Biaya tambahan eksplisit</strong><p className="text-sm">Pajak tidak dapat dikreditkan dan freight dibukukan sebagai beban, bukan biaya inventory. Hanya gunakan jika sesuai kebijakan akuntansi yang disetujui. Kuantitas kosong/0 tidak ditagih.</p><div className="grid sm:grid-cols-2 gap-3">{(['tax_minor','freight_minor'] as const).map(k=><label key={k}>{k==='tax_minor'?'Pajak nonrecoverable':'Freight'} (minor units)<input type="number" required min="0" max="999999999999999" className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form[k]} onChange={e=>update(k,e.target.value)}/></label>)}</div></section>}
                 <label>Dasar kebijakan / alasan<textarea required maxLength={255} className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.reason} onChange={e=>update('reason',e.target.value)}/></label>
                 <button disabled={busy||!enabled} className="border rounded-lg px-4 py-2 font-semibold disabled:opacity-50">Ajukan untuk persetujuan</button>
                 {key.current&&<p className="text-xs break-all">Kunci pengajuan {key.current}. Jika respons tidak pasti, periksa histori dan gunakan data yang sama.</p>}

@@ -10,9 +10,14 @@ final class ProcurementAccounts
     private const TABLE='supplier_payable_entries';
     public function invoice(User $u,object $auth,array $receipt): void
     {
-        if(DB::transactionLevel()<1||!config('mobile_checkout.supplier_payable_enabled')||$auth->kind!=='supplier_invoice'||
+        if(DB::transactionLevel()<1||!config('mobile_checkout.supplier_payable_enabled')||!in_array($auth->kind,['supplier_invoice','supplier_invoice_partial'],true)||
             $auth->state!=='approved'||(int)$auth->store_id!==(int)$u->store_id||(int)$auth->supplier_id!==$receipt['supplier_id']||
             (int)$auth->subject_id!==$receipt['batch_id'])throw new OrderException('Scope invoice tidak valid.',409);
+        if($auth->kind==='supplier_invoice_partial'){
+            $m=app(PartialInvoices::class)->plan($u,(array)$auth,(int)$auth->id);
+            $lines=PartialInvoicePolicy::posting($m['goods_minor'],$m['tax_minor'],$m['freight_minor'],$m['total_minor']);
+            $this->append($u,$auth,'invoice',(int)$auth->id,$receipt['batch_id'],$lines,'Invoice parsial disetujui',null);return;
+        }
         try{$lines=ProcurementPostingPolicy::invoice($receipt['total_minor'],(int)$auth->amount_minor);}
         catch(\InvalidArgumentException){throw new OrderException('Invoice tidak cocok dengan total penerimaan.',409);}
         $this->append($u,$auth,'invoice',(int)$auth->id,$receipt['batch_id'],$lines,'Invoice disetujui dan dicocokkan',null);
@@ -54,6 +59,8 @@ final class ProcurementAccounts
             $invoice=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('supplier_id',$a->supplier_id)
                 ->where('receipt_batch_id',$return->receipt_batch_id)->where('kind','invoice')->lockForUpdate()->first();
             if(!$invoice)throw new OrderException('Invoice penerimaan belum diposting.',409);
+            if(DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('subject_id',$return->receipt_batch_id)->where('kind','supplier_invoice_partial')->where('state','approved')->exists())
+                throw new OrderException('Kredit atas invoice parsial memerlukan pemetaan baris retur ke invoice asli.',409);
             $this->verifiedLines($invoice);
             $applied=(int)$invoice->amount_minor-$this->outstanding($u,$invoice);
             try{$lines=ProcurementPostingPolicy::credit((int)$invoice->amount_minor,$applied,(int)$a->amount_minor);}
@@ -146,7 +153,8 @@ final class ProcurementAccounts
         try{
             if(!hash_equals($r->digest,$this->digest((array)$r)))throw new \InvalidArgumentException('Digest mismatch');
             $l=json_decode($r->lines,true,512,JSON_THROW_ON_ERROR);$amount=(int)$r->amount_minor;
-            $expected=match($r->kind){
+            $partial=$r->kind==='invoice'&&DB::table('finance_authorizations')->where('store_id',$r->store_id)->where('id',$r->authorization_id)->where('kind','supplier_invoice_partial')->exists();
+            $expected=$partial?app(PartialInvoices::class)->verifiedPosting($r):match($r->kind){
                 'invoice'=>ProcurementPostingPolicy::invoice($amount,$amount),
                 'credit_apply'=>ProcurementPostingPolicy::credit($amount,0,$amount),
                 'credit_reverse'=>ProcurementPostingPolicy::reverseCredit(ProcurementPostingPolicy::credit($amount,0,$amount),$amount),

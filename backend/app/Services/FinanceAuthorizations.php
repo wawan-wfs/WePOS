@@ -20,6 +20,7 @@ final class FinanceAuthorizations
         return match($kind){'standard_cost'=>(bool)config('mobile_checkout.standard_cost_enabled'),
             'supplier_credit'=>(bool)config('mobile_checkout.supplier_credit_enabled'),
             'supplier_invoice'=>(bool)config('mobile_checkout.supplier_payable_enabled'),
+            'supplier_invoice_partial'=>(bool)config('mobile_checkout.supplier_payable_enabled')&&(bool)config('mobile_checkout.partial_invoice_enabled'),
             'supplier_payment'=>(bool)config('mobile_checkout.supplier_payment_enabled'),
             'inventory_opening'=>(bool)config('mobile_checkout.inventory_gl_enabled'),
             'receivable_opening','receivable_collection'=>(bool)config('mobile_checkout.receivable_gl_enabled'),
@@ -38,10 +39,13 @@ final class FinanceAuthorizations
             catch(\InvalidArgumentException){throw new OrderException('Nilai dokumen tidak valid.',422);}
             $payload=['kind'=>$kind,'subject_id'=>$id,'variant_key'=>$v,'document_ref'=>$ref,'document_sha256'=>$digest,'amount_minor'=>$amount,'reason'=>trim($input['reason'])];
             if(array_key_exists('invoice_lines',$input)){
-                if($kind!=='supplier_invoice')throw new OrderException('Baris invoice hanya untuk invoice.',422);
+                if(!in_array($kind,['supplier_invoice','supplier_invoice_partial'],true))throw new OrderException('Baris invoice hanya untuk invoice.',422);
                 $lines=array_map(fn($l)=>['ledger_id'=>(int)$l['ledger_id'],'quantity'=>(int)$l['quantity'],'unit_minor'=>(int)$l['unit_minor']],$input['invoice_lines']);
                 usort($lines,fn($x,$y)=>$x['ledger_id']<=>$y['ledger_id']);
                 $payload['invoice_lines']=json_encode($lines,JSON_THROW_ON_ERROR);
+            }
+            if($kind==='supplier_invoice_partial'){
+                $payload['tax_minor']=(int)($input['tax_minor']??0);$payload['freight_minor']=(int)($input['freight_minor']??0);
             }
             if($kind==='inventory_opening'){
                 $payload['valuation_method']=$input['valuation_method']??null;$payload['source_digest']=$input['source_digest']??null;
@@ -79,7 +83,7 @@ final class FinanceAuthorizations
             }
             DB::table('finance_authorizations')->where('id',$id)->where('state','pending')->update([
                 'state'=>$state,'decided_by'=>$u->id,'decided_at'=>now(),'decision_reason'=>trim($reason)]);
-            if($state==='approved'&&$r->kind==='supplier_invoice'){
+            if($state==='approved'&&in_array($r->kind,['supplier_invoice','supplier_invoice_partial'],true)){
                 $approved=DB::table('finance_authorizations')->where('id',$id)->first();
                 app(ProcurementAccounts::class)->invoice($u,$approved,app(ReceiptEvidence::class)->batch((int)$u->store_id,(int)$r->subject_id));
             }
@@ -116,6 +120,7 @@ final class FinanceAuthorizations
                 throw new OrderException('Scope standar biaya tidak valid.',409);
             return null;
         }
+        if($p['kind']==='supplier_invoice_partial')return app(PartialInvoices::class)->plan($u,$p,$except)['supplier_id'];
         if($p['kind']==='supplier_invoice'){
             if((int)$p['variant_key']!==0)throw new OrderException('Invoice harus merujuk batch penerimaan.',422);
             $receipt=app(ReceiptEvidence::class)->batch((int)$u->store_id,(int)$p['subject_id']);
@@ -125,7 +130,7 @@ final class FinanceAuthorizations
                 try{FinanceControlPolicy::matchInvoice($receipt['lines'],json_decode($p['invoice_lines']??'[]',true,512,JSON_THROW_ON_ERROR),(int)$p['amount_minor']);}
                 catch(\InvalidArgumentException|\JsonException){throw new OrderException('Setiap baris invoice harus sama dengan bukti penerimaan.',409);}
             }
-            if(DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('kind','supplier_invoice')->whereIn('state',['pending','approved'])
+            if(DB::table('finance_authorizations')->where('store_id',$u->store_id)->whereIn('kind',['supplier_invoice','supplier_invoice_partial'])->whereIn('state',['pending','approved'])
                 ->when($except!==null,fn($q)=>$q->where('id','!=',$except))
                 ->where(fn($q)=>$q->where('subject_id',$p['subject_id'])->orWhere(fn($x)=>$x->where('supplier_id',$receipt['supplier_id'])->where('document_ref',$p['document_ref'])))->exists())
                 throw new OrderException('Invoice atau batch sudah dipakai.',409);
@@ -181,7 +186,7 @@ final class FinanceAuthorizations
     private function project(object $r): array
     {
         $out=(array)$r;unset($out['request_hash'],$out['request_key']);
-        return $out+['financial_posting'=>in_array($r->kind,['supplier_invoice','supplier_payment','inventory_opening','receivable_opening','receivable_collection','entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse'],true)&&$r->state==='approved','settlement_verified'=>false];
+        return $out+['financial_posting'=>in_array($r->kind,['supplier_invoice','supplier_invoice_partial','supplier_payment','inventory_opening','receivable_opening','receivable_collection','entity_opening','ap_bank_match','ar_bank_match','bank_match_reverse'],true)&&$r->state==='approved','settlement_verified'=>false];
     }
 
     public function listing(User $u,?int $before): array
@@ -193,7 +198,7 @@ final class FinanceAuthorizations
         return ['data'=>$rows->map(fn($r)=>$this->project($r))->values()->all(),'next_before'=>$more?(int)$rows->last()->id:null,
             'can_draft'=>self::canDraft($u),'can_approve'=>self::canDraft($u)&&$u->hasRole('owner'),'actor_id'=>(int)$u->id,
             'standard_cost_enabled'=>$this->flag('standard_cost'),'supplier_credit_enabled'=>$this->flag('supplier_credit'),'supplier_payable_enabled'=>$this->flag('supplier_invoice'),
-            'inventory_gl_enabled'=>$this->flag('inventory_opening'),'line_matching_enabled'=>(bool)config('mobile_checkout.invoice_line_matching_enabled'),'supplier_payment_enabled'=>$this->flag('supplier_payment'),
+            'inventory_gl_enabled'=>$this->flag('inventory_opening'),'partial_invoice_enabled'=>$this->flag('supplier_invoice_partial'),'line_matching_enabled'=>(bool)config('mobile_checkout.invoice_line_matching_enabled'),'supplier_payment_enabled'=>$this->flag('supplier_payment'),
             'receivable_gl_enabled'=>$this->flag('receivable_opening'),'receivable'=>app(ReceivableGl::class)->listing($u),
             'entity_gl_enabled'=>$this->flag('entity_opening'),'bank_document_matching_enabled'=>$this->flag('ap_bank_match'),'entity'=>app(EntityLedger::class)->listing($u),'store_id'=>(int)$u->store_id,
             'payable'=>app(ProcurementAccounts::class)->listing($u)];
