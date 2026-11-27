@@ -61,6 +61,28 @@ final class PosCreditLifecycleTest extends TestCase
         $this->assertDatabaseMissing('payments',['order_id'=>$id]);
         $this->assertSame(0,app(PosCreditSales::class)->aging($this->owner)['total_minor']);
     }
+    public function test_mixed_credit_cash_collection_reversal_and_void_preserve_drawer(): void
+    {
+        $p=$this->setupFinance();
+        config(['mobile_checkout.pos_credit_enabled'=>true,'mobile_checkout.pos_credit_cash_enabled'=>true,'mobile_checkout.pos_credit_limit_minor'=>10000000]);
+        $shift=$this->openShift($this->manager);
+        $customer=Customer::create(['store_id'=>$this->store->id,'name'=>'Mixed customer']);
+        $id=(int)$this->createOrder($this->manager,[$this->line($p)],['customer_id'=>$customer->id])->assertOk()->json('order.id');
+        $preview=app(PosCreditSales::class)->preview($this->manager,$id);
+        $this->approve($this->draft('pos_credit_issue',$id,$preview['amount'],['source_digest'=>$preview['source_digest'],'due_date'=>today()->addDays(30)->toDateString(),'credit_cash_minor'=>300000,'credit_shift_id'=>$shift->id]));
+        $this->assertSame(700000,app(PosCreditSales::class)->aging($this->owner)['total_minor']);
+        $c=$this->draft('pos_credit_collection',$id,'2000.00',['credit_shift_id'=>$shift->id]);$this->approve($c);
+        $this->assertSame(500000,app(PosCreditSales::class)->aging($this->owner)['total_minor']);
+        $this->assertSame(500000,app(\App\Services\CreditCashEvidence::class)->shiftSummary($shift->fresh())['cash_in_minor']);
+        $entry=DB::table('pos_credit_entries')->where('authorization_id',$c['id'])->first();
+        config(['mobile_checkout.pos_credit_enabled'=>false,'mobile_checkout.pos_credit_cash_enabled'=>false]);
+        $this->approve($this->draft('pos_credit_reverse',(int)$entry->id,'2000.00',['credit_shift_id'=>$shift->id]));
+        $this->approve($this->draft('pos_credit_void',$id,'7000.00',['credit_shift_id'=>$shift->id]));
+        $this->assertSame(0,app(\App\Services\CreditCashEvidence::class)->shiftSummary($shift->fresh())['net_minor']);
+        $this->assertSame(0,app(PosCreditSales::class)->aging($this->owner)['total_minor']);
+        $this->assertSame(10,(int)$p->fresh()->stock_quantity);
+        $this->assertDatabaseMissing('payments',['order_id'=>$id]);
+    }
     public function test_approved_historical_tender_does_not_move_stock_again(): void
     {
         $p=$this->setupFinance();

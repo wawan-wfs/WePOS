@@ -141,6 +141,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
                   for(final key in ['invoice_minor','credit_minor','reversal_minor','payment_minor','payment_reversal_minor','movement_minor'])ListTile(title:Text(key),trailing:Text(_money((data['finance_evidence']['payable'][key] as num)/100))),
                 ]else const Text('Bukti payable tidak lengkap.'),
               ],
+              if(data['finance_evidence']['pos_credit'] is Map)...[
+                const Text('Kredit POS · berdasarkan waktu posting'),
+                if(data['finance_evidence']['pos_credit']['complete']==true)...[
+                  for(final key in ['issued_gross_minor','issued_ar_minor','deposit_minor','cash_collection_minor','external_collection_minor','cash_reverse_minor','external_reverse_minor','void_gross_minor','deposit_refunded_minor'])ListTile(title:Text(key),trailing:Text(_money((data['finance_evidence']['pos_credit'][key] as num)/100))),
+                  const Text('Penerimaan piutang bukan penjualan baru. Kas sudah termasuk log laci.'),
+                ]else const Text('Bukti periode kredit tidak lengkap.'),
+              ],
               if(data['finance_evidence']['receivable'] is Map)...[
                 const Text('Piutang pembukaan · mutasi periode'),
                 if(data['finance_evidence']['receivable']['complete']==true)...[
