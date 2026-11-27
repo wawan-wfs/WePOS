@@ -9,6 +9,7 @@ $b=['id'=>2,'variant'=>2,'delta'=>3,'before'=>5,'after'=>8,'type'=>'in','referen
 $c=['id'=>3,'variant'=>1,'delta'=>-2,'before'=>8,'after'=>6,'type'=>'out','reference'=>null,'variant_before'=>5,'variant_after'=>3,'revision'=>2];
 $v=[1=>['quantity'=>3,'revision'=>2],2=>['quantity'=>3,'revision'=>1]];
 check(strlen(P::history([$a,$b,$c],$v,6))===64,'complete variant chain');
+check(strlen(P::history([array_replace($a,['type'=>'opname','reference'=>'variant_opname']),$b,$c],$v,6))===64,'actual variant opname reference');
 reject(fn()=>P::history([$a,$b,$c],$v,7),'aggregate mismatch');
 reject(fn()=>P::history([$a,$b,array_replace($c,['revision'=>3])],$v,6),'revision gap');
 reject(fn()=>P::history([$a,$b,array_replace($c,['variant_before'=>4])],$v,6),'variant balance gap');

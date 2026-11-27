@@ -130,6 +130,27 @@ final class IntegratedWarehouseReceiptTest extends TestCase
         $this->assertDatabaseCount('warehouse_opening_evidence',1);
     }
 
+    public function test_historical_variant_opening_from_actual_opname(): void
+    {
+        $p=$this->productFixture();$a=$this->location('VOPEN-A');$b=$this->location('VOPEN-B');
+        $v1=$p->variants()->create(['name'=>'A','price'=>'10000.00','stock_quantity'=>0,'is_active'=>true]);
+        $v2=$p->variants()->create(['name'=>'B','price'=>'10000.00','stock_quantity'=>0,'is_active'=>true]);
+        config(['mobile_checkout.variant_stock_enabled'=>true,'mobile_checkout.warehouse_opening_enabled'=>true]);
+        $this->api('POST','stock/variant/'.$p->id.'/activate',['confirm_empty_product'=>true])->assertOk();
+        foreach([[$v1,4],[$v2,6]] as [$v,$qty]){
+            $this->api('POST','stock/variant/count',['product_id'=>$p->id,'variant_id'=>$v->id,'expected_revision'=>0,'actual_stock'=>$qty,'reason'=>'Physical count'])->assertOk();
+        }
+        $path='warehouse/'.$p->id.'/opening';$preview=$this->api('GET',$path)->assertOk()->assertJsonPath('stock_mode','variant')->json();
+        $d=['expected_stock'=>10,'history_digest'=>$preview['history_digest'],'default_warehouse_id'=>$a->id,
+            'allocations'=>[['variant_id'=>$v1->id,'warehouse_id'=>$a->id,'quantity'=>4],['variant_id'=>$v2->id,'warehouse_id'=>$a->id,'quantity'=>2],['variant_id'=>$v2->id,'warehouse_id'=>$b->id,'quantity'=>4]],
+            'reason'=>'Counted locations','confirm_count'=>true,'request_key'=>(string)Str::uuid()];
+        $this->api('POST',$path,$d)->assertOk()->assertJsonPath('stock',10);
+        $this->api('POST',$path,$d)->assertOk()->assertJsonPath('receipt.replayed',true);
+        $this->assertEquals(10,$p->fresh()->stock_quantity);
+        $this->assertDatabaseHas('warehouse_stock_balances',['product_id'=>$p->id,'variant_key'=>$v1->id,'warehouse_id'=>$a->id,'quantity'=>4]);
+        $this->assertDatabaseHas('warehouse_stock_balances',['product_id'=>$p->id,'variant_key'=>$v2->id,'warehouse_id'=>$b->id,'quantity'=>4]);
+    }
+
     public function test_activation_default_off_and_nonzero_legacy_stock_rejected(): void
     {
         $p=$this->productFixture();$w=$this->location('LOC-C');

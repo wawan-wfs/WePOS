@@ -142,6 +142,91 @@ final class SupplierReturnPilotTest extends TestCase
         $this->assertDatabaseHas('actual_cost_snapshots',['order_id'=>$id,'kind'=>'reversal','quantity'=>2,'cost_minor'=>20000]);
     }
 
+    public function test_line_invoice_payment_and_credit_share_outstanding_limit(): void
+    {
+        [$p,$po,$item,$batch]=$this->fixture();
+        $this->manager->givePermissionTo(['view_finance','manage_expenses']);
+        config(['mobile_checkout.supplier_payable_enabled'=>true,'mobile_checkout.supplier_payment_enabled'=>true,
+            'mobile_checkout.invoice_line_matching_enabled'=>true,'mobile_checkout.supplier_credit_enabled'=>true]);
+        $path='/operations/finance-evidence';
+        $receipt=$this->actingAs($this->manager)->getJson($path.'/receipt/'.$batch)->assertOk()->json();
+        $line=array_values($receipt['lines'])[0];
+        $doc=['request_key'=>(string)Str::uuid(),'kind'=>'supplier_invoice','subject_id'=>$batch,'variant_key'=>0,
+            'amount'=>'600.00','document_ref'=>'INV-LINE','document_sha256'=>str_repeat('c',64),'reason'=>'Matched physical invoice'];
+        $this->actingAs($this->manager)->postJson($path,$doc)->assertConflict();
+        $doc['invoice_lines']=[['ledger_id'=>$line['ledger_id'],'quantity'=>3,'unit_minor'=>20000]];
+        $this->actingAs($this->manager)->postJson($path,$doc)->assertConflict();
+        $doc['invoice_lines']=[['ledger_id'=>$line['ledger_id'],'quantity'=>6,'unit_minor'=>10000]];
+        $invoice=$this->actingAs($this->manager)->postJson($path,$doc)->assertOk()->json('id');
+        $this->actingAs($this->owner)->postJson($path.'/'.$invoice.'/decision',['decision'=>'approve','reason'=>'Matched each invoice line'])->assertOk();
+        $payment=['request_key'=>(string)Str::uuid(),'kind'=>'supplier_payment','subject_id'=>$invoice,'variant_key'=>0,
+            'amount'=>'500.00','document_ref'=>'PAY-LINE','document_sha256'=>str_repeat('d',64),'reason'=>'Evidence of external payment'];
+        $pid=$this->actingAs($this->manager)->postJson($path,$payment)->assertOk()->json('id');
+        $this->actingAs($this->manager)->postJson($path.'/'.$pid.'/decision',['decision'=>'approve','reason'=>'Self approval denied'])->assertForbidden();
+        $this->actingAs($this->owner)->postJson($path.'/'.$pid.'/decision',['decision'=>'approve','reason'=>'Reviewed payment'])->assertOk()->assertJsonPath('settlement_verified',false);
+        $this->assertDatabaseHas('supplier_payable_entries',['authorization_id'=>$pid,'kind'=>'payment','amount_minor'=>50000]);
+        $this->actingAs($this->manager)->postJson($path,array_replace($payment,['request_key'=>(string)Str::uuid(),'document_ref'=>'PAY-OVER','document_sha256'=>str_repeat('e',64),'amount'=>'101.00']))->assertConflict();
+        $ret=$this->api($this->owner,'POST','supplier-returns/receipt/'.$batch,$this->requestData($item))->assertOk()->json('return_id');
+        $this->api($this->manager,'POST','supplier-returns/'.$ret.'/approve',['confirm_dispatched'=>true])->assertOk();
+        $credit=['request_key'=>(string)Str::uuid(),'kind'=>'supplier_credit','subject_id'=>$ret,'variant_key'=>0,
+            'amount'=>'200.00','document_ref'=>'CN-LINE','document_sha256'=>str_repeat('f',64),'reason'=>'Original credit'];
+        $cid=$this->actingAs($this->manager)->postJson($path,$credit)->assertOk()->json('id');
+        $this->actingAs($this->owner)->postJson($path.'/'.$cid.'/decision',['decision'=>'approve','reason'=>'Reviewed credit'])->assertOk();
+        $apply=['action'=>'apply','reason'=>'Apply to invoice','confirm'=>true];
+        $this->actingAs($this->owner)->postJson($path.'/'.$cid.'/credit',$apply)->assertConflict();
+        config(['mobile_checkout.supplier_payment_enabled'=>false]);
+        $rev=['reason'=>'Original payment reversed','confirm'=>true];
+        $this->actingAs($this->owner)->postJson($path.'/'.$pid.'/payment-reversal',$rev)->assertOk();
+        $this->actingAs($this->owner)->postJson($path.'/'.$pid.'/payment-reversal',$rev)->assertOk()->assertJsonPath('replayed',true);
+        $this->actingAs($this->owner)->postJson($path.'/'.$cid.'/credit',$apply)->assertOk();
+        $this->assertDatabaseCount('supplier_payable_entries',4);
+    }
+
+    public function test_inventory_opening_and_actual_cogs_post_and_reverse(): void
+    {
+        [$p,$po,$item,$batch]=$this->fixture();
+        $this->manager->givePermissionTo(['view_finance','manage_expenses']);
+        config(['mobile_checkout.inventory_gl_enabled'=>true,'mobile_checkout.actual_cost_enabled'=>true,'mobile_checkout.actual_cost_method'=>'fifo']);
+        $path='/operations/finance-evidence';
+        $preview=$this->actingAs($this->owner)->getJson('/products/'.$p->id.'/actual-cost-preview?method=fifo')->assertOk()->json();
+        $doc=['request_key'=>(string)Str::uuid(),'kind'=>'inventory_opening','subject_id'=>$p->id,'variant_key'=>0,
+            'amount'=>'600.00','document_ref'=>'OPEN-FIFO','document_sha256'=>str_repeat('a',64),'reason'=>'Verified opening',
+            'valuation_method'=>'fifo','source_digest'=>$preview['history_digest']];
+        $id=$this->actingAs($this->manager)->postJson($path,$doc)->assertOk()->json('id');
+        $this->actingAs($this->owner)->postJson($path.'/'.$id.'/decision',['decision'=>'approve','reason'=>'Verified opening'])->assertOk();
+        $this->assertDatabaseHas('inventory_gl_entries',['kind'=>'opening','amount_minor'=>60000,'stock_after'=>6,'value_after'=>60000]);
+        $this->openShift($this->cashier);$sale=$this->sale($this->cashier,[$this->line($p,2)]);
+        $this->assertDatabaseHas('inventory_gl_entries',['kind'=>'sale','amount_minor'=>20000,'stock_after'=>4,'value_after'=>40000]);
+        config(['mobile_checkout.inventory_gl_enabled'=>false,'mobile_checkout.actual_cost_enabled'=>false]);
+        $this->actingAs($this->owner)->postJson('/pos/orders/'.$sale.'/refund',['reason'=>'Original refund'])->assertOk();
+        $this->assertDatabaseHas('inventory_gl_entries',['kind'=>'refund','amount_minor'=>20000,'stock_after'=>6,'value_after'=>60000]);
+        $report=$this->actingAs($this->owner)->getJson('/operations/general-ledger/report')->assertOk()->json();
+        $this->assertSame($report['debit'],$report['credit']);$this->assertFalse($report['full_general_ledger']);
+        $inventory=collect($report['accounts'])->firstWhere('account','inventory');
+        $this->assertEquals(60000,$inventory['debit']-$inventory['credit']);
+    }
+
+    public function test_external_ar_collection_and_reversal_does_not_create_sale(): void
+    {
+        $customer=\App\Models\Customer::create(['store_id'=>$this->store->id,'name'=>'External opening fixture']);
+        $this->manager->givePermissionTo(['view_finance','manage_expenses']);
+        config(['mobile_checkout.receivable_gl_enabled'=>true]);$path='/operations/finance-evidence';
+        $doc=['request_key'=>(string)Str::uuid(),'kind'=>'receivable_opening','subject_id'=>$customer->id,'variant_key'=>0,
+            'amount'=>'400.00','document_ref'=>'AR-OPEN','document_sha256'=>str_repeat('a',64),'reason'=>'External opening'];
+        $id=$this->actingAs($this->manager)->postJson($path,$doc)->assertOk()->json('id');
+        $this->actingAs($this->owner)->postJson($path.'/'.$id.'/decision',['decision'=>'approve','reason'=>'Reviewed opening'])->assertOk();
+        $collection=['request_key'=>(string)Str::uuid(),'kind'=>'receivable_collection','subject_id'=>$id,'variant_key'=>0,
+            'amount'=>'300.00','document_ref'=>'AR-COL','document_sha256'=>str_repeat('b',64),'reason'=>'External receipt'];
+        $cid=$this->actingAs($this->manager)->postJson($path,$collection)->assertOk()->json('id');
+        $this->actingAs($this->owner)->postJson($path.'/'.$cid.'/decision',['decision'=>'approve','reason'=>'Reviewed receipt'])->assertOk();
+        $this->actingAs($this->manager)->postJson($path,array_replace($collection,['request_key'=>(string)Str::uuid(),'amount'=>'101.00','document_ref'=>'AR-OVER','document_sha256'=>str_repeat('c',64)]))->assertConflict();
+        config(['mobile_checkout.receivable_gl_enabled'=>false]);
+        $this->actingAs($this->owner)->postJson($path.'/'.$cid.'/collection-reversal',['reason'=>'External correction','confirm'=>true])->assertOk();
+        $this->assertDatabaseCount('receivable_gl_entries',3);
+        $this->assertDatabaseHas('receivable_gl_entries',['kind'=>'collection_reverse','amount_minor'=>30000]);
+        $this->assertDatabaseCount('accounting_entries',0);
+    }
+
     public function test_competing_draft_and_overreturn_rejected_without_double_stock(): void
     {
         [$p,$po,$item,$batch]=$this->fixture(true);

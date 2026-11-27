@@ -1,5 +1,13 @@
 # WePOS changelog
 
+## Phase 11 — inventory GL, approved AP/AR and portable recovery (CI deferred)
+- Default-off line-level invoice matching with exact receipt quantities and minor-unit prices; approved external AP payment evidence and original reversal share balance cap with supplier credits.
+- Approved inventory opening uses verified FIFO/weighted average and digest; enrolled inventory receipt, sale/COGS, refund and supplier return postings share source transaction. Historical refund before opening posts to opening equity, not current COGS.
+- Approved external AR opening, collection and original reversal; no POS credit sales or bank settlement. Cumulative pilot trial balance with source verification and bounded work.
+- Portable AES-GCM pending-intent bundle with separate random recovery key, scoped receipt lookup before admission, no automatic resend. Android/iOS source and Flutter recovery screen.
+- Historical variant warehouse opening from zero-origin adjustment/opname chain and exact variant revisions, physical allocation by variant/location; old order/PO histories remain excluded.
+- Finance workspace, line matching, GL view, AP/AR web/mobile reporting and restore evidence protections. 34 new pure policy checks plus 89 re-run regressions (123 total); framework and device acceptance pending.
+
 ## Phase 11 — encrypted journal, actual costing and payable pilot (CI deferred)
 - Native AES-256-GCM journal envelope with Android Keystore/iOS Keychain and scoped authenticated metadata. Transactional v3 migration, legacy verification, cleanup and fail-closed key loss; no SQLCipher/full disk claim.
 - Read-only scoped actual-cost preview on product detail, before enabling posting or costing pilots.

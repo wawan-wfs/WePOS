@@ -90,6 +90,7 @@ class PortableJournal {
         if(e.response?.statusCode!=404)rethrow;
       }
       if(api.origin!=scope.origin||api.sessionEpoch!=session||!api.isAuthenticated)throw StateError('Session changed');
+      final serverReceipt=receipt;
       final db=await FinancialJournalDb.instance.database;
       return await db.transaction((tx)async{
         if(api.origin!=scope.origin||api.sessionEpoch!=session||!api.isAuthenticated)throw StateError('Session changed');
@@ -100,19 +101,19 @@ class PortableJournal {
             if(stored[k]!=row[k])throw StateError('Local recovery intent differs');
           }
           if(stored['state']=='confirmed'){
-            if(receipt==null||!receiptMatches(table,scope,row,jsonDecode(stored['receipt'] as String) as Map))throw StateError('Local terminal receipt needs review');
+            if(serverReceipt==null||!receiptMatches(table,scope,row,jsonDecode(stored['receipt'] as String) as Map))throw StateError('Local terminal receipt needs review');
             final old=jsonDecode(stored['receipt'] as String) as Map;
-            if(old['outcome']!=receipt['outcome']||old['order_id']!=receipt['order_id']||old['operation']!=receipt['operation']||
-              jsonEncode(old['result'])!=jsonEncode(receipt['result']))throw StateError('Conflicting terminal evidence');
+            if(old['outcome']!=serverReceipt['outcome']||old['order_id']!=serverReceipt['order_id']||old['operation']!=serverReceipt['operation']||
+              jsonEncode(old['result'])!=jsonEncode(serverReceipt['result']))throw StateError('Conflicting terminal evidence');
             return 'confirmed';
           }
         }else{await FinancialJournalDb.assertFree(tx,scope.args);}
-        final target={...row,if(receipt!=null)'state':'confirmed',if(receipt!=null)'receipt':jsonEncode(receipt)};
+        final target={...row,if(serverReceipt!=null)'state':'confirmed',if(serverReceipt!=null)'receipt':jsonEncode(serverReceipt)};
         final sealed=await JournalCodec.sealRow(table,target);
         if(api.origin!=scope.origin||api.sessionEpoch!=session||!api.isAuthenticated)throw StateError('Session changed');
         if(stored==null){await tx.insert(table,sealed);}
         else if(await tx.update(table,sealed,where:"request_key=? AND state='pending'",whereArgs:[row['request_key']])!=1){throw StateError('Pending intent changed');}
-        return receipt==null?'pending':'confirmed';
+        return serverReceipt==null?'pending':'confirmed';
       });
     }finally{key.fillRange(0,key.length,0);if(plain!=null)plain.fillRange(0,plain.length,0);}
   }

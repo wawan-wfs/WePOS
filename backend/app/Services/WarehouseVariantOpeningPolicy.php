@@ -15,7 +15,7 @@ final class WarehouseVariantOpeningPolicy
         foreach($rows as $r){
             $id=$r['id'];$v=$r['variant'];$delta=$r['delta'];
             if(!is_int($id)||$id<=$last||!is_int($v)||!isset($state[$v])||!is_int($delta)||$delta===0||abs($delta)>2147483647||
-                !in_array($r['type'],['in','out','opname'],true)||$r['reference']!==null||$r['before']!==$aggregate||
+                !in_array($r['type'],['in','out','opname'],true)||($r['reference']!==null&&!($r['type']==='opname'&&$r['reference']==='variant_opname'))||$r['before']!==$aggregate||
                 $r['after']!==$aggregate+$delta||$r['after']<0||$r['after']>2147483647||
                 $r['variant_before']!==$state[$v]['quantity']||$r['variant_after']!==$state[$v]['quantity']+$delta||
                 $r['variant_after']<0||$r['variant_after']>$r['after']||$r['revision']!==$state[$v]['revision']+1)

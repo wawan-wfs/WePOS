@@ -15,7 +15,11 @@ final class GeneralLedgerReport
             $profiles=DB::table('inventory_gl_profiles')->where('store_id',$store)->orderBy('product_id')->orderBy('variant_key')->limit(51)->get();
             if($profiles->count()>50)throw new OrderException('Profil GL melebihi batas laporan.',409);
             // Verify each enrolled inventory source with no writes. Reject gaps instead of presenting a partial balance.
+            $historyCount=0;
             foreach($profiles as $p){
+                $historyCount+=DB::table('stock_ledgers')->where('store_id',$store)->where('product_id',$p->product_id)
+                    ->when((int)$p->variant_key!==0,fn($q)=>$q->where('variant_id',$p->variant_key),fn($q)=>$q->whereNull('variant_id'))->count();
+                if($historyCount>10000)throw new OrderException('Total histori persediaan melebihi batas laporan.',409);
                 $product=Product::withTrashed()->where('store_id',$store)->whereKey($p->product_id)->lockForUpdate()->firstOrFail();
                 app(InventoryGl::class)->sync($u,$product,(int)$p->variant_key,false);
             }

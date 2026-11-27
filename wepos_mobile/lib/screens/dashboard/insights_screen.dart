@@ -140,7 +140,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 ]else const Text('Bukti piutang tidak lengkap.'),
               ],
               if(data['finance_evidence']['actual_cost'] is Map)...[
-                const Text('COGS replay biaya akuisisi · belum posting GL'),
+                const Text('COGS snapshot biaya akuisisi · posting GL terpisah'),
                 if(data['finance_evidence']['actual_cost']['complete']==true)...[
                   ListTile(title:const Text('Biaya penjualan aktual'),trailing:Text(_money((data['finance_evidence']['actual_cost']['sale_minor'] as num)/100))),
                   ListTile(title:const Text('Reversal biaya aktual'),trailing:Text(_money((data['finance_evidence']['actual_cost']['reversal_minor'] as num)/100))),

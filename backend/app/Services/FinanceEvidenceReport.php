@@ -64,7 +64,7 @@ final class FinanceEvidenceReport
             $actualTotals[$r->kind]+=(int)$r->cost_minor;$methods[$r->method]=true;
         }
         return ['receivable'=>app(ReceivableGl::class)->period($u,$p),'payable'=>app(ProcurementAccounts::class)->period($u,$p),'actual_cost'=>['complete'=>$actualComplete,'methods'=>array_keys($methods),'count'=>$actualComplete?$actual->count():null,
-            'sale_minor'=>$actualComplete?$actualTotals['sale']:null,'reversal_minor'=>$actualComplete?$actualTotals['reversal']:null,'gl_posted'=>false],
+            'sale_minor'=>$actualComplete?$actualTotals['sale']:null,'reversal_minor'=>$actualComplete?$actualTotals['reversal']:null,'gl_posted'=>false,'snapshot_only'=>true],
             'basis'=>'prospective_internal_tender_v1_period_movements','currency'=>'IDR','journal_complete'=>!$limit&&$invalid===0,
             'limit_exceeded'=>$limit,'invalid_entries'=>$limit?null:$invalid,'entries'=>$limit?null:$entries->count(),
             'accounts'=>$limit?[]:array_values($accounts),'references_complete'=>$referencesComplete,

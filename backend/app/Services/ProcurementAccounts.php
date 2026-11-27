@@ -42,6 +42,9 @@ final class ProcurementAccounts
                 catch(\InvalidArgumentException){throw new OrderException('Bukti kredit awal tidak valid.',409);}
                 if((int)$original->amount_minor!==(int)$a->amount_minor||(int)$original->supplier_id!==(int)$a->supplier_id)
                     throw new OrderException('Dokumen kredit berubah.',409);
+                $invoice=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('authorization_id',$original->invoice_authorization_id)->where('kind','invoice')->lockForUpdate()->first();
+                if(!$invoice||(int)$invoice->supplier_id!==(int)$original->supplier_id||(int)$invoice->receipt_batch_id!==(int)$original->receipt_batch_id)throw new OrderException('Invoice asli tidak cocok.',409);
+                $this->outstanding($u,$invoice);
                 return $this->append($u,$a,$kind,(int)$original->invoice_authorization_id,(int)$original->receipt_batch_id,$lines,$reason,(int)$original->id);
             }
             if(!config('mobile_checkout.supplier_payable_enabled'))throw new OrderException('Pilot payable nonaktif.',409);
