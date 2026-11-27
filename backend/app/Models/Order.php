@@ -53,6 +53,10 @@ class Order extends Model
 
     protected static function booted(): void
     {
+        static::deleting(function(self $order){
+            if(self::withTrashed()->whereKey($order->id)->whereNotNull('credit_state')->exists())
+                throw new \App\Services\OrderException('Histori order kredit harus dipertahankan.',409);
+        });
         static::updating(function(self $order){
             if($order->isDirty('credit_state')||($order->isDirty(['status','payment_status','total','customer_id','paid_amount','change_amount'])&&self::withTrashed()->whereKey($order->id)->whereNotNull('credit_state')->exists()))throw new \App\Services\OrderException('Gunakan lifecycle kredit POS.',409);
             if($order->isDirty('warehouse_id'))throw new \App\Services\OrderException('Lokasi order tidak dapat diubah.',409);

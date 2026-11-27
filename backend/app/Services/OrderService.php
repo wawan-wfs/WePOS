@@ -626,7 +626,18 @@ class OrderService
             !DB::table('pos_credit_accounts as a')->join('pos_credit_entries as e','e.account_id','=','a.id')->where('a.store_id',$u->store_id)
                 ->where('a.order_id',$o->id)->where('e.kind','void')->exists())throw new OrderException('Scope pembatalan kredit tidak valid.',409);
         DB::table('orders')->where('id',$o->id)->update(['credit_state'=>'void','status'=>'cancelled','cancelled_at'=>now(),'cancel_reason'=>$reason,'updated_at'=>now()]);
-        $o->refresh();$this->restoreStock($o,$u,'Void kredit');
+        $o->refresh();$o->load('items');
+        // Never restore invented quantities when product tracking or stock mode changed.
+        foreach($this->quantitiesByProduct($o->items) as $productId=>$qty){
+            $p=Product::withTrashed()->where('store_id',$o->store_id)->whereKey($productId)->lockForUpdate()->first();
+            $moves=\App\Models\StockLedger::where('store_id',$o->store_id)->where('product_id',$productId)
+                ->where('reference_type','order')->where('reference_id',$o->id)->where('type','sale')->lockForUpdate()->get();
+            if(!$p||(!$p->track_stock&&$moves->isNotEmpty())||($p->track_stock&&
+                ($moves->isEmpty()||-$moves->sum('quantity')!==$qty||
+                $moves->contains(fn($m)=>$m->quantity>=0||((bool)$m->variant_id!==VariantStock::isVariant($p))))))
+                throw new OrderException('Bukti stok asli kredit tidak cocok; rekonsiliasi diperlukan.',409);
+        }
+        $this->restoreStock($o,$u,'Void kredit');
         app(StandardCostSnapshots::class)->reversal($o);app(ActualInventoryCost::class)->reversal($o);
         if($o->discount_id)Discount::where('store_id',$o->store_id)->whereKey($o->discount_id)->where('usage_count','>',0)->decrement('usage_count');
         app(InventoryGl::class)->syncOrder($o,$u,'refund');

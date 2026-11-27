@@ -1,5 +1,14 @@
 # WePOS changelog
 
+## Phase 11 — credit lifecycle, allocated supplier credit, WA2 recovery (CI deferred)
+- Two-person full-credit POS issue, external collection, exact reversal, stock-aware void, per-customer exposure cap and separate AR aging; no simulated cash tender.
+- Explicit supplier return credit allocation across partial invoice lines, atomic application/reversal and outstanding cap.
+- WA2 encrypted chunk envelope, bounded bulk receipt reconciliation and Android encrypted file picker; WP1/WA1 retained.
+- Real Midtrans sandbox GET Status adapter with signature/merchant/order/amount validation; no live provider acceptance or payout claim.
+- Approved historical tender import from exact original payment/refund evidence; no backdating or duplicate stock/cash mutations.
+- Printer in-flight deduplication and connect timeout hardening; finance web and Flutter aging/recovery UI additions.
+- Local standalone policy/codec regression 215/215; full framework/device acceptance not run.
+
 ## Phase 11 — entity opening, partial invoice and archive reconciliation (CI deferred)
 - Two-person incremental entity opening with disjoint account scope, exact documented AP/AR bank clearing and original-match reversal guard; no provider settlement claim.
 - External AR due dates and verified aging; unknown historic due dates are explicit.
