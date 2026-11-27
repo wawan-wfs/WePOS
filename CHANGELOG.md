@@ -1,5 +1,14 @@
 # WePOS changelog
 
+## Phase 11 — cash credit, historical evidence and native recovery (CI deferred)
+- Cash deposit plus AR issue, shift-bound cash collection, exact reversal, deposit refund on void, and drawer evidence with no fictitious Payment or double counting. Separate posting-period finance report and mobile insights.
+- Exact tax/freight expense credit against approved partial invoice, original reversal, component and shared payable cap.
+- Source-reconciled GL pilot with independent inventory/AP/AR balances, tender-source verification and explicit historical coverage gaps.
+- Approved product-level historical sale location replay with per-mutation document hashes, physical counts and original-sale refund routing; no invented historical moves.
+- WA2 paged export and early byte cap, native iOS encrypted file picker, Android durable printer attempt journal and manual uncertain-outcome recovery.
+- Approval fingerprint reconstruction and restore cash evidence guard; separately authorized read-only Midtrans sandbox/production status, exact case-sensitive reference, no payout inference.
+- Local standalone regression: 264/264 named checks, including 49 additional checks and 6,000 new deterministic cases; 40 PHP policy/script files linted, Java AES-GCM executed. Framework/native/provider acceptance remains pending.
+
 ## Phase 11 — credit lifecycle, allocated supplier credit, WA2 recovery (CI deferred)
 - Two-person full-credit POS issue, external collection, exact reversal, stock-aware void, per-customer exposure cap and separate AR aging; no simulated cash tender.
 - Explicit supplier return credit allocation across partial invoice lines, atomic application/reversal and outstanding cap.
