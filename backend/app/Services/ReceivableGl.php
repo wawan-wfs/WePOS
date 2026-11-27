@@ -121,6 +121,30 @@ final class ReceivableGl
         foreach($rows->take(100) as $r){$this->verifiedLines($r);$data[]=$this->project($r);}
         return ['data'=>$data,'truncated'=>$rows->count()>100];
     }
+    public function aging(User $u): array
+    {
+        if(!FinanceAuthorizations::canRead($u))throw new OrderException('Akses aging ditolak.',403);
+        return DB::transaction(function()use($u){
+            $asOf=now()->toDateString();$buckets=array_fill_keys(['current','1_30','31_60','61_90','over_90','unknown_due','closed'],0);
+            $rows=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('kind','opening')->orderBy('id')->limit(201)->get();
+            if($rows->count()>200)throw new OrderException('Batas aging pilot terlampaui.',409);
+            $out=[];$total=0;
+            foreach($rows as $r){
+                $this->verifiedLines($r);
+                $auth=DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('id',$r->authorization_id)->where('kind','receivable_opening')->where('state','approved')->first();
+                if(!$auth||(int)$auth->subject_id!==(int)$r->customer_id||(int)$auth->amount_minor!==(int)$r->amount_minor)
+                    throw new OrderException('Otorisasi saldo piutang tidak cocok.',409);
+                $balance=$this->balance($u,$r);
+                try{$bucket=EntityLedgerPolicy::aging($asOf,$auth->due_date,$balance);}
+                catch(\InvalidArgumentException){throw new OrderException('Tanggal piutang tidak valid.',409);}
+                if($balance>FinanceControlPolicy::MAX-$total)throw new OrderException('Saldo aging melampaui batas.',409);
+                $total+=$balance;$buckets[$bucket]+=$balance;
+                $out[]=['customer_id'=>(int)$r->customer_id,'authorization_id'=>(int)$r->authorization_id,'due_date'=>$auth->due_date,
+                    'outstanding_minor'=>$balance,'bucket'=>$bucket];
+            }
+            return ['as_of'=>$asOf,'buckets'=>$buckets,'data'=>$out,'total_minor'=>$total,'scope'=>'approved_external_openings_only'];
+        },3);
+    }
     public function period(User $u,\App\Support\Period $p): array
     {
         if(!FinanceAuthorizations::canRead($u))throw new OrderException('Akses piutang ditolak.',403);

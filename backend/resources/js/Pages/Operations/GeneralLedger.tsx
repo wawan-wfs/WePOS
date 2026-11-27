@@ -3,12 +3,15 @@ import {Head,Link} from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import {apiRequest} from '@/lib/api';
 
+type Aging={as_of:string;buckets:Record<string,number>;total_minor:number;data:{customer_id:number;authorization_id:number;due_date:string|null;outstanding_minor:number;bucket:string}[];scope:string};
 type Trial={accounts:{account:string;debit:number;credit:number}[];debit:number;credit:number;counts:Record<string,number>;inventory_profiles:number;scope:string};
 const money=(n:number)=>new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',minimumFractionDigits:2}).format(n/100);
 const names:Record<string,string>={inventory:'Persediaan',opening_equity:'Ekuitas pembukaan persediaan',cost_of_goods_sold:'Harga pokok penjualan',supplier_payable:'Utang supplier',accounts_receivable:'Piutang pelanggan',receivable_opening_equity:'Ekuitas pembukaan piutang',cash:'Kas',sales_revenue:'Pendapatan penjualan',tax_payable:'Utang pajak',goods_received_clearing:'Clearing barang diterima',supplier_return_clearing:'Clearing retur supplier',payment_attestation_clearing:'Clearing bukti pembayaran',collection_attestation_clearing:'Clearing bukti penerimaan'};
 export default function GeneralLedger(){
     const [report,setReport]=useState<Trial|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+    const [aging,setAging]=useState<Aging|null>(null);
     const lock=useRef(false);
+    async function loadAging(){if(lock.current)return;lock.current=true;setBusy(true);setError('');setAging(null);try{const r=await apiRequest<Aging>('/operations/general-ledger/aging');if(!r.ok||r.data.scope!=='approved_external_openings_only'){setError(r.error??'Aging belum terverifikasi.');return;}setAging(r.data);}finally{lock.current=false;setBusy(false);}}
     async function run(){
         if(lock.current)return;lock.current=true;setBusy(true);setReport(null);setError('');
         try{
@@ -30,13 +33,18 @@ export default function GeneralLedger(){
             </section>
             {error&&<p role="alert" className="border rounded-xl p-4">{error}</p>}
             {!report&&!busy&&!error&&<p className="text-muted text-sm">Jalankan verifikasi untuk menampilkan saldo. Tidak ada posting baru saat membaca laporan.</p>}
+            <section className="border rounded-2xl p-5 space-y-3">
+                <div className="flex flex-wrap gap-3 justify-between items-center"><h3 className="text-lg font-semibold">Aging piutang eksternal</h3><button className="border rounded-xl px-4 py-2" disabled={busy} onClick={loadAging}>Verifikasi aging</button></div>
+                <p className="text-sm text-muted">Saldo awal disetujui dan penerimaan/reversal. Jatuh tempo yang tidak tercatat tetap tidak diketahui.</p>
+                {aging&&<><p className="text-sm">Per {aging.as_of} · total {money(aging.total_minor)}</p><div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{Object.entries(aging.buckets).map(([k,v])=><div className="border rounded-xl p-3" key={k}><p>{k}</p><strong>{money(v)}</strong></div>)}</div><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th>Pelanggan</th><th>Jatuh tempo</th><th>Bucket</th><th>Saldo</th></tr></thead><tbody>{aging.data.map(r=><tr className="border-t" key={r.authorization_id}><td className="p-2">#{r.customer_id} / #{r.authorization_id}</td><td>{r.due_date??'Tidak diketahui'}</td><td>{r.bucket}</td><td>{money(r.outstanding_minor)}</td></tr>)}</tbody></table></div></>}
+            </section>
             {report&&<>
                 <section className="grid sm:grid-cols-3 gap-3" aria-label="Ringkasan neraca">
                     {[['Total debit',money(report.debit)],['Total kredit',money(report.credit)],['Profil persediaan',String(report.inventory_profiles)]].map(([k,v])=><div className="border rounded-2xl p-5" key={k}><p className="text-sm text-muted">{k}</p><strong className="text-xl tabular-nums">{v}</strong></div>)}
                 </section>
                 <section className="border rounded-2xl p-5 space-y-3">
                     <h3 className="font-semibold">Cakupan jurnal</h3><div className="grid grid-cols-2 sm:grid-cols-4 gap-3">{Object.entries(report.counts).map(([k,v])=><div key={k} className="border rounded-xl p-3"><p className="text-xs uppercase">{k}</p><strong>{v}</strong></div>)}</div>
-                    <p className="text-xs text-muted">Tidak mencakup transaksi lama yang tidak diposting, saldo kas eksternal, settlement, penjualan kredit POS atau jurnal penyesuaian umum.</p>
+                    <p className="text-xs text-muted">Termasuk pembukaan entitas tambahan dan matching bank terdokumentasi jika disetujui. Tidak mencakup transaksi lama yang tidak diposting, verifikasi provider, penjualan kredit POS atau jurnal penyesuaian umum.</p>
                 </section>
                 <section className="border rounded-2xl p-5 space-y-4"><h3 className="text-lg font-semibold">Mutasi dan saldo akun</h3>
                     <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b"><th scope="col" className="text-left p-3">Akun</th><th scope="col" className="text-right p-3">Debit</th><th scope="col" className="text-right p-3">Kredit</th><th scope="col" className="text-right p-3">Saldo D/K</th></tr></thead><tbody>
