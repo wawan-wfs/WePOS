@@ -32,7 +32,7 @@ final class EntityLedger
         try{
             if($kind==='entity_opening'){
                 if($id!==(int)$u->store_id||self::opened($id)||!config('mobile_checkout.accounting_journal_enabled')||
-                    DB::table('accounting_entries')->where('store_id',$id)->exists()||
+                    DB::table('pos_credit_entries')->where('store_id',$u->store_id)->exists()||DB::table('accounting_entries')->where('store_id',$id)->exists()||
                     DB::table(self::TABLE)->where('store_id',$id)->exists())throw new OrderException('Pembukaan harus mendahului jurnal tender dan bank; tidak boleh menggandakan saldo.',409);
                 return EntityLedgerPolicy::opening(json_decode($p['opening_lines']??'[]',true,512,JSON_THROW_ON_ERROR),$amount);
             }

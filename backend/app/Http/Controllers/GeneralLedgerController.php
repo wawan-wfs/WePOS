@@ -18,6 +18,11 @@ final class GeneralLedgerController extends Controller
         try{return response()->json($service->aging($r->user()))->header('Cache-Control','no-store, private');}
         catch(OrderException $e){return response()->json(['message'=>$e->getMessage()],$e->status)->header('Cache-Control','no-store, private');}
     }
+    public function historicalPreview(Request $r,int $id,\App\Services\HistoricalTender $service)
+    {
+        try{return response()->json($service->preview($r->user(),$id))->header('Cache-Control','no-store, private');}
+        catch(OrderException $e){return response()->json(['message'=>$e->getMessage()],$e->status)->header('Cache-Control','no-store, private');}
+    }
     public function creditPreview(Request $r,int $id,\App\Services\PosCreditSales $service)
     {
         try{return response()->json($service->preview($r->user(),$id))->header('Cache-Control','no-store, private');}

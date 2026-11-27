@@ -79,6 +79,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/operations/general-ledger',[\App\Http\Controllers\GeneralLedgerController::class,'index'])->name('operations.general-ledger');
     Route::get('/operations/general-ledger/aging',[\App\Http\Controllers\GeneralLedgerController::class,'aging'])->middleware('throttle:6,1');
     Route::get('/warehouse-reconciliation/{id}',[\App\Http\Controllers\WarehouseReconciliationController::class,'report'])->whereNumber('id')->middleware('throttle:10,1');
+    Route::get('/operations/general-ledger/historical-preview/{id}',[\App\Http\Controllers\GeneralLedgerController::class,'historicalPreview'])->whereNumber('id')->middleware('throttle:10,1');
     Route::get('/operations/general-ledger/credit-preview/{id}',[\App\Http\Controllers\GeneralLedgerController::class,'creditPreview'])->whereNumber('id')->middleware('throttle:10,1');
     Route::get('/operations/general-ledger/credit-aging',[\App\Http\Controllers\GeneralLedgerController::class,'creditAging'])->middleware('throttle:6,1');
     Route::post('/operations/general-ledger/provider-status',[\App\Http\Controllers\GeneralLedgerController::class,'providerStatus'])->middleware('throttle:5,1');

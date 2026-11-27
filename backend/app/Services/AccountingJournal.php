@@ -20,6 +20,17 @@ final class AccountingJournal
         $this->append($order,$actor,'sale',$lines,null);
     }
 
+    public function historical(User $actor,object $auth): void
+    {
+        if($auth->kind!=='historical_tender'||$auth->state!=='approved'||(int)$auth->store_id!==(int)$actor->store_id)throw new OrderException('Otorisasi histori tidak valid.',409);
+        $p=app(HistoricalTender::class)->plan($actor,(array)$auth,(int)$auth->id);
+        $order=$p['order'];$this->scope($order,$actor);
+        $this->append($order,$actor,'sale',$p['sale'],null);
+        if($p['reversal']!==null)$this->reversal($order,$actor);
+        if(!ActivityLogger::log('finance','historical_tender_posted','Tender historis disetujui',$order,['authorization_id'=>(int)$auth->id,'source_digest'=>$auth->source_digest],$actor))
+            throw new OrderException('Audit histori gagal.',503);
+    }
+
     public function reversal(Order $order,User $actor): void
     {
         $this->scope($order,$actor,false);
