@@ -59,14 +59,26 @@ class PortableJournalArchive {
   static Future<Map<String,String>> exportAll(CheckoutScope scope,{bool large=false})async{
     final limit=large?maxLargeRecords:maxRecords;
     final db=await FinancialJournalDb.instance.database;
+    final byteLimit=large?ChunkedJournalEnvelope.maxBytes:maxPlainBytes;
     final records=await db.transaction((tx)async{
       final result=<Map<String,dynamic>>[];
+      var byteCount=0;
       for(final table in FinancialJournalDb.tables){
-        final rows=await tx.query(table,where:_scope,whereArgs:scope.args,orderBy:'request_key',limit:limit+1);
-        if(result.length+rows.length>limit)throw StateError('Archive record limit exceeded; nothing exported');
-        for(final raw in rows){
-          final row=await JournalCodec.openRow(table,raw);validateRecord(table,row,scope);
-          result.add({'table':table,'row':row});
+        String? cursor;
+        while(true){
+          final rows=await tx.query(table,where:cursor==null?_scope:_scope+' AND request_key>?',
+            whereArgs:[...scope.args,if(cursor!=null)cursor],orderBy:'request_key',limit:25);
+          if(rows.isEmpty)break;
+          if(result.length+rows.length>limit)throw StateError('Archive record limit exceeded; nothing exported');
+          for(final raw in rows){
+            final row=await JournalCodec.openRow(table,raw);validateRecord(table,row,scope);
+            final item={'table':table,'row':row};
+            byteCount+=utf8.encode(jsonEncode(item)).length+1;
+            if(byteCount>byteLimit)throw StateError('Archive size exceeded; nothing exported');
+            result.add(item);
+          }
+          cursor=rows.last['request_key'] as String;
+          if(rows.length<25)break;
         }
       }
       return result;

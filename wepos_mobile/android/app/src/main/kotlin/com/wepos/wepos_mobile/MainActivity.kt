@@ -36,6 +36,7 @@ class MainActivity : FlutterActivity() {
     private val printerQueue = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(4))
     private val watchdog = Executors.newSingleThreadScheduledExecutor()
     private val activePrints = ConcurrentHashMap.newKeySet<String>()
+    private val printJournal by lazy { PrintAttemptJournal(applicationContext) }
     private val archiveFiles by lazy { ArchiveFileBridge(this) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -61,6 +62,12 @@ class MainActivity : FlutterActivity() {
                 }
                 "disconnect" -> {
                     submitPrinter(result, "disconnect") { closePrinter(); true }
+                }
+                "printJournalStatus" -> try { result.success(printJournal.status()) } catch (_: Exception) { result.error("PRINT_JOURNAL", "Jurnal printer tidak tersedia", null) }
+                "ackPrintAttempt" -> {
+                    val id = call.argument<String>("id")
+                    if (id == null || activePrints.isNotEmpty()) result.error("PRINT_JOURNAL", "Masih ada proses cetak aktif", null)
+                    else submitPrinter(result, "ack") { _ -> printJournal.acknowledge(id); true }
                 }
                 "transportStatus" -> result.success(mapOf("state" to printerStatus, "queued" to printerQueue.queue.size, "connected" to (bluetoothSocket?.isConnected == true), "physicalPrintVerified" to false))
                 "isConnected" -> {
@@ -165,6 +172,7 @@ class MainActivity : FlutterActivity() {
                         printerStatus = when (operation) {
                             "print" -> "sent_unverified"
                             "connect" -> "connected"
+                            "ack" -> printerStatus
                             else -> "disconnected"
                         }
                         runOnUiThread { result.success(sent) }
@@ -239,10 +247,18 @@ class MainActivity : FlutterActivity() {
             if (completed.get()) throw IOException("Print timed out")
             val stream = outputStream ?: throw IOException("Printer not connected")
             if (bluetoothSocket?.isConnected != true) throw IOException("Printer not connected")
-            stream.write(payload)
-            stream.flush()
-            // Success only means bytes sent to transport, not paper output.
-            true
+            val attempt = printJournal.begin(fingerprint)
+            var sent = false
+            try {
+                if (completed.get()) throw IOException("Print timed out")
+                stream.write(payload)
+                stream.flush()
+                sent = !completed.get()
+                if (!sent) throw IOException("Print uncertain")
+                true
+            } finally {
+                printJournal.finish(attempt, sent && !completed.get())
+            }
         }
     }
 

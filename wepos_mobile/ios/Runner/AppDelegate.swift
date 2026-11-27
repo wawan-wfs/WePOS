@@ -5,12 +5,14 @@ import Security
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
+  private var archiveBridge: ArchiveDocumentBridge?
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     GeneratedPluginRegistrant.register(with: self)
     if let controller = window?.rootViewController as? FlutterViewController {
+      archiveBridge = ArchiveDocumentBridge(controller: controller)
       let channel = FlutterMethodChannel(name: "wepos/financial-journal", binaryMessenger: controller.binaryMessenger)
       channel.setMethodCallHandler { call, result in
         JournalKeyBridge.handle(call, result: result)
@@ -85,6 +87,107 @@ private enum JournalKeyBridge {
       } catch {
         DispatchQueue.main.async { result(FlutterError(code: "JOURNAL_CRYPTO", message: "Financial journal key or record unavailable", details: nil)) }
       }
+    }
+  }
+}
+
+
+/// Ciphertext-only native document transfer. All recovery authentication stays in Dart.
+private final class ArchiveDocumentBridge: NSObject, UIDocumentPickerDelegate {
+  private weak var controller: FlutterViewController?
+  private let worker = DispatchQueue(label: "wepos.archive.document")
+  private var pending: FlutterResult?
+  private var exportFolder: URL?
+  private var exporting = false
+  private let maxBytes = 16_500_000
+  private let channel: FlutterMethodChannel
+  init(controller: FlutterViewController) {
+    self.controller = controller
+    self.channel = FlutterMethodChannel(name: "wepos/archive-file", binaryMessenger: controller.binaryMessenger)
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { result(FlutterError(code: "ARCHIVE_FILE", message: "Picker unavailable", details: nil)); return }
+      self.handle(call, result)
+    }
+    // Delete only private temporary ciphertext left by a terminated export.
+    worker.async {
+      let dir = FileManager.default.temporaryDirectory
+      if let urls = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+        for url in urls where url.lastPathComponent.hasPrefix("wepos-archive-export-") {
+          try? FileManager.default.removeItem(at: url)
+        }
+      }
+    }
+  }
+  private func valid(_ data: Data) -> Bool {
+    guard data.count <= maxBytes, data.count > 4,
+          data.allSatisfy({ $0 >= 32 && $0 <= 126 }),
+          let prefix = String(data: data.prefix(4), encoding: .ascii) else { return false }
+    return ["WP1:", "WA1:", "WA2:"].contains(prefix)
+  }
+  private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    guard pending == nil, let controller = controller, controller.presentedViewController == nil else {
+      result(FlutterError(code: "ARCHIVE_BUSY", message: "Picker unavailable or busy", details: nil)); return
+    }
+    if call.method == "open" {
+      pending = result; exporting = false
+      let picker = UIDocumentPickerViewController(documentTypes: ["public.data"], in: .import)
+      picker.delegate = self; picker.allowsMultipleSelection = false
+      controller.present(picker, animated: true); return
+    }
+    guard call.method == "save" else { result(FlutterMethodNotImplemented); return }
+    guard let args = call.arguments as? [String: Any], let bundle = args["bundle"] as? String,
+          bundle.utf8.count <= maxBytes, let data = bundle.data(using: .ascii), valid(data) else {
+      result(FlutterError(code: "ARCHIVE_FILE", message: "Invalid ciphertext", details: nil)); return
+    }
+    pending = result; exporting = true
+    worker.async {
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wepos-archive-export-" + UUID().uuidString, isDirectory: true)
+      let file = folder.appendingPathComponent("wepos-recovery.wa2")
+      do {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try data.write(to: file, options: [.atomic, .completeFileProtection])
+        DispatchQueue.main.async {
+          guard let c = self.controller, c.presentedViewController == nil else {
+            try? FileManager.default.removeItem(at: folder); self.finish(self.failure()); return
+          }
+          self.exportFolder = folder
+          let picker = UIDocumentPickerViewController(url: file, in: .exportToService)
+          picker.delegate = self; c.present(picker, animated: true)
+        }
+      } catch {
+        try? FileManager.default.removeItem(at: folder)
+        DispatchQueue.main.async { self.finish(self.failure()) }
+      }
+    }
+  }
+  private func failure() -> FlutterError {
+    return FlutterError(code: "ARCHIVE_FILE", message: "Document not completely processed", details: nil)
+  }
+  private func finish(_ value: Any?) {
+    let result = pending; pending = nil
+    if let folder = exportFolder { try? FileManager.default.removeItem(at: folder) }
+    exportFolder = nil; exporting = false; result?(value)
+  }
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(nil) }
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard pending != nil, urls.count == 1, let url = urls.first else { finish(failure()); return }
+    if exporting { finish(true); return }
+    worker.async {
+      let scoped = url.startAccessingSecurityScopedResource()
+      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+      do {
+        let handle = try FileHandle(forReadingFrom: url); defer { handle.closeFile() }
+        var data = Data()
+        while true {
+          let next = handle.readData(ofLength: 65_536)
+          if next.isEmpty { break }
+          guard next.count <= self.maxBytes - data.count else { throw JournalKeyBridge.Failure.unavailable }
+          data.append(next)
+        }
+        guard self.valid(data), let text = String(data: data, encoding: .ascii) else { throw JournalKeyBridge.Failure.unavailable }
+        DispatchQueue.main.async { self.finish(text) }
+      } catch { DispatchQueue.main.async { self.finish(self.failure()) } }
     }
   }
 }

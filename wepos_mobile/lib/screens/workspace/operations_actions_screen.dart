@@ -4,6 +4,7 @@ import '../../services/checkout_outbox.dart';
 import '../../services/operation_journal.dart';
 import 'scoped_picker.dart';
 import 'journal_recovery_screen.dart';
+import 'print_recovery_screen.dart';
 
 /// Explicit online operator tools. A failed response is never an instruction to repeat cash handling.
 class OperationsActionsScreen extends StatefulWidget {
@@ -381,6 +382,7 @@ class _OperationsActionsScreenState extends State<OperationsActionsScreen>{
     ]),body:SafeArea(child:ListView(padding:const EdgeInsets.all(20),children:[
       Text('Pusat tindakan',style:Theme.of(context).textTheme.headlineSmall),
       const Text('Online saja. Semua tindakan dibatasi izin server. Tidak ada penyelesaian pembayaran non-tunai.'),
+      OutlinedButton.icon(onPressed:_valid&&!_busy?()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>const PrintRecoveryScreen())):null,icon:const Icon(Icons.print_outlined),label:const Text('Recovery percobaan printer')),
       OutlinedButton.icon(onPressed:allowed||(_valid&&!_busy)?()async{await Navigator.of(context).push(MaterialPageRoute(builder:(_)=>JournalRecoveryScreen(api:widget.api,scope:widget.scope)));if(_valid)await _refresh();}:null,icon:const Icon(Icons.lock_reset),label:const Text('Recovery jurnal lintas perangkat')),
       if(_busy)const LinearProgressIndicator(),
       if(_message!=null)Card(child:Padding(padding:const EdgeInsets.all(16),child:Text(_message!))),
