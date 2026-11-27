@@ -241,11 +241,11 @@ final class OperationsWriteController
     {
         $d=$request->validate(['expected_stock'=>['required','integer','min:1','max:2147483647'],
             'history_digest'=>['required','regex:/\A[a-f0-9]{64}\z/'],'default_warehouse_id'=>['required','integer','min:1'],
-            'allocations'=>['required','array','list','min:1','max:100'],'allocations.*'=>['required','array:warehouse_id,quantity'],
-            'allocations.*.warehouse_id'=>['required','integer','min:1','distinct'],'allocations.*.quantity'=>['required','integer','min:1','max:2147483647'],
+            'allocations'=>['required','array','list','min:1','max:100'],'allocations.*'=>['required','array:warehouse_id,quantity,variant_id'],
+            'allocations.*.variant_id'=>['sometimes','required','integer','min:1'],'allocations.*.warehouse_id'=>['required','integer','min:1'],'allocations.*.quantity'=>['required','integer','min:1','max:2147483647'],
             'reason'=>['required','string','max:255'],'confirm_count'=>['required','accepted']]);
-        $rows=array_map(fn($r)=>['warehouse_id'=>(int)$r['warehouse_id'],'quantity'=>(int)$r['quantity']],$d['allocations']);
-        usort($rows,fn($a,$b)=>$a['warehouse_id']<=>$b['warehouse_id']);
+        $rows=array_map(fn($r)=>['warehouse_id'=>(int)$r['warehouse_id'],'quantity'=>(int)$r['quantity']]+(isset($r['variant_id'])?['variant_id'=>(int)$r['variant_id']]:[]),$d['allocations']);
+        usort($rows,fn($a,$b)=>[($a['variant_id']??0),$a['warehouse_id']]<=>[($b['variant_id']??0),$b['warehouse_id']]);
         $input=['product_id'=>$id,'expected_stock'=>(int)$d['expected_stock'],'history_digest'=>$d['history_digest'],
             'default_warehouse_id'=>(int)$d['default_warehouse_id'],'allocations'=>$rows,'reason'=>trim($d['reason']),'confirm_count'=>true];
         return $this->write($request,['view_inventory','manage_inventory','stock_opname'],'warehouse_opening',$input,function(User $u)use($id,$input,$stock){
