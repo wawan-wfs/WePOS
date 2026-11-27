@@ -63,8 +63,8 @@ final class ProcurementAccounts
             if(DB::table('finance_authorizations')->where('store_id',$u->store_id)->where('subject_id',$return->receipt_batch_id)->where('kind','supplier_invoice_partial')->where('state','approved')->exists())
                 throw new OrderException('Kredit atas invoice parsial memerlukan pemetaan baris retur ke invoice asli.',409);
             $this->verifiedLines($invoice);
-            $applied=(int)$invoice->amount_minor-$this->outstanding($u,$invoice);
-            try{$lines=ProcurementPostingPolicy::credit((int)$invoice->amount_minor,$applied,(int)$a->amount_minor);}
+            $balance=$this->outstanding($u,$invoice);
+            try{$lines=ProcurementPostingPolicy::credit($balance,0,(int)$a->amount_minor);}
             catch(\InvalidArgumentException){throw new OrderException('Kredit melebihi saldo invoice.',409);}
             return $this->append($u,$a,$kind,(int)$invoice->authorization_id,(int)$return->receipt_batch_id,$lines,$reason,null);
         },3);
@@ -94,7 +94,7 @@ final class ProcurementAccounts
             $balance=$this->outstanding($u,$invoice);
             $slice=clone $a;$slice->amount_minor=$amount;$original=null;
             if($action==='apply'){
-                try{$lines=ProcurementPostingPolicy::credit((int)$invoice->amount_minor,(int)$invoice->amount_minor-$balance,$amount);}
+                try{$lines=ProcurementPostingPolicy::credit($balance,0,$amount);}
                 catch(\InvalidArgumentException){throw new OrderException('Alokasi melebihi saldo invoice.',409);}
             }else{
                 $o=DB::table(self::TABLE)->where('store_id',$u->store_id)->where('authorization_id',$a->id)->where('kind','credit_apply')->where('invoice_authorization_id',$id)->lockForUpdate()->first();
@@ -111,7 +111,7 @@ final class ProcurementAccounts
     public function expenseCorrection(User $u,object $a): void
     {
         if($a->state!=='approved'||(int)$a->store_id!==(int)$u->store_id)throw new OrderException('Otorisasi koreksi tidak valid.',409);
-        $p=app(InvoiceExpenseCredits::class)->plan($u,(array)$a,(int)$a->id);
+        $p=app(in_array($a->kind,['supplier_expense_debit','supplier_expense_debit_rev'],true)?InvoiceDebitAdjustments::class:InvoiceExpenseCredits::class)->plan($u,(array)$a,(int)$a->id);
         if($p['supplier_id']!==(int)$a->supplier_id)throw new OrderException('Supplier koreksi berubah.',409);
         $this->append($u,$a,$p['kind'],$p['invoice_id'],$p['receipt_batch_id'],$p['lines'],'Koreksi biaya invoice disetujui',$p['reverses_id']);
     }
@@ -208,6 +208,7 @@ final class ProcurementAccounts
                 'payment'=>FinanceControlPolicy::pair('supplier_payable','payment_attestation_clearing',$amount),
                 'payment_reverse'=>FinanceControlPolicy::pair('payment_attestation_clearing','supplier_payable',$amount),
                 'expense_credit','expense_reverse'=>app(InvoiceExpenseCredits::class)->verifiedPosting($r),
+                'expense_debit','expense_debit_reverse'=>app(InvoiceDebitAdjustments::class)->verifiedPosting($r),
                 default=>throw new \InvalidArgumentException('Unknown entry')};
             if(in_array($r->kind,['credit_apply','credit_reverse'],true)){
                 $auth=DB::table('finance_authorizations')->where('store_id',$r->store_id)->where('id',$r->authorization_id)->where('kind','supplier_credit')->where('state','approved')->first();
@@ -240,13 +241,13 @@ final class ProcurementAccounts
     {
         if(!FinanceAuthorizations::canRead($u))throw new OrderException('Akses payable ditolak.',403);
         $rows=DB::table(self::TABLE)->where('store_id',$u->store_id)->whereBetween('created_at',[$p->start,$p->end])->orderBy('id')->limit(1001)->get();
-        $totals=['invoice'=>0,'credit_apply'=>0,'credit_reverse'=>0,'payment'=>0,'payment_reverse'=>0,'expense_credit'=>0,'expense_reverse'=>0];$complete=$rows->count()<=1000;
+        $totals=['invoice'=>0,'credit_apply'=>0,'credit_reverse'=>0,'payment'=>0,'payment_reverse'=>0,'expense_credit'=>0,'expense_reverse'=>0,'expense_debit'=>0,'expense_debit_reverse'=>0];$complete=$rows->count()<=1000;
         if($complete)foreach($rows as $r){
             try{$this->verifiedLines($r);if((int)$r->amount_minor>AccountingPolicy::MAX-$totals[$r->kind])throw new \InvalidArgumentException('Overflow');$totals[$r->kind]+=(int)$r->amount_minor;}
             catch(\InvalidArgumentException|OrderException){$complete=false;break;}
         }
         return ['complete'=>$complete,'invoice_minor'=>$complete?$totals['invoice']:null,'credit_minor'=>$complete?$totals['credit_apply']:null,
-            'reversal_minor'=>$complete?$totals['credit_reverse']:null,'payment_minor'=>$complete?$totals['payment']:null,'payment_reversal_minor'=>$complete?$totals['payment_reverse']:null,'expense_credit_minor'=>$complete?$totals['expense_credit']:null,'expense_reverse_minor'=>$complete?$totals['expense_reverse']:null,'movement_minor'=>$complete?$totals['invoice']-$totals['credit_apply']+$totals['credit_reverse']-$totals['payment']+$totals['payment_reverse']-$totals['expense_credit']+$totals['expense_reverse']:null,
+            'reversal_minor'=>$complete?$totals['credit_reverse']:null,'payment_minor'=>$complete?$totals['payment']:null,'payment_reversal_minor'=>$complete?$totals['payment_reverse']:null,'expense_credit_minor'=>$complete?$totals['expense_credit']:null,'expense_reverse_minor'=>$complete?$totals['expense_reverse']:null,'expense_debit_minor'=>$complete?$totals['expense_debit']:null,'expense_debit_reverse_minor'=>$complete?$totals['expense_debit_reverse']:null,'movement_minor'=>$complete?$totals['invoice']-$totals['credit_apply']+$totals['credit_reverse']-$totals['payment']+$totals['payment_reverse']-$totals['expense_credit']+$totals['expense_reverse']+$totals['expense_debit']-$totals['expense_debit_reverse']:null,
             'full_ap_balance'=>false,'settlement_verified'=>false];
     }
 }

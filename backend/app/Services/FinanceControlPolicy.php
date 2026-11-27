@@ -22,7 +22,7 @@ final class FinanceControlPolicy
     public static function outstanding(int $invoice,array $events): int
     {
         if($invoice<1||$invoice>self::MAX||count($events)>1000)throw new \InvalidArgumentException('Invalid invoice history');
-        $balance=$invoice;$active=[];$last=0;
+        $balance=$invoice;$principal=$invoice;$active=[];$last=0;
         foreach($events as $e){
             $id=$e['id']??null;$amount=$e['amount_minor']??null;$kind=$e['kind']??null;$original=$e['reverses_id']??null;
             if(!is_int($id)||$id<=$last||!is_int($amount)||$amount<1||$amount>self::MAX)throw new \InvalidArgumentException('Invalid payable event');
@@ -31,8 +31,15 @@ final class FinanceControlPolicy
                 $active[$id]=[$kind,$amount];$balance-=$amount;
             }elseif(in_array($kind,['credit_reverse','payment_reverse','expense_reverse'],true)){
                 $expected=match($kind){'credit_reverse'=>'credit_apply','payment_reverse'=>'payment','expense_reverse'=>'expense_credit'};
-                if(!is_int($original)||($active[$original]??null)!==[$expected,$amount]||$amount>$invoice-$balance)throw new \InvalidArgumentException('Invalid original reversal');
+                if(!is_int($original)||($active[$original]??null)!==[$expected,$amount]||$amount>$principal-$balance)throw new \InvalidArgumentException('Invalid original reversal');
                 unset($active[$original]);$balance+=$amount;
+            }elseif($kind==='expense_debit'){
+                if($original!==null||$amount>self::MAX-$principal)throw new \InvalidArgumentException('Debit adjustment overflow');
+                $active[$id]=[$kind,$amount];$principal+=$amount;$balance+=$amount;
+            }elseif($kind==='expense_debit_reverse'){
+                if(!is_int($original)||($active[$original]??null)!==['expense_debit',$amount]||$amount>$balance)
+                    throw new \InvalidArgumentException('Debit adjustment already applied or paid');
+                unset($active[$original]);$principal-=$amount;$balance-=$amount;
             }else{throw new \InvalidArgumentException('Unknown payable event');}
             $last=$id;
         }

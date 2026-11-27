@@ -10,7 +10,7 @@ final class FinanceRequestFingerprint
         $p=['kind'=>$k,'subject_id'=>(int)$r['subject_id'],'variant_key'=>(int)$r['variant_key'],'document_ref'=>$r['document_ref'],
             'document_sha256'=>$r['document_sha256'],'amount_minor'=>(int)$r['amount_minor'],'reason'=>$r['reason']];
         foreach(['invoice_lines','credit_allocations'] as $field)if(isset($r[$field]))$p[$field]=$r[$field];
-        if(in_array($k,['supplier_invoice_partial','supplier_expense_credit','supplier_expense_reverse'],true)){
+        if(in_array($k,['supplier_invoice_partial','supplier_expense_credit','supplier_expense_reverse','supplier_expense_debit','supplier_expense_debit_rev'],true)){
             $p['tax_minor']=(int)$r['tax_minor'];$p['freight_minor']=(int)$r['freight_minor'];
         }
         if($k==='inventory_opening'){$p['valuation_method']=$r['valuation_method'];$p['source_digest']=$r['source_digest'];}
