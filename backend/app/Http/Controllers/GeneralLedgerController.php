@@ -18,6 +18,22 @@ final class GeneralLedgerController extends Controller
         try{return response()->json($service->aging($r->user()))->header('Cache-Control','no-store, private');}
         catch(OrderException $e){return response()->json(['message'=>$e->getMessage()],$e->status)->header('Cache-Control','no-store, private');}
     }
+    public function creditPreview(Request $r,int $id,\App\Services\PosCreditSales $service)
+    {
+        try{return response()->json($service->preview($r->user(),$id))->header('Cache-Control','no-store, private');}
+        catch(OrderException $e){return response()->json(['message'=>$e->getMessage()],$e->status)->header('Cache-Control','no-store, private');}
+    }
+    public function creditAging(Request $r,\App\Services\PosCreditSales $service)
+    {
+        try{return response()->json($service->aging($r->user()))->header('Cache-Control','no-store, private');}
+        catch(OrderException $e){return response()->json(['message'=>$e->getMessage()],$e->status)->header('Cache-Control','no-store, private');}
+    }
+    public function providerStatus(Request $r,\App\Services\MidtransStatusEvidence $service)
+    {
+        $d=$r->validate(['collection_entry_id'=>['required','integer','min:1'],'provider_order_id'=>['required','string','max:80','regex:/\A[A-Za-z0-9._-]+\z/']]);
+        try{return response()->json($service->verify($r->user(),(int)$d['collection_entry_id'],$d['provider_order_id']))->header('Cache-Control','no-store, private');}
+        catch(OrderException $e){return response()->json(['message'=>$e->getMessage()],$e->status)->header('Cache-Control','no-store, private');}
+    }
     public function report(Request $r,GeneralLedgerReport $service)
     {
         abort_unless(FinanceAuthorizations::canRead($r->user()),403);

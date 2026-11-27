@@ -105,6 +105,7 @@ jobs:
         php scripts/check-warehouse-reconcile.php
         php scripts/check-partial-credit-allocation.php
         php scripts/check-pos-credit.php
+        php scripts/check-midtrans-status.php
         python3 -W error::ResourceWarning scripts/check-recovery-history-sql.py
         python3 -W error::ResourceWarning scripts/check-warehouse-queries.py
         python3 -W error::ResourceWarning scripts/test-verify-backup.py

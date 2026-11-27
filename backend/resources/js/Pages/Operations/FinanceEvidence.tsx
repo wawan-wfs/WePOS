@@ -9,7 +9,8 @@ type Receivable={id:number;kind:string;customer_id:number;authorization_id:numbe
 type Row={id:number;kind:string;subject_id:number;variant_key:number;supplier_id:number|null;document_ref:string;document_sha256:string;amount_minor:number;requested_by:number;decided_by:number|null;state:string;reason:string;decision_reason:string|null;decided_at:string|null;invoice_lines?:string|null;valuation_method?:string|null;source_digest?:string|null;opening_lines?:string|null;due_date?:string|null;tax_minor?:number|null;freight_minor?:number|null;credit_allocations?:string|null};
 type Payable={id:number;kind:string;supplier_id:number;authorization_id:number;invoice_authorization_id:number;amount_minor:number;reverses_id:number|null;reason:string;created_at:string};
 type EntityRow={id:number;kind:string;source_id:number;authorization_id:number;amount_minor:number;lines:{account:string;debit:number;credit:number}[];created_at:string};
-type Register={store_id:number;partial_credit_enabled:boolean;partial_invoice_enabled:boolean;entity_gl_enabled:boolean;bank_document_matching_enabled:boolean;entity:{data:EntityRow[];truncated:boolean};data:Row[];next_before:number|null;actor_id:number;can_draft:boolean;can_approve:boolean;standard_cost_enabled:boolean;supplier_credit_enabled:boolean;supplier_payable_enabled:boolean;supplier_payment_enabled:boolean;line_matching_enabled:boolean;inventory_gl_enabled:boolean;receivable_gl_enabled:boolean;receivable:{data:Receivable[];truncated:boolean};payable:{data:Payable[];truncated:boolean}};
+type ProviderEvidence={id:number;collection_entry_id:number;provider_order_id:string;environment:string;amount_minor:number;observed_at:string};
+type Register={store_id:number;pos_credit_enabled:boolean;midtrans_status_enabled:boolean;provider_evidence:{data:ProviderEvidence[];truncated:boolean};partial_credit_enabled:boolean;partial_invoice_enabled:boolean;entity_gl_enabled:boolean;bank_document_matching_enabled:boolean;entity:{data:EntityRow[];truncated:boolean};data:Row[];next_before:number|null;actor_id:number;can_draft:boolean;can_approve:boolean;standard_cost_enabled:boolean;supplier_credit_enabled:boolean;supplier_payable_enabled:boolean;supplier_payment_enabled:boolean;line_matching_enabled:boolean;inventory_gl_enabled:boolean;receivable_gl_enabled:boolean;receivable:{data:Receivable[];truncated:boolean};payable:{data:Payable[];truncated:boolean}};
 const path='/operations/finance-evidence';
 const initial={kind:'standard_cost',subject_id:'',variant_key:'0',amount:'',document_ref:'',document_sha256:'',reason:'',valuation_method:'fifo',source_digest:'',due_date:'',tax_minor:'0',freight_minor:'0'};
 const format=(v:number)=>new Intl.NumberFormat('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2}).format(v/100);
@@ -23,7 +24,7 @@ export default function FinanceEvidence({register}:{register:Register}){
     const key=useRef<string|null>(null);
     const locked=useRef(false);
     const enabled=({'standard_cost':register.standard_cost_enabled,'supplier_invoice':register.supplier_payable_enabled,'supplier_invoice_partial':register.partial_invoice_enabled,'supplier_payment':register.supplier_payment_enabled,
-        'supplier_credit':register.supplier_credit_enabled,'inventory_opening':register.inventory_gl_enabled,'receivable_opening':register.receivable_gl_enabled,'receivable_collection':register.receivable_gl_enabled,'entity_opening':register.entity_gl_enabled,'ap_bank_match':register.bank_document_matching_enabled,'ar_bank_match':register.bank_document_matching_enabled,'bank_match_reverse':true} as Record<string,boolean>)[form.kind];
+        'supplier_credit':register.supplier_credit_enabled,'inventory_opening':register.inventory_gl_enabled,'receivable_opening':register.receivable_gl_enabled,'receivable_collection':register.receivable_gl_enabled,'entity_opening':register.entity_gl_enabled,'ap_bank_match':register.bank_document_matching_enabled,'ar_bank_match':register.bank_document_matching_enabled,'bank_match_reverse':true,'pos_credit_issue':register.pos_credit_enabled,'pos_credit_collection':register.pos_credit_enabled,'pos_credit_reverse':true,'pos_credit_void':true} as Record<string,boolean>)[form.kind];
     const [receipt,setReceipt]=useState<ReceiptLine[]>([]),[match,setMatch]=useState<MatchLine[]>([]);
     const [loadedBatch,setLoadedBatch]=useState('');
     const [reverseKind,setReverseKind]=useState('payment-reversal'),[reverseId,setReverseId]=useState(''),[reverseReason,setReverseReason]=useState('');
@@ -33,8 +34,24 @@ export default function FinanceEvidence({register}:{register:Register}){
     const invoiceKind=['supplier_invoice','supplier_invoice_partial'].includes(form.kind);
     const partial=form.kind==='supplier_invoice_partial';
     const stockKind=['standard_cost','inventory_opening'].includes(form.kind);
-    const labels:Record<string,string>={standard_cost:'Standar biaya',supplier_invoice:'Invoice supplier',supplier_invoice_partial:'Invoice parsial + biaya',supplier_payment:'Bukti pembayaran supplier',supplier_credit:'Kredit supplier',inventory_opening:'Pembukaan inventory GL',receivable_opening:'Saldo awal piutang',receivable_collection:'Penerimaan piutang',entity_opening:'Pembukaan entitas',ap_bank_match:'Matching pembayaran bank AP',ar_bank_match:'Matching penerimaan bank AR',bank_match_reverse:'Reversal matching bank'};
-    const subjectLabels:Record<string,string>={standard_cost:'ID produk',inventory_opening:'ID produk',supplier_invoice:'ID batch penerimaan',supplier_invoice_partial:'ID batch penerimaan',supplier_payment:'ID otorisasi invoice',supplier_credit:'ID retur disetujui',receivable_opening:'ID pelanggan',receivable_collection:'ID otorisasi saldo awal',entity_opening:'ID toko',ap_bank_match:'ID jurnal pembayaran AP',ar_bank_match:'ID jurnal penerimaan AR',bank_match_reverse:'ID jurnal matching bank'};
+    const labels:Record<string,string>={standard_cost:'Standar biaya',supplier_invoice:'Invoice supplier',supplier_invoice_partial:'Invoice parsial + biaya',supplier_payment:'Bukti pembayaran supplier',supplier_credit:'Kredit supplier',inventory_opening:'Pembukaan inventory GL',receivable_opening:'Saldo awal piutang',receivable_collection:'Penerimaan piutang',entity_opening:'Pembukaan entitas',ap_bank_match:'Matching pembayaran bank AP',ar_bank_match:'Matching penerimaan bank AR',bank_match_reverse:'Reversal matching bank',pos_credit_issue:'Terbitkan penjualan kredit POS',pos_credit_collection:'Collection kredit POS',pos_credit_reverse:'Reversal collection POS',pos_credit_void:'Void penjualan kredit POS'};
+    const subjectLabels:Record<string,string>={standard_cost:'ID produk',inventory_opening:'ID produk',supplier_invoice:'ID batch penerimaan',supplier_invoice_partial:'ID batch penerimaan',supplier_payment:'ID otorisasi invoice',supplier_credit:'ID retur disetujui',receivable_opening:'ID pelanggan',receivable_collection:'ID otorisasi saldo awal',entity_opening:'ID toko',ap_bank_match:'ID jurnal pembayaran AP',ar_bank_match:'ID jurnal penerimaan AR',bank_match_reverse:'ID jurnal matching bank',pos_credit_issue:'ID order pending',pos_credit_collection:'ID order kredit',pos_credit_reverse:'ID jurnal collection',pos_credit_void:'ID order kredit'};
+    const [providerEntry,setProviderEntry]=useState(''),[providerOrder,setProviderOrder]=useState('');
+    async function loadCredit(){
+        if(locked.current||!form.subject_id)return;locked.current=true;setBusy(true);setMessage('');
+        try{const r=await apiRequest<{source_digest:string;amount:string}>('/operations/general-ledger/credit-preview/'+Number(form.subject_id));
+            if(!r.ok){setMessage(r.error??'Order tidak memenuhi syarat.');return;}
+            setForm(f=>({...f,source_digest:r.data.source_digest,amount:r.data.amount}));
+        }finally{locked.current=false;setBusy(false);}
+    }
+    async function verifyProvider(e:React.FormEvent){
+        e.preventDefault();if(locked.current||!register.can_approve||!register.midtrans_status_enabled)return;
+        locked.current=true;setBusy(true);setMessage('');
+        try{const r=await apiRequest('/operations/general-ledger/provider-status','POST',{collection_entry_id:Number(providerEntry),provider_order_id:providerOrder});
+            if(!r.ok){setMessage(r.error??'Status belum terverifikasi.');return;}
+            setMessage('Status transaksi sandbox terverifikasi; bukan pencairan dana atau settlement produksi.');router.reload({only:['register']});
+        }finally{locked.current=false;setBusy(false);}
+    }
     async function loadReceipt(){
         if(locked.current||!form.subject_id)return;locked.current=true;setBusy(true);setMessage('');setReceipt([]);setMatch([]);setLoadedBatch('');
         try{
@@ -59,6 +76,7 @@ export default function FinanceEvidence({register}:{register:Register}){
             const result=await apiRequest(path,'POST',{...base,subject_id:form.kind==='entity_opening'?register.store_id:Number(form.subject_id),variant_key:stockKind?Number(form.variant_key):0,request_key:key.current,
                 ...(form.kind==='inventory_opening'?{valuation_method,source_digest}:{}),
                 ...(form.kind==='receivable_opening'&&due_date?{due_date}:{}),
+                ...(form.kind==='pos_credit_issue'?{due_date,source_digest}:{}),
                 ...(form.kind==='entity_opening'?{opening_lines}:{}),
                 ...(partial?{tax_minor:Number(tax_minor),freight_minor:Number(freight_minor)}:{}),
                 ...(form.kind==='supplier_credit'&&creditLines.length?{credit_allocations:creditLines.map(l=>({invoice_id:Number(l.invoice_id),return_ledger_id:Number(l.return_ledger_id),quantity:Number(l.quantity)}))}:{}),
@@ -110,7 +128,7 @@ export default function FinanceEvidence({register}:{register:Register}){
                 </div>
             </section>
             {message&&<p role="status" className="border rounded-xl p-4">{message}</p>}
-            {register.can_draft&&(register.standard_cost_enabled||register.supplier_credit_enabled||register.supplier_payable_enabled||register.supplier_payment_enabled||register.inventory_gl_enabled||register.receivable_gl_enabled||register.entity_gl_enabled||register.bank_document_matching_enabled||register.entity.data.some(r=>r.kind==='ap_bank_match'||r.kind==='ar_bank_match'))&&
+            {register.can_draft&&(register.standard_cost_enabled||register.supplier_credit_enabled||register.supplier_payable_enabled||register.supplier_payment_enabled||register.inventory_gl_enabled||register.receivable_gl_enabled||register.entity_gl_enabled||register.bank_document_matching_enabled||register.entity.data.some(r=>r.kind==='ap_bank_match'||r.kind==='ar_bank_match')||register.pos_credit_enabled||register.data.some(r=>r.kind==='pos_credit_issue'))&&
             <form onSubmit={draft} className="border rounded-2xl p-5 space-y-4">
                 <h3 className="text-lg font-semibold">Ajukan bukti baru</h3>
                 <div className="grid sm:grid-cols-2 gap-3">
@@ -123,6 +141,7 @@ export default function FinanceEvidence({register}:{register:Register}){
                     <label>Nomor dokumen asli<input required maxLength={80} className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.document_ref} onChange={e=>update('document_ref',e.target.value)}/></label>
                     <label>SHA-256 dokumen asli<input required pattern="[a-fA-F0-9]{64}" className="block w-full border rounded-lg p-2 bg-transparent" disabled={busy} value={form.document_sha256} onChange={e=>update('document_sha256',e.target.value)}/></label>
                 </div>
+                {form.kind==='pos_credit_issue'&&<section className="border rounded-2xl p-4 space-y-3"><strong>Order kredit tanpa tender</strong><p className="text-sm">Order pending, pelanggan terdaftar, shift aktif, limit kredit dan approval operator berbeda. Stok akan dikurangi saat terbit; tidak membuat pembayaran tunai atau poin loyalitas.</p><button type="button" disabled={busy||!form.subject_id} onClick={loadCredit} className="border rounded-xl p-2">Muat digest order</button><label>Digest order<input required readOnly value={form.source_digest} className="block w-full border rounded-lg p-2 bg-transparent"/></label><label>Jatuh tempo<input required type="date" className="block border rounded-lg p-2 bg-transparent" disabled={busy} value={form.due_date} onChange={e=>update('due_date',e.target.value)}/></label></section>}
                 {form.kind==='receivable_opening'&&<label>Jatuh tempo (opsional)<input type="date" className="block border rounded-lg p-2 bg-transparent" disabled={busy} value={form.due_date} onChange={e=>update('due_date',e.target.value)}/></label>}
                 {form.kind==='entity_opening'&&<section className="border rounded-2xl p-4 space-y-3">
                     <strong>Saldo pembukaan tambahan</strong><p className="text-sm">Gunakan minor units (Rp100,00 = 10000). Tidak boleh memasukkan persediaan, piutang atau utang supplier. Nilai dokumen harus sama dengan jumlah debit dan kredit. Hanya sebelum jurnal tender/bank pertama.</p>
@@ -191,6 +210,10 @@ export default function FinanceEvidence({register}:{register:Register}){
                 {register.entity.truncated&&<p>100 jurnal terbaru.</p>}
                 {register.entity.data.map(r=><article key={r.id} className="border rounded-xl p-3"><strong>#{r.id} · {labels[r.kind]??r.kind} · {format(r.amount_minor)} IDR</strong><p className="text-sm">Sumber #{r.source_id} · otorisasi #{r.authorization_id} · {r.created_at}</p>{r.lines.map(l=><p className="text-sm" key={l.account}>{l.account}: D {format(l.debit)} / K {format(l.credit)}</p>)}</article>)}
                 {!register.entity.data.length&&<p>Belum ada posting entitas.</p>}
+            </section>
+            <section className="border rounded-2xl p-5 space-y-3"><h3 className="font-semibold">Bukti status Midtrans sandbox</h3><p className="text-sm text-muted">Hanya GET Status dari merchant sandbox yang dikonfigurasi di server. Tidak memindahkan dana, bukan payout bank. Referensi collection harus sama dengan order provider.</p>
+                {register.can_approve&&register.midtrans_status_enabled&&<form onSubmit={verifyProvider} className="grid sm:grid-cols-3 gap-2"><label>ID jurnal collection<input required min="1" type="number" value={providerEntry} onChange={e=>setProviderEntry(e.target.value)} className="block w-full border rounded-lg p-2 bg-transparent"/></label><label>Order ID provider<input required maxLength={80} value={providerOrder} onChange={e=>setProviderOrder(e.target.value)} className="block w-full border rounded-lg p-2 bg-transparent"/></label><button disabled={busy} className="border rounded-xl p-2">Periksa status</button></form>}
+                {register.provider_evidence.data.map(r=><p key={r.id} className="border rounded-lg p-3">#{r.id} · {r.provider_order_id} · {format(r.amount_minor)} IDR · sandbox · {r.observed_at}</p>)}
             </section>
             {selected&&<section className="border rounded-2xl p-5 space-y-3" aria-label="Keputusan dokumen">
                 <h3 className="font-semibold">Tinjau #{selected.id} · {selected.document_ref}</h3>

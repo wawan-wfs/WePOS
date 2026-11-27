@@ -210,7 +210,8 @@ final class FinanceAuthorizations
             'can_draft'=>self::canDraft($u),'can_approve'=>self::canDraft($u)&&$u->hasRole('owner'),'actor_id'=>(int)$u->id,
             'standard_cost_enabled'=>$this->flag('standard_cost'),'supplier_credit_enabled'=>$this->flag('supplier_credit'),'supplier_payable_enabled'=>$this->flag('supplier_invoice'),
             'inventory_gl_enabled'=>$this->flag('inventory_opening'),'partial_credit_enabled'=>(bool)config('mobile_checkout.partial_credit_enabled'),'partial_invoice_enabled'=>$this->flag('supplier_invoice_partial'),'line_matching_enabled'=>(bool)config('mobile_checkout.invoice_line_matching_enabled'),'supplier_payment_enabled'=>$this->flag('supplier_payment'),
-            'pos_credit_enabled'=>$this->flag('pos_credit_issue'),'receivable_gl_enabled'=>$this->flag('receivable_opening'),'receivable'=>app(ReceivableGl::class)->listing($u),
+            'midtrans_status_enabled'=>(bool)config('mobile_checkout.midtrans_status_enabled')&&(int)config('mobile_checkout.midtrans_store_id')===(int)$u->store_id,
+            'provider_evidence'=>app(MidtransStatusEvidence::class)->listing($u),'pos_credit_enabled'=>$this->flag('pos_credit_issue'),'receivable_gl_enabled'=>$this->flag('receivable_opening'),'receivable'=>app(ReceivableGl::class)->listing($u),
             'entity_gl_enabled'=>$this->flag('entity_opening'),'bank_document_matching_enabled'=>$this->flag('ap_bank_match'),'entity'=>app(EntityLedger::class)->listing($u),'store_id'=>(int)$u->store_id,
             'payable'=>app(ProcurementAccounts::class)->listing($u)];
     }

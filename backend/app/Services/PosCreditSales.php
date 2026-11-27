@@ -63,6 +63,7 @@ final class PosCreditSales
             ->where(fn($q)=>$q->where('document_ref',$p['document_ref'])->orWhere(fn($x)=>$x->where('kind',$kind)->whereIn('kind',['pos_credit_issue','pos_credit_void','pos_credit_reverse'])->where('subject_id',$id)))->exists())
             throw new OrderException('Dokumen atau sumber kredit sudah dipakai.',409);
         if($kind==='pos_credit_issue'){
+            if(!$u->checkPermissionTo('access_pos','web'))throw new OrderException('Izin POS wajib.',403);
             $o=Order::where('store_id',$u->store_id)->whereKey($id)->lockForUpdate()->firstOrFail();
             $shift=Shift::where('store_id',$u->store_id)->whereKey($o->shift_id)->lockForUpdate()->first();
             $customer=Customer::where('store_id',$u->store_id)->whereKey($o->customer_id)->lockForUpdate()->first();
@@ -99,6 +100,7 @@ final class PosCreditSales
         }elseif($kind==='pos_credit_reverse'){
             $event='collection_reverse';$lines=PosCreditPolicy::reversal($this->verifiedLines($original));
         }elseif($kind==='pos_credit_void'){
+            if(!$u->checkPermissionTo('refund_orders','web'))throw new OrderException('Izin refund wajib.',403);
             if($amount!==(int)$a->amount_minor||$state['collected_minor']!==0)throw new OrderException('Reverse seluruh penerimaan dahulu.',409);
             $event='void';$lines=PosCreditPolicy::reversal(PosCreditPolicy::issue($amount,AccountingPolicy::minor($o->tax_amount),AccountingPolicy::minor($o->service_charge)));
         }else throw new OrderException('Jenis kredit tidak valid.',422);
@@ -159,7 +161,9 @@ final class PosCreditSales
                 $total+=$s['outstanding_minor'];$out[]=['order_id'=>(int)$a->order_id,'customer_id'=>(int)$a->customer_id,'due_date'=>$a->due_date,
                     'amount_minor'=>(int)$a->amount_minor,'bucket'=>EntityLedgerPolicy::aging($asOf,$a->due_date,$s['outstanding_minor'])]+$s;
             }
-            return ['data'=>$out,'as_of'=>$asOf,'total_minor'=>$total,'scope'=>'pos_credit_orders_only','settlement_verified'=>false];
+            $entries=DB::table(self::ENT)->where('store_id',$u->store_id)->orderByDesc('id')->limit(101)->get();
+            $recent=[];foreach($entries->take(100) as $e){$this->verifiedLines($e);$recent[]=['id'=>(int)$e->id,'kind'=>$e->kind,'amount_minor'=>(int)$e->amount_minor,'authorization_id'=>(int)$e->authorization_id,'reverses_id'=>$e->reverses_id===null?null:(int)$e->reverses_id];}
+            return ['data'=>$out,'entries'=>$recent,'entries_truncated'=>$entries->count()>100,'as_of'=>$asOf,'total_minor'=>$total,'scope'=>'pos_credit_orders_only','settlement_verified'=>false];
         },3);
     }
 }

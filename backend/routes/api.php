@@ -18,6 +18,7 @@ Route::prefix('v1')->name('mobile.')->group(function () {
         ->middleware('throttle:mobile-login')->name('login');
 
     Route::middleware('auth:mobile')->group(function () {
+        Route::get('insights/credit-aging',[\App\Http\Controllers\GeneralLedgerController::class,'creditAging'])->middleware('throttle:6,1');
         Route::get('warehouse-reconciliation/{id}',[\App\Http\Controllers\WarehouseReconciliationController::class,'report'])->whereNumber('id')->middleware('throttle:10,1');
         Route::post('journal/reconcile-archive',[\App\Http\Controllers\Mobile\JournalRecoveryController::class,'reconcileArchive'])->middleware('throttle:10,1');
         Route::post('journal/reconcile',[\App\Http\Controllers\Mobile\JournalRecoveryController::class,'reconcile'])->middleware('throttle:10,1');

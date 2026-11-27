@@ -23,6 +23,9 @@ final class GeneralLedgerReport
                 $product=Product::withTrashed()->where('store_id',$store)->whereKey($p->product_id)->lockForUpdate()->firstOrFail();
                 app(InventoryGl::class)->sync($u,$product,(int)$p->variant_key,false);
             }
+            $accounts=DB::table('pos_credit_accounts')->where('store_id',$store)->limit(201)->get();
+            if($accounts->count()>200)throw new OrderException('Batas akun piutang POS.',409);
+            foreach($accounts as $account)app(PosCreditSales::class)->state($account);
             $sets=[];$counts=[];
             $tender=DB::table('accounting_entries')->where('store_id',$store)->orderBy('id')->limit(1001)->get();
             if($tender->count()>1000)throw new OrderException('Jurnal tender melebihi batas laporan.',409);
