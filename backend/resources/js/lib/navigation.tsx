@@ -51,6 +51,7 @@ export const navigation: NavSection[] = [
     {
         title: 'Utama',
         items: [
+            { name: 'Workspace Operasional', href: '/operations', icon: <ClipboardList size={s} />, keywords: 'operasional monitor stok order shift refund pembelian' },
             { name: 'Dashboard', href: '/dashboard', icon: <LayoutDashboard size={s} />, keywords: 'beranda home ringkasan' },
             { name: 'POS / Kasir', href: '/pos', icon: <ShoppingCart size={s} />, permission: 'access_pos', keywords: 'kasir transaksi jual pos' },
             { name: 'Orders', href: '/orders', icon: <ReceiptText size={s} />, permission: 'view_orders', keywords: 'pesanan transaksi riwayat' },
@@ -73,6 +74,8 @@ export const navigation: NavSection[] = [
         permission: 'view_inventory',
         items: [
             { name: 'Stok', href: '/inventory', icon: <Boxes size={s} />, permission: 'view_inventory', keywords: 'inventory persediaan' },
+            { name: 'Kendali warehouse', href: '/warehouse-control', icon: <Truck size={s} />, permission: 'view_inventory', keywords: 'gudang inbound ledger lokasi rekonsiliasi' },
+            { name: 'Stok varian', href: '/inventory/variants', icon: <Layers size={s} />, permission: 'view_inventory', keywords: 'alokasi rekonsiliasi varian' },
             { name: 'Stock Opname', href: '/stock-opname', icon: <ClipboardCheck size={s} />, permission: 'stock_opname', keywords: 'opname hitung stok' },
             { name: 'Supplier', href: '/suppliers', icon: <Truck size={s} />, permission: 'manage_inventory', keywords: 'pemasok vendor' },
             { name: 'Purchase Order', href: '/purchase-orders', icon: <ClipboardList size={s} />, permission: 'manage_inventory', keywords: 'po pembelian restock' },
@@ -85,6 +88,7 @@ export const navigation: NavSection[] = [
             { name: 'Shift', href: '/shifts', icon: <Clock size={s} />, permission: 'manage_shifts', keywords: 'kas laci buka tutup' },
             { name: 'Pengeluaran', href: '/expenses', icon: <Wallet size={s} />, permission: 'manage_expenses', keywords: 'expenses biaya' },
             { name: 'Laporan', href: '/reports', icon: <FileBarChart size={s} />, permission: 'view_reports', keywords: 'reports penjualan export csv' },
+            { name: 'Rekonsiliasi', href: '/operations/reconciliation', icon: <ClipboardCheck size={s} />, permission: 'view_reports', keywords: 'ledger selisih refund pembayaran audit' },
             { name: 'Analitik', href: '/analytics', icon: <LineChart size={s} />, permission: 'view_reports', keywords: 'analytics grafik tren' },
         ],
     },

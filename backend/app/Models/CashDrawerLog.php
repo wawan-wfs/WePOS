@@ -19,6 +19,15 @@ class CashDrawerLog extends Model
         'notes',
     ];
 
+    protected static function booted(): void
+    {
+        $guard=static function(self $log){
+            if(\Illuminate\Support\Facades\DB::table('pos_credit_cash_movements')->where('cash_log_id',$log->id)->exists())
+                throw new \App\Services\OrderException('Bukti kas kredit tidak dapat diubah.',409);
+        };
+        static::updating($guard);static::deleting($guard);
+    }
+
     protected $casts = [
         'amount' => 'decimal:2',
     ];

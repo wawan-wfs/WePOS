@@ -93,7 +93,7 @@ class BackupService
                 'size' => (int) File::size($path),
                 'type' => str_contains($filename, 'pre-restore') ? 'pre-restore' : (str_contains($filename, 'auto') ? 'auto' : 'manual'),
                 'created_at' => $createdAt,
-                'status' => 'completed',
+                'status' => 'present_unverified',
             ];
         }
 
@@ -133,26 +133,45 @@ class BackupService
 
         $this->create('pre-restore');
 
-        $tmp = storage_path('app/restore_temp');
-        File::deleteDirectory($tmp);
+        $tmp = storage_path('app/restore_temp_'.bin2hex(random_bytes(12)));
         File::ensureDirectoryExists($tmp);
 
         try {
             // Extract entry by entry and refuse anything that would land outside the temp folder
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $name = $zip->getNameIndex($i);
-                if (str_contains($name, '..') || str_starts_with($name, '/')) {
-                    continue;
+                if (!is_string($name) || str_contains($name, '\\') ||
+                    str_starts_with($name, '/') || str_contains($name, ':') ||
+                    in_array('..', explode('/', $name), true) ||
+                    ($name !== 'database.sqlite' && !str_starts_with($name, 'storage/'))) {
+                    throw new RuntimeException('Nama entri backup tidak aman.');
                 }
-                $zip->extractTo($tmp, $name);
+                if (!$zip->extractTo($tmp, $name)) {
+                    throw new RuntimeException('Gagal mengekstrak backup.');
+                }
             }
             $zip->close();
 
+            RestoreSnapshotGuard::verify(DB::getPdo(), $tmp.'/database.sqlite');
+            // Checkpoint is a safety check, not proof of exclusive maintenance.
+            // All workers must be stopped separately for an offline restore.
+            $checkpoint = DB::selectOne('PRAGMA wal_checkpoint(TRUNCATE)');
+            if ((int) ($checkpoint->busy ?? 1) !== 0) {
+                throw new RuntimeException('Database masih sibuk. Hentikan seluruh penulis sebelum restore.');
+            }
             DB::disconnect();
-            File::copy($tmp.'/database.sqlite', $dbPath);
+            clearstatcache(true, $dbPath.'-wal');
+            if (is_file($dbPath.'-wal') && filesize($dbPath.'-wal') > 0) {
+                throw new RuntimeException('WAL masih berisi data. Restore dibatalkan.');
+            }
+            if (!File::copy($tmp.'/database.sqlite', $dbPath)) {
+                throw new RuntimeException('Gagal menyalin snapshot. Pulihkan salinan pengaman secara offline.');
+            }
 
             if (File::isDirectory($tmp.'/storage')) {
-                File::copyDirectory($tmp.'/storage', storage_path('app/public'));
+                if (!File::copyDirectory($tmp.'/storage', storage_path('app/public'))) {
+                    throw new RuntimeException('Gagal memulihkan sebagian media. Periksa salinan pengaman.');
+                }
             }
         } finally {
             File::deleteDirectory($tmp);

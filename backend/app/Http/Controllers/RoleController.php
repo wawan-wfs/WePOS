@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use App\Services\ServerScopePolicy;
 use Inertia\Inertia;
 use Inertia\Response;
 use Spatie\Permission\Models\Permission;
@@ -17,7 +18,7 @@ class RoleController extends Controller
     {
         $roles = Role::where('guard_name', 'web')
             ->with('permissions:id,name')
-            ->withCount('users')
+            ->withCount(['users'=>fn($q)=>$q->where('store_id',$request->user()->store_id)])
             ->orderByRaw("CASE name WHEN 'owner' THEN 0 WHEN 'manager' THEN 1 WHEN 'cashier' THEN 2 ELSE 3 END")
             ->orderBy('name')
             ->get()
@@ -34,6 +35,7 @@ class RoleController extends Controller
             'permissions' => Permission::where('guard_name', 'web')->orderBy('id')->pluck('name')->values(),
             'intent' => $request->boolean('new') ? 'new' : null,
             'editId' => $request->integer('edit') ?: null,
+            'canManageGlobalRoles'=>ServerScopePolicy::allowed($request->user()),
             'canGrantPrivileged' => $request->user()->hasRole('owner'),
         ]);
     }
@@ -51,6 +53,7 @@ class RoleController extends Controller
      */
     public function store(Request $request)
     {
+        ServerScopePolicy::require($request->user());
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:50', 'unique:roles,name'],
             'permissions' => ['array'],
@@ -87,6 +90,7 @@ class RoleController extends Controller
      */
     public function update(Request $request, Role $role)
     {
+        ServerScopePolicy::require($request->user());
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:50', 'unique:roles,name,' . $role->id],
             'permissions' => ['array'],
@@ -122,6 +126,7 @@ class RoleController extends Controller
      */
     public function destroy(Request $request, Role $role)
     {
+        ServerScopePolicy::require($request->user());
         // Prevent deleting system roles
         if (in_array($role->name, ['owner', 'manager', 'cashier'])) {
             return back()->with('error', 'Peran sistem tidak dapat dihapus.');
@@ -141,7 +146,7 @@ class RoleController extends Controller
     /** Only an owner may hand out the permissions that manage people and roles. */
     private function guardPrivilegedPermissions(Request $request, array $permissions): ?string
     {
-        $privileged = array_intersect($permissions, ['manage_users', 'manage_roles']);
+        $privileged = array_intersect($permissions, ['manage_users', 'manage_roles', 'approve_supplier_returns']);
 
         return $privileged && !$request->user()->hasRole('owner')
             ? 'Hanya pemilik yang dapat memberikan izin kelola karyawan / peran.'

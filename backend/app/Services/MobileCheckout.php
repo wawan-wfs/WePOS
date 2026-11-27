@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Models\Customer;
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\Shift;
 use App\Models\Store;
+use App\Models\Table;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 
@@ -25,13 +27,19 @@ class MobileCheckout
         $store = $user->store;
         $priced = $this->price($user, $store, $data, false);
 
-        return $this->totals($priced) + ['shift_id' => $shift->id];
+        return $this->totals($priced) + ['shift_id' => $shift->id] + (isset($data['warehouse_id'])?['warehouse_id'=>(int)$data['warehouse_id']]:[]);
     }
 
     public function checkout(User $user, array $data): array
     {
         // Build deterministic data from validated values, not raw JSON key order.
-        $data = $this->normalize($data);
+        try {
+            $data = (int) ($data['contract_version'] ?? 1) === 2
+                ? ExpandedCheckoutIntent::normalize($data)
+                : $this->normalize($data);
+        } catch (\InvalidArgumentException $e) {
+            throw new OrderException('Data checkout tidak valid.');
+        }
         $key = $data['request_key'];
         $scope = ['store_id' => $user->store_id, 'user_id' => $user->id, 'request_key' => $key];
         $hash = hash('sha256', json_encode($data, JSON_THROW_ON_ERROR));
@@ -81,7 +89,11 @@ class MobileCheckout
             // Do not pass the legacy globally unique web idempotency key.
             $order = $this->orders->create($user, $shift, [
                 'items' => $data['items'],
-                'order_type' => 'takeaway',
+                'warehouse_id' => $data['warehouse_id']??null,
+                'order_type' => $data['order_type'] ?? 'takeaway',
+                'table_number' => $data['table_number'] ?? null,
+                'discount_id' => $data['discount_id'] ?? null,
+                'notes' => $data['notes'] ?? null,
                 'customer_id' => $data['customer_id'],
                 'discount_amount' => $data['discount_amount'],
             ], lockPricing: true);
@@ -105,6 +117,10 @@ class MobileCheckout
                 'cash_tendered' => $data['cash_tendered'],
                 'change' => (int) $order->change_amount,
             ];
+            if (($data['contract_version'] ?? 1) === 2) {
+                $receipt['contract_version'] = 2;
+                if(isset($data['warehouse_id']))$receipt['warehouse_id']=(int)$order->warehouse_id;
+            }
             DB::table('mobile_checkout_receipts')->where('id', $entry->id)->update([
                 'order_id' => $order->id,
                 'receipt' => json_encode($receipt, JSON_THROW_ON_ERROR),
@@ -123,7 +139,18 @@ class MobileCheckout
             throw new OrderException('Konfirmasi transaksi belum ditemukan.', 404);
         }
 
-        return ['receipt' => json_decode($entry->receipt, true, 512, JSON_THROW_ON_ERROR), 'replayed' => true];
+        $receipt = json_decode($entry->receipt, true, 512, JSON_THROW_ON_ERROR);
+        $current = null;
+        if (!CheckoutResolution::isAbandoned($receipt)) {
+            $order = Order::withTrashed()->where('store_id', $user->store_id)
+                ->where('user_id', $user->id)->find($entry->order_id);
+            $current = $order && (int) $order->id === ($receipt['order_id'] ?? null)
+                ? ['state' => $order->trashed() ? 'deleted' : 'found',
+                    'payment_status' => $order->payment_status, 'status' => $order->status]
+                : ['state' => 'missing'];
+        }
+
+        return ['receipt' => $receipt, 'replayed' => true, 'current_order' => $current];
     }
 
     /**
@@ -170,11 +197,49 @@ class MobileCheckout
             throw new OrderException('Pilot checkout hanya mendukung IDR.');
         }
         $manual = (int) ($data['discount_amount'] ?? 0);
-        if ($manual > 0 && !$user->checkPermissionTo('apply_discount', 'web')) {
+        $voucher = isset($data['discount_id']) ? (int)$data['discount_id'] : null;
+        if ($voucher !== null && $manual > 0) {
+            throw new OrderException('Pilih voucher atau diskon manual.');
+        }
+        if (($manual > 0 || $voucher !== null) && !$user->checkPermissionTo('apply_discount', 'web')) {
             throw new OrderException('Tidak memiliki izin diskon.', 403);
         }
-        if (!empty($data['customer_id']) && !Customer::where('store_id', $store->id)->whereKey($data['customer_id'])->exists()) {
-            throw new OrderException('Pelanggan tidak ditemukan.', 404);
+        if (!empty($data['customer_id'])) {
+            $customer = Customer::where('store_id', $store->id)->whereKey($data['customer_id'])
+                ->when($lock, fn ($q) => $q->lockForUpdate())->first();
+            if (!$customer) {
+                throw new OrderException('Pelanggan tidak ditemukan.', 404);
+            }
+        }
+        if ((int)($data['contract_version'] ?? 1) === 2) {
+            $type = $data['order_type'];
+            $table = $data['table_number'] ?? null;
+            if ($type === 'dine_in') {
+                $matches = Table::where('store_id',$store->id)->active()->where('name',$table)
+                    ->when($lock, fn ($q)=>$q->lockForUpdate())->limit(2)->get();
+                if ($matches->count() !== 1 || $matches->first()->status !== 'available') {
+                    throw new OrderException('Meja tidak tersedia atau tidak unik.',409);
+                }
+                $occupied = Order::where('store_id',$store->id)->where('order_type','dine_in')
+                    ->where('table_number',$table)->active()
+                    ->when($lock,fn ($q)=>$q->lockForUpdate())->first();
+                if ($occupied) {
+                    throw new OrderException('Meja sudah memiliki order aktif.',409);
+                }
+            } elseif ($table !== null) {
+                throw new OrderException('Meja hanya untuk dine-in.');
+            }
+            $priced = $this->orders->price($store,$data['items'],$voucher,$manual,$lock);
+            // The shared stock ledger is product-level. Variant-level allocation remains a separate gate.
+            foreach ($priced['lines'] as $line) {
+                if ($line['product']->has_variants && !$line['variant_id']) {
+                    throw new OrderException('Varian wajib dipilih untuk '.$line['product']->name.'.');
+                }
+            }
+            $warehouse=isset($data['warehouse_id'])?(int)$data['warehouse_id']:null;
+            $this->orders->validateRoute((int)$store->id,$warehouse,$lock);
+            $this->orders->assertStock($priced['lines'],$lock,$warehouse);
+            return $priced;
         }
         $ids = collect($data['items'])->pluck('product_id')->unique()->sort()->values();
         $query = Product::where('store_id', $store->id)->active()->whereIn('id', $ids)->orderBy('id');

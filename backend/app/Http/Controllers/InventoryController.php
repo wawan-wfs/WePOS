@@ -49,9 +49,10 @@ class InventoryController extends Controller
                 'category' => $p->category?->name,
                 'image' => $p->image,
                 'stock_quantity' => $stock,
+                'stock_mode' => $p->stock_mode,
                 'low_stock_threshold' => $threshold,
                 'unit' => $p->unit,
-                'cost_price' => (float) ($p->cost_price ?? 0),
+                'cost_price' => $p->stock_mode==='variant'?null:(float) ($p->cost_price ?? 0),
                 'price' => (float) $p->price,
                 'status' => $stock <= 0 ? 'out' : ($stock <= $threshold ? 'low' : 'ok'),
                 'sold_7d' => (int) ($sold7[$p->id] ?? 0),
@@ -65,8 +66,8 @@ class InventoryController extends Controller
             'low_stock' => $products->where('status', 'low')->count(),
             'out_of_stock' => $products->where('status', 'out')->count(),
             // valuation at cost (same basis as the product list) and at retail price
-            'total_value' => (float) $products->sum(fn ($p) => max(0, $p['stock_quantity']) * $p['cost_price']),
-            'retail_value' => (float) $products->sum(fn ($p) => max(0, $p['stock_quantity']) * $p['price']),
+            'total_value' => (float) $products->where('stock_mode','product')->sum(fn ($p) => max(0, $p['stock_quantity']) * $p['cost_price']),
+            'retail_value' => (float) $products->where('stock_mode','product')->sum(fn ($p) => max(0, $p['stock_quantity']) * $p['price']),
         ];
 
         // Stock moved in/out over the last 7 days

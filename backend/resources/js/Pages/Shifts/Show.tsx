@@ -32,6 +32,8 @@ interface ShowShiftProps {
         cash_in: number;
         cash_out: number;
         expected_cash: number;
+        recognized_sales?:number;
+        credit_sales?:{recognized_credit_sales_minor:number;voided_gross_minor:number;outstanding_minor:number;cash_deposit_minor:number;noncash_deposit_minor:number;recognized_credit_orders:number;drawer:{cash_in_minor:number;cash_out_minor:number}};
     };
 }
 
@@ -151,8 +153,13 @@ export default function ShowShift({ shift, orders, stats }: ShowShiftProps) {
         >
             <Head title={`Shift #${shift.id}`} />
 
+            {stats.credit_sales&&<section className="rounded-2xl border p-5 mb-6 space-y-4" aria-label="Rekonsiliasi kredit shift">
+                <div className="flex flex-wrap justify-between gap-3"><div><p className="text-xs uppercase tracking-widest text-muted">WePOS by WFS Project · Shift evidence</p><h2 className="text-xl font-bold">Penjualan dan piutang shift</h2></div><div><p className="text-xs text-muted">Penjualan diakui (lunas + kredit)</p><strong className="text-xl">{formatCurrency(stats.recognized_sales??stats.total_sales)}</strong></div></div>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[['Kredit aktif',stats.credit_sales.recognized_credit_sales_minor],['Sisa piutang',stats.credit_sales.outstanding_minor],['Uang muka nonkas',stats.credit_sales.noncash_deposit_minor],['Void kredit',stats.credit_sales.voided_gross_minor],['Kas kredit masuk',stats.credit_sales.drawer.cash_in_minor],['Kas kredit keluar',stats.credit_sales.drawer.cash_out_minor]].map(([label,value])=><div key={label} className="border rounded-xl p-3"><p className="text-sm text-muted">{label}</p><strong>{formatCurrency(Number(value)/100)}</strong></div>)}</div>
+                <p className="text-xs text-muted">Status terkini order shift asal; collection bukan penjualan baru. Kas kredit sudah masuk log laci, bukan snapshot penutupan historis.</p>
+            </section>}
             <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                <StatCard label="Penjualan" count={stats.total_sales} format={formatCurrency} icon={<CircleDollarSign size={22} />} iconColor="success" />
+                <StatCard label="Penjualan lunas" count={stats.total_sales} format={formatCurrency} icon={<CircleDollarSign size={22} />} iconColor="success" />
                 <StatCard label="Transaksi lunas" count={orders.filter((o) => o.payment_status === 'paid' && o.status !== 'cancelled').length} icon={<Receipt size={22} />} iconColor="primary" hint={stats.cancelled_orders > 0 ? `${stats.cancelled_orders} dibatalkan` : undefined} />
                 <StatCard label="Penjualan tunai" count={stats.cash_sales} format={formatCurrency} icon={<Banknote size={22} />} iconColor="warning" />
                 <StatCard label="Order total" count={stats.total_orders} icon={<ShoppingBag size={22} />} iconColor="primary" hint={`${stats.completed_orders} selesai`} />

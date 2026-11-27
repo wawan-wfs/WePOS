@@ -57,6 +57,12 @@ jobs:
           flutter-version: '3.38.5'
           cache: true
 
+      - name: JVM authenticated journal codec regression
+        run: |
+          mkdir -p "$RUNNER_TEMP/journal-codec"
+          javac -d "$RUNNER_TEMP/journal-codec" android/app/src/main/java/com/wepos/wepos_mobile/JournalAead.java tools/JournalAeadCheck.java
+          java -cp "$RUNNER_TEMP/journal-codec" com.wepos.wepos_mobile.JournalAeadCheck
+
       - name: Resolve dependencies
         run: |
           flutter pub get --enforce-lockfile
@@ -82,6 +88,24 @@ jobs:
           # PHP CLI forks workers on Linux. Fail if the server is not multi-worker.
           test "$(pgrep -P "$SERVER_PID" | wc -l)" -ge 2
           python3 scripts/test-mobile-checkout-race.py http://127.0.0.1:8766
+          # SQLite backup API takes a consistent copy; only the copy is audited.
+          python3 -c 'import sqlite3, os; src=sqlite3.connect("database/database.sqlite"); dst=sqlite3.connect(os.environ["RUNNER_TEMP"]+"/ledger-copy.sqlite"); src.backup(dst); dst.close(); src.close()'
+          python3 scripts/audit-checkout-ledger.py "$RUNNER_TEMP/ledger-copy.sqlite" --require-receipts --strict-stock
+
+      - name: Summarize isolated server diagnostics on failure
+        if: failure()
+        working-directory: backend
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+          paths = [pathlib.Path(os.environ["RUNNER_TEMP"])/"wepos-race.log", pathlib.Path("storage/logs/laravel.log")]
+          for path in paths:
+              if not path.exists():
+                  continue
+              data = path.read_text(errors="replace")
+              print(path.name, "sqlite_lock_mentions:", len(re.findall(r"database (?:is |table is )?locked|SQLITE_BUSY", data, re.I)))
+              print("exception types:", sorted(set(re.findall(r"\b(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+[A-Za-z_][A-Za-z0-9_]*(?:Exception|Error)\b", data)))[:30])
+          PY
 
       - name: Set up JDK for Android
         if: inputs.verify_android

@@ -83,6 +83,7 @@ class DatabaseSeeder extends Seeder
             'manage_inventory',
             'stock_adjustment',
             'stock_opname',
+            'approve_supplier_returns',
 
             // Orders
             'view_orders',

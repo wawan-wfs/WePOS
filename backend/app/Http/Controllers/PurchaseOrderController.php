@@ -7,6 +7,7 @@ use App\Models\PurchaseOrderItem;
 use App\Models\Supplier;
 use App\Models\Product;
 use App\Services\ActivityLogger;
+use App\Services\OrderException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -22,8 +23,9 @@ class PurchaseOrderController extends Controller
         $user = $request->user();
 
         $purchaseOrders = PurchaseOrder::where('store_id', $user->store_id)
-            ->with(['supplier:id,name,phone', 'user:id,name', 'items.product:id,name,unit'])
+            ->with(['supplier:id,name,phone', 'user:id,name', 'items.product:id,name,unit','items.variant:id,name'])
             ->withCount('items')
+            ->withExists(['receiptBatches'=>fn($q)=>$q->where('store_id',$user->store_id)])
             ->orderBy('created_at', 'desc')
             ->get()
             ->map(fn ($po) => [
@@ -34,6 +36,7 @@ class PurchaseOrderController extends Controller
                 'supplier_phone' => $po->supplier?->phone,
                 'created_by' => $po->user?->name,
                 'status' => $po->status,
+                'has_receipt_batches'=>(bool)$po->receipt_batches_exists,
                 'total' => (float) $po->total,
                 'items_count' => $po->items_count,
                 'order_date' => $po->order_date?->format('Y-m-d'),
@@ -44,6 +47,7 @@ class PurchaseOrderController extends Controller
                 'items' => $po->items->map(fn ($i) => [
                     'id' => $i->id,
                     'product_name' => $i->product?->name ?? '-',
+                    'variant_name'=>$i->variant?->name,
                     'unit' => $i->product?->unit,
                     'quantity' => (int) $i->quantity,
                     'received_quantity' => (int) $i->received_quantity,
@@ -64,6 +68,7 @@ class PurchaseOrderController extends Controller
         // Restock suggestions: low / empty tracked products, sized to roughly three times the minimum
         $lowStock = Product::where('store_id', $user->store_id)
             ->where('track_stock', true)
+            ->where('stock_mode','product')
             ->where('is_active', true)
             ->whereColumn('stock_quantity', '<=', 'low_stock_threshold')
             ->orderBy('stock_quantity')
@@ -85,7 +90,9 @@ class PurchaseOrderController extends Controller
         $products = Product::where('store_id', $user->store_id)
             ->where('is_active', true)
             ->orderBy('name')
-            ->get(['id', 'name', 'sku', 'unit', 'cost_price']);
+            ->where(fn($q)=>$q->where('stock_mode','product')->when(\App\Services\VariantStock::enabled(),fn($q)=>$q->orWhere('stock_mode','variant')))
+            ->with(['variants'=>fn($q)=>$q->where('is_active',true)->orderBy('name')->select('id','product_id','name','sku','cost_price')])
+            ->get(['id', 'name', 'sku', 'unit', 'cost_price','stock_mode']);
 
         return Inertia::render('PurchaseOrders/Index', [
             'purchaseOrders' => $purchaseOrders,
@@ -93,61 +100,18 @@ class PurchaseOrderController extends Controller
             'products' => $products,
             'lowStock' => $lowStock,
             'stats' => $stats,
+            'partial_receipt_enabled'=>(bool)config('mobile_checkout.partial_receipt_enabled'),
         ]);
     }
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'supplier_id' => ['required', 'exists:suppliers,id'],
-            'expected_date' => ['required', 'date'],
-            'items' => ['required', 'array', 'min:1'],
-            'items.*.product_id' => ['required', 'exists:products,id'],
-            'items.*.quantity' => ['required', 'integer', 'min:1'],
-            'items.*.unit_price' => ['required', 'numeric', 'min:0'],
-            'notes' => ['nullable', 'string'],
-        ]);
-
-        $user = $request->user();
-
-        $supplierOk = Supplier::where('store_id', $user->store_id)->whereKey($validated['supplier_id'])->exists();
-        $productIds = collect($validated['items'])->pluck('product_id')->unique();
-        $productsOk = Product::where('store_id', $user->store_id)->whereIn('id', $productIds)->count() === $productIds->count();
-        if (!$supplierOk || !$productsOk) {
-            return back()->with('error', 'Supplier atau produk tidak valid.');
-        }
-
-        DB::beginTransaction();
+        $validated=$request->validate(\App\Services\PurchaseDraftService::rules());
         try {
-            $po = PurchaseOrder::create([
-                'store_id' => $user->store_id,
-                'supplier_id' => $validated['supplier_id'],
-                'user_id' => $user->id,
-                'po_number' => PurchaseOrder::generatePoNumber($user->store_id),
-                'order_date' => now(),
-                'expected_date' => $validated['expected_date'],
-                'notes' => $validated['notes'] ?? null,
-            ]);
-
-            foreach ($validated['items'] as $item) {
-                $po->items()->create([
-                    'product_id' => $item['product_id'],
-                    'quantity' => $item['quantity'],
-                    'unit_price' => $item['unit_price'],
-                    'subtotal' => $item['quantity'] * $item['unit_price'],
-                ]);
-            }
-
-            $po->calculateTotal();
-
-            DB::commit();
-
-            ActivityLogger::log('purchase', 'created', "Membuat PO {$po->po_number}", $po, ['total' => (float) $po->total], $user);
-
-            return back()->with('success', "Purchase Order {$po->po_number} berhasil dibuat.");
-        } catch (\Exception $e) {
-            DB::rollBack();
-            return back()->with('error', 'Gagal membuat Purchase Order: ' . $e->getMessage());
+            $po=app(\App\Services\PurchaseDraftService::class)->create($request->user(),$validated);
+            return back()->with('success',"Purchase Order {$po->po_number} berhasil dibuat.");
+        }catch(OrderException $e){
+            return back()->with('error',$e->getMessage());
         }
     }
 
@@ -168,7 +132,11 @@ class PurchaseOrderController extends Controller
             return $this->receive($request, $po);
         }
 
-        $po->update(['status' => $validated['status']]);
+        $changed = PurchaseOrder::whereKey($po->id)->where('store_id',$request->user()->store_id)
+            ->whereIn('status',['pending','ordered'])->whereDoesntHave('items',fn($q)=>$q->where('received_quantity','>',0))->update(['status'=>$validated['status']]);
+        if (!$changed && (in_array($po->fresh()?->status,['received','cancelled','partial'],true)||$po->items()->where('received_quantity','>',0)->exists())) {
+            return back()->with('error','PO sudah mencapai status terminal; status tidak dapat diubah.');
+        }
 
         ActivityLogger::log('purchase', 'status', "PO {$po->po_number} → {$validated['status']}", $po, [], $request->user());
 
@@ -186,9 +154,23 @@ class PurchaseOrderController extends Controller
             return back()->with('error', 'PO yang dibatalkan tidak bisa diterima.');
         }
 
-        $po->markReceived($request->user()->id);
-
-        ActivityLogger::log('purchase', 'received', "Penerimaan PO {$po->po_number}", $po, ['total' => (float) $po->total], $request->user());
+        try {
+            $received = DB::transaction(function () use ($request,$po) {
+                $actor=\App\Services\PosWriteGuard::operator($request->user());
+                abort_unless($actor->checkPermissionTo('manage_inventory','web'),403);
+                if (!$po->markReceived($actor->id)) {
+                    return false;
+                }
+                ActivityLogger::log('purchase','received',"Penerimaan PO {$po->po_number}",$po,
+                    ['total'=>(float)$po->total],$request->user());
+                return true;
+            },3);
+            if (!$received) {
+                return back()->with('error','PO ini sudah diterima sebelumnya.');
+            }
+        } catch (OrderException $e) {
+            return back()->with('error',$e->getMessage());
+        }
 
         return back()->with('success', 'Barang berhasil diterima dan stok diperbarui.');
     }

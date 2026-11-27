@@ -1,0 +1,17 @@
+# Phase 11 — entity, partial invoice, archive and warehouse reconciliation
+Baseline c00e3867558a251ca10bd527330f0c728f31952c. PR #4 remains draft; CI remote deferred.
+
+## Implemented
+- Incremental balanced entity opening for cash/bank/fixed assets/prepaid expenses and accumulated depreciation/other liabilities/capital/retained earnings. Inventory/AP/AR excluded to prevent double counting. One opening before tender/bank postings; existing stores with tender history blocked; no backdating. Two-person approval, original source authorization and digest checked. Once enrolled, tender journals continue even when flag is disabled.
+- AP/AR bank document matching at exact original payment/collection amount, dual approval, unique source and document reference, clearing reclassification, reverse matching before reversing original payment. Attestation by operators, not external provider verification; no actual bank transfer.
+- External AR due dates and read-only outstanding aging buckets; no invented dates. POS credit sales, limits and cash/credit lifecycle still pending.
+- Partial invoice quantities reserved against verified receipt/PO/stock ledger and pending/approved invoices. Full and partial paths mutually exclusive per receipt; exact price, total and line match. Nonrecoverable tax and freight expensed under explicit pilot, no tax reclaim or capitalization. Partial-invoice credit allocations and invoice cancellation still pending; reject ambiguous credits.
+- Portable WA1 complete scope snapshot, bounded to 100 records/240 KB, fail without truncation. AES-GCM native codec, independent random key, scoped read-only batch receipt endpoint, terminal comparison, atomic local import, no automatic send or deletion. Prior WP1 remains. Requires functioning source key and target journal, device testing pending; large multi-chunk archive still pending.
+- Warehouse reconciliation checks recorded opening allocation movement links, aggregate ledger links, location revisions, balances and variant totals. Reports prior/untracked ledger count without inventing warehouse assignment; no migration of transaction-bearing unallocated histories.
+- Master data guard prevents changes to groups/options/attachments breaking persistent variant restrictions. Product image replacement stages file before DB update and deletes prior file after commit. Finance/aging/warehouse web panels and Flutter archive workflow expanded; total independent redesign not complete.
+
+## Local evidence
+46 new named PHP checks (23 entity, 13 partial invoice, 10 warehouse reconciliation; 4,000 deterministic cases), 123 previous PHP/JVM checks re-run (15,000 cases), total 169 checks. 22 PHP files linted; 24 tested source/test Git blobs matched. Framework integration tests authored only; no Laravel, Flutter, target database, native key migration, printer or screenshot acceptance. Local clone DNS failure; Composer/Flutter/PDO SQLite unavailable. Full source via GitHub; ZIP evidence only includes locally tested source and logs.
+
+## Remaining
+Complete POS credit-sale transaction semantics, aging across actual invoices, full entity opening and reconciled legacy accounting, actual provider/bank verification, invoice adjustment and partial credit allocation, multi-chunk encrypted archive/device migration, real original-location evidence for historical transaction allocation, all master data, printer and independent redesign of all web/mobile pages. Consolidated acceptance after development, retain all existing gates, default-off flags and no deployment.

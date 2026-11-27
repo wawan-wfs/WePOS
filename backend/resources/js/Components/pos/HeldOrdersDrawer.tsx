@@ -30,6 +30,7 @@ export const HeldOrdersDrawer: React.FC<HeldOrdersDrawerProps> = ({ isOpen, onCl
                                 <span>
                                     {typeIcon[o.order_type]} {orderTypeLabel[o.order_type]}
                                     {o.table_number ? ` · ${o.table_number}` : ''}
+                                    {o.warehouse_id ? ` · Gudang #${o.warehouse_id}` : ''}
                                 </span>
                             </div>
                             <em>{formatCurrency(o.total)}</em>

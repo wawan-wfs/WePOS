@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Modifier;
 use App\Models\Product;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use App\Services\PosWriteGuard;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -18,7 +20,7 @@ class ModifierController extends Controller
         $user = $request->user();
 
         $modifiers = Modifier::where('store_id', $user->store_id)
-            ->with('options')
+            ->with(['options'=>fn($q)=>$q->where('is_active',true)])
             ->withCount('products')
             ->orderBy('name')
             ->get();
@@ -83,46 +85,35 @@ class ModifierController extends Controller
             'min_selections' => ['integer', 'min:0'],
             'max_selections' => ['integer', 'min:1', 'gte:min_selections'],
             'options' => ['required', 'array', 'min:1'],
-            'options.*.id' => ['nullable', 'integer'],
+            'options.*.id' => ['nullable', 'integer','distinct'],
             'options.*.name' => ['required', 'string', 'max:100'],
             'options.*.price' => ['required', 'numeric', 'min:0'],
             'options.*.is_default' => ['boolean'],
         ]);
 
-        $modifier->update([
-            'name' => $validated['name'],
-            'is_required' => $validated['is_required'] ?? false,
-            'min_selections' => $validated['min_selections'] ?? 0,
-            'max_selections' => $validated['max_selections'] ?? 1,
-        ]);
-
-        // Get existing option IDs
-        $existingIds = collect($validated['options'])
-            ->pluck('id')
-            ->filter()
-            ->toArray();
-
-        // Delete removed options
-        $modifier->options()->whereNotIn('id', $existingIds)->delete();
-
-        // Update or create options
-        foreach ($validated['options'] as $option) {
-            if (!empty($option['id'])) {
-                // scoped through the relation so another store's option id can never be touched
-                $modifier->options()->where('id', $option['id'])->update([
-                    'name' => $option['name'],
-                    'price' => $option['price'],
-                    'is_default' => $option['is_default'] ?? false,
-                ]);
-            } else {
-                $modifier->options()->create([
-                    'name' => $option['name'],
-                    'price' => $option['price'],
-                    'is_default' => $option['is_default'] ?? false,
-                    'is_active' => true,
-                ]);
+        DB::transaction(function()use($user,$modifier,$validated){
+            $u=PosWriteGuard::operator($user);
+            abort_unless($u->checkPermissionTo('edit_products','web'),403);
+            \App\Models\Store::whereKey($u->store_id)->lockForUpdate()->firstOrFail();
+            $locked=Modifier::where('store_id',$u->store_id)->whereKey($modifier->id)->lockForUpdate()->firstOrFail();
+            $ids=collect($validated['options'])->pluck('id')->filter()->map(fn($id)=>(int)$id)->values()->all();
+            if($locked->options()->whereIn('id',$ids)->count()!==count($ids))
+                throw \Illuminate\Validation\ValidationException::withMessages(['options'=>'Opsi bukan milik modifier ini.']);
+            $min=max((int)($validated['min_selections']??0),($validated['is_required']??false)?1:0);
+            $max=(int)($validated['max_selections']??1);
+            if($min>$max||count($validated['options'])<$min)
+                throw \Illuminate\Validation\ValidationException::withMessages(['options'=>'Batas pilihan tidak sesuai dengan jumlah opsi.']);
+            $locked->update(['name'=>$validated['name'],'is_required'=>$validated['is_required']??false,
+                'min_selections'=>$validated['min_selections']??0,'max_selections'=>$max]);
+            $locked->options()->whereNotIn('id',$ids)->update(['is_active'=>false]);
+            foreach($validated['options'] as $position=>$option){
+                $fields=['name'=>$option['name'],'price'=>$option['price'],'is_default'=>$option['is_default']??false,'is_active'=>true,'position'=>$position];
+                if(!empty($option['id']))$locked->options()->whereKey($option['id'])->update($fields);
+                else $locked->options()->create($fields);
             }
-        }
+            try{\App\Services\VariantMasterDataGuard::modifier($locked);}
+            catch(\App\Services\OrderException $e){throw \Illuminate\Validation\ValidationException::withMessages(['options'=>$e->getMessage()]);}
+        },3);
 
         return back()->with('success', 'Modifier berhasil diperbarui.');
     }
@@ -138,9 +129,16 @@ class ModifierController extends Controller
             abort(403);
         }
 
-        $modifier->options()->delete();
-        $modifier->delete();
+        DB::transaction(function()use($user,$modifier){
+            $u=PosWriteGuard::operator($user);
+            abort_unless($u->checkPermissionTo('edit_products','web'),403);
+            \App\Models\Store::whereKey($u->store_id)->lockForUpdate()->firstOrFail();
+            $locked=Modifier::where('store_id',$u->store_id)->whereKey($modifier->id)->lockForUpdate()->firstOrFail();
+            $locked->update(['is_active'=>false]);
+            try{\App\Services\VariantMasterDataGuard::modifier($locked);}
+            catch(\App\Services\OrderException $e){throw \Illuminate\Validation\ValidationException::withMessages(['modifier'=>$e->getMessage()]);}
+        },3);
 
-        return back()->with('success', 'Modifier berhasil dihapus.');
+        return back()->with('success', 'Modifier diarsipkan; histori opsi dipertahankan.');
     }
 }

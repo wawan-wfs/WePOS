@@ -89,7 +89,13 @@ class SupplierController extends Controller
             'status' => ['nullable', 'in:active,inactive'],
         ]);
 
-        $supplier->update(array_filter($validated, fn ($v) => $v !== null));
+        try { \Illuminate\Support\Facades\DB::transaction(function()use($request,$supplier,$validated){
+            $u=\App\Services\MasterDataIntegrity::lock($request->user(),'manage_inventory');
+            $s=Supplier::where('store_id',$u->store_id)->whereKey($supplier->id)->lockForUpdate()->firstOrFail();
+            if(($validated['status']??null)==='inactive'&&$s->purchaseOrders()->whereIn('status',['pending','ordered','partial'])->exists())throw new \App\Services\OrderException('Supplier memiliki PO berjalan.',409);
+            $s->update(array_filter($validated,fn($v)=>$v!==null));
+            if(!\App\Services\ActivityLogger::log('master_data','updated','Supplier diperbarui',$s,[],$u))throw new \App\Services\OrderException('Audit gagal.',503);
+        },3); }catch(\App\Services\OrderException $e){return back()->with('error',$e->getMessage());}
 
         return back()->with('success', 'Supplier berhasil diperbarui.');
     }
@@ -102,8 +108,16 @@ class SupplierController extends Controller
             return back()->with('error', 'Supplier masih memiliki PO yang berjalan. Selesaikan atau batalkan PO terlebih dahulu.');
         }
 
-        $supplier->delete();
-
-        return back()->with('success', 'Supplier berhasil dihapus.');
+        // A hard delete cascades into historical purchase orders. Archive instead.
+        return \Illuminate\Support\Facades\DB::transaction(function()use($request,$supplier){
+            $user=\App\Services\PosWriteGuard::operator($request->user());
+            abort_unless($user->checkPermissionTo('manage_inventory','web'),403);
+            $current=Supplier::where('store_id',$user->store_id)->whereKey($supplier->id)->lockForUpdate()->firstOrFail();
+            if ($current->purchaseOrders()->whereIn('status',['pending','ordered','partial'])->exists()) {
+                return back()->with('error','Supplier masih memiliki PO berjalan.');
+            }
+            $current->update(['status'=>'inactive']);
+            return back()->with('success','Supplier diarsipkan; riwayat pembelian tetap tersedia.');
+        },3);
     }
 }

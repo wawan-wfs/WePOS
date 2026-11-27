@@ -13,6 +13,7 @@ class PurchaseOrderItem extends Model
     protected $fillable = [
         'purchase_order_id',
         'product_id',
+        'variant_id',
         'quantity',
         'unit_price',
         'subtotal',
@@ -40,6 +41,11 @@ class PurchaseOrderItem extends Model
         return $this->belongsTo(Product::class);
     }
 
+    public function variant(): BelongsTo
+    {
+        return $this->belongsTo(ProductVariant::class,'variant_id');
+    }
+
     /**
      * Calculate subtotal before save
      */
@@ -48,7 +54,9 @@ class PurchaseOrderItem extends Model
         parent::boot();
 
         static::saving(function ($item) {
-            $item->subtotal = $item->quantity * $item->unit_price;
+            if (!$item->isDirty('subtotal') && (!$item->exists || $item->isDirty(['quantity','unit_price']))) {
+                $item->subtotal = $item->quantity * $item->unit_price;
+            }
         });
     }
 }

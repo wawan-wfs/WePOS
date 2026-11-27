@@ -5,11 +5,16 @@ import { Avatar, Badge, Button, Card, CardBody, CardHeader, CardTitle, Input, Mo
 import { ProductImage } from '@/Components/ProductImage';
 import { ArrowDownCircle, ArrowLeft, ArrowUpCircle, Boxes, CircleDollarSign, Edit, Package, Percent, Scale, ShoppingBag, SlidersHorizontal, Star } from 'lucide-react';
 import { formatCurrency, formatDateTime, formatNumber, timeAgo } from '@/lib/format';
+import { ActualCostPreview } from '@/Components/pos/ActualCostPreview';
+import { VariantModifierEditor } from '@/Components/pos/VariantModifierEditor';
 import type { Product, StockLedger } from '@/types';
 
 interface ShowProductProps {
-    product: Product;
+    product: Product & {stock_mode?: 'product'|'variant'};
     stockMovements: StockLedger[];
+    variantModifierEnabled?:boolean;
+    actualCostPreviewAllowed?:boolean;
+    variantModifierRevisions?:Record<number,string>;
     sales: { quantity: number; revenue: number; last_14_days: number[]; last_sold_at: string | null };
 }
 
@@ -21,7 +26,7 @@ const movementMeta: Record<string, { label: string; variant: 'success' | 'danger
     adjustment: { label: 'Koreksi', variant: 'warning' },
 };
 
-export default function ShowProduct({ product, stockMovements, sales }: ShowProductProps) {
+export default function ShowProduct({ product, stockMovements, sales, variantModifierEnabled=false,variantModifierRevisions={},actualCostPreviewAllowed=false }: ShowProductProps) {
     const [stockOpen, setStockOpen] = useState(false);
     const form = useForm({ type: 'in', quantity: '', notes: '' });
 
@@ -92,7 +97,8 @@ export default function ShowProduct({ product, stockMovements, sales }: ShowProd
                                     Kembali
                                 </Button>
                             </Link>
-                            {product.track_stock && (
+                            {product.stock_mode==='variant'&&<Link href={'/inventory/variants?product_id='+product.id}><Button variant="secondary">Alokasi varian</Button></Link>}
+                            {product.track_stock && product.stock_mode!=='variant' && (
                                 <Button variant="secondary" leftIcon={<SlidersHorizontal size={18} />} onClick={() => setStockOpen(true)}>
                                     Sesuaikan stok
                                 </Button>
@@ -107,6 +113,8 @@ export default function ShowProduct({ product, stockMovements, sales }: ShowProd
         >
             <Head title={product.name} />
 
+            {actualCostPreviewAllowed&&product.track_stock&&<ActualCostPreview product={product}/>}
+            {variantModifierEnabled&&<VariantModifierEditor product={product} revisions={variantModifierRevisions}/>}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2 space-y-6">
                     <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4">

@@ -18,6 +18,7 @@ interface RolesIndexProps {
     intent: 'new' | null;
     editId: number | null;
     canGrantPrivileged: boolean;
+    canManageGlobalRoles:boolean;
 }
 
 const roleLabel: Record<string, string> = { owner: 'Pemilik', manager: 'Manajer', cashier: 'Kasir', inventory: 'Inventori', finance: 'Keuangan', viewer: 'Pengamat' };
@@ -31,7 +32,7 @@ const modules: Array<{ title: string; items: Record<string, string> }> = [
         title: 'Produk & kategori',
         items: { view_products: 'Melihat produk', create_products: 'Menambah produk', edit_products: 'Mengubah produk & modifier', delete_products: 'Menghapus produk', view_categories: 'Melihat kategori', manage_categories: 'Mengelola kategori' },
     },
-    { title: 'Inventori', items: { view_inventory: 'Melihat stok', manage_inventory: 'Supplier & purchase order', stock_adjustment: 'Menyesuaikan stok', stock_opname: 'Stock opname' } },
+    { title: 'Inventori', items: { view_inventory: 'Melihat stok', manage_inventory: 'Supplier & purchase order', approve_supplier_returns: 'Menyetujui / menolak retur supplier', stock_adjustment: 'Menyesuaikan stok', stock_opname: 'Stock opname' } },
     { title: 'Pesanan', items: { view_orders: 'Melihat riwayat pesanan', manage_orders: 'Mengelola pesanan', refund_orders: 'Refund pesanan selesai' } },
     { title: 'Shift & kas', items: { manage_shifts: 'Buka / tutup shift', view_all_shifts: 'Melihat shift semua kasir' } },
     { title: 'Pelanggan', items: { view_customers: 'Melihat pelanggan', manage_customers: 'Mengelola pelanggan & poin' } },
@@ -39,11 +40,17 @@ const modules: Array<{ title: string; items: Record<string, string> }> = [
     { title: 'Keuangan', items: { view_finance: 'Melihat keuangan', manage_expenses: 'Mengelola pengeluaran' } },
     { title: 'Pengaturan & tim', items: { manage_settings: 'Pengaturan toko, backup, log', manage_store: 'Profil toko', view_users: 'Melihat karyawan', manage_users: 'Mengelola karyawan', manage_roles: 'Mengelola peran' } },
 ];
-const PRIVILEGED = ['manage_users', 'manage_roles'];
+const PRIVILEGED = ['manage_users', 'manage_roles', 'approve_supplier_returns'];
 
-export default function RolesIndex({ roles, permissions, intent, editId, canGrantPrivileged }: RolesIndexProps) {
+export default function RolesIndex({ roles, permissions, intent, editId, canGrantPrivileged,canManageGlobalRoles }: RolesIndexProps) {
     const confirm = useConfirm();
     const [modalOpen, setModalOpen] = useState(false);
+    const [left,setLeft]=useState(roles[0]?.id??0);
+    const [right,setRight]=useState(roles[1]?.id??roles[0]?.id??0);
+    const [differences,setDifferences]=useState(true);
+    const [permissionSearch,setPermissionSearch]=useState('');
+    const a=roles.find(r=>r.id===left), b=roles.find(r=>r.id===right);
+    const comparison=permissions.filter(p=>(!differences||a?.permissions.includes(p)!==b?.permissions.includes(p))&&p.toLowerCase().includes(permissionSearch.toLowerCase()));
     const [editing, setEditing] = useState<Role | null>(null);
     const form = useForm({ name: '', permissions: [] as string[] });
 
@@ -68,6 +75,7 @@ export default function RolesIndex({ roles, permissions, intent, editId, canGran
     };
 
     useEffect(() => {
+        if(!canManageGlobalRoles)return;
         if (intent === 'new') openCreate();
         else if (editId) {
             const target = roles.find((r) => r.id === editId);
@@ -106,12 +114,27 @@ export default function RolesIndex({ roles, permissions, intent, editId, canGran
             subtitle="Tentukan apa yang boleh dilakukan tiap peran"
             icon={<Shield size={24} />}
             actions={
-                <Button leftIcon={<Plus size={18} />} onClick={() => openCreate()}>
+                <Button disabled={!canManageGlobalRoles} leftIcon={<Plus size={18} />} onClick={() => openCreate()}>
                     Peran baru
                 </Button>
             }
         >
             <Head title="Peran & izin" />
+            {!canManageGlobalRoles&&<p role="status" className="border rounded-xl p-4 text-sm">Definisi role global hanya dapat dilihat pada instalasi multi-toko. Administrasi server harus dilakukan di luar akun tenant.</p>}
+            <Card><CardBody>
+                <h2 className="text-lg font-semibold">Pembanding izin peran</h2>
+                <p className="text-sm text-muted mt-1">Bandingkan izin yang tercatat pada dua definisi role. Jumlah pengguna pada kartu adalah cakupan toko ini. Definisi role tetap global; izin langsung per akun tidak termasuk.</p>
+                <div className="grid sm:grid-cols-2 gap-3 mt-4">
+                    <label>Peran A<select className="w-full border rounded-xl p-3 bg-transparent" value={left} onChange={e=>setLeft(Number(e.target.value))}>{roles.map(r=><option key={r.id} value={r.id}>{labelOf(r.name)}</option>)}</select></label>
+                    <label>Peran B<select className="w-full border rounded-xl p-3 bg-transparent" value={right} onChange={e=>setRight(Number(e.target.value))}>{roles.map(r=><option key={r.id} value={r.id}>{labelOf(r.name)}</option>)}</select></label>
+                </div>
+                <div className="flex flex-wrap items-center gap-4 my-4"><label className="flex items-center gap-2"><input type="checkbox" checked={differences} onChange={e=>setDifferences(e.target.checked)}/>Hanya perbedaan</label>
+                    <input aria-label="Cari kode izin" className="rounded-xl border p-2 bg-transparent" placeholder="Cari kode izin" value={permissionSearch} onChange={e=>setPermissionSearch(e.target.value)}/></div>
+                <div className="overflow-auto max-h-96" tabIndex={0} aria-label="Matriks perbandingan izin"><table className="w-full text-sm text-left"><thead><tr><th scope="col" className="p-2">Izin</th><th scope="col" className="p-2">{a?labelOf(a.name):'—'}</th><th scope="col" className="p-2">{b?labelOf(b.name):'—'}</th></tr></thead>
+                    <tbody>{comparison.map(p=><tr key={p} className="border-t"><td className="p-2 break-all">{p}</td><td className="p-2">{a?.permissions.includes(p)?'Ada':'Tidak'}</td><td className="p-2">{b?.permissions.includes(p)?'Ada':'Tidak'}</td></tr>)}</tbody></table>
+                    {!comparison.length&&<p className="p-4 text-muted">Tidak ada izin yang sesuai filter.</p>}
+                </div>
+            </CardBody></Card>
 
             <Stagger className="grid grid-cols-1 md:grid-cols-2 gap-5" variant="scale" step={50}>
                 {roles.map((r) => {
@@ -127,11 +150,11 @@ export default function RolesIndex({ roles, permissions, intent, editId, canGran
                                     <div style={{ flex: 1, minWidth: 0 }}>
                                         <h3>{labelOf(r.name)}</h3>
                                         <small>
-                                            <Users size={12} /> {r.users_count} pengguna
+                                            <Users size={12} /> {r.users_count} pengguna toko
                                         </small>
                                     </div>
                                     {r.system && <Badge variant="neutral">Bawaan</Badge>}
-                                    {!isOwner && (
+                                    {canManageGlobalRoles&&!isOwner && (
                                         <Dropdown
                                             trigger={
                                                 <span className="icon-btn" style={{ width: 34, height: 34 }} aria-label={`Menu ${r.name}`}>
@@ -148,9 +171,9 @@ export default function RolesIndex({ roles, permissions, intent, editId, canGran
                                 </div>
                                 <div className="role-meter">
                                     <span>
-                                        {isOwner ? 'Akses penuh' : `${r.permissions.length} dari ${permissions.length} izin`}
+                                        {`${r.permissions.length} dari ${permissions.length} izin tercatat`}
                                     </span>
-                                    <Progress value={isOwner ? 100 : pct} variant={isOwner ? 'success' : 'primary'} />
+                                    <Progress value={Math.min(100,pct)} variant="primary" />
                                 </div>
                                 <div className="role-modules">
                                     {grouped.map((g) => {

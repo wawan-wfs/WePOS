@@ -89,7 +89,7 @@ export default function StockOpnameIndex({ products, history }: StockOpnameIndex
         router.post(
             '/stock-opname',
             {
-                items: counted.map((p) => ({ product_id: p.id, actual_quantity: counts[p.id] })),
+                items: counted.map((p) => ({ product_id: p.id, actual_quantity: counts[p.id], expected_stock: p.stock_quantity })),
                 notes: `Stock Opname ${new Date().toLocaleDateString('id-ID')}`,
             },
             {

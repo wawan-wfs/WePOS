@@ -1,0 +1,16 @@
+# Phase 11 — encrypted journal, actual inventory costing and payable pilot
+Baseline 3ab47018239107f7b289b5cb002ffe0b31e6c99d. PR #4 draft; manual CI deferred.
+
+## Implemented
+- Android Keystore AES-256-GCM and iOS Keychain/CryptoKit authenticated envelopes. V3 SQLite migration seals checkout payload/receipt and operation epoch/type/receipt, AAD binds table, scope, request key, state, created timestamp. Existing encrypted DB cannot regenerate missing key. Migration transactional; verified legacy identity before deleting old operation DB, secure_delete and VACUUM current DB. Clear indexed metadata remains; no whole-file encryption or flash secure erase guarantee. Device-bound key loss blocks journal; recovery requires original device/key or server receipt reconciliation outside this migration. Native device migration and crash/restart not tested.
+- Store-wide per product/variant FIFO or moving weighted average replay, explicit config method and immutable method once snapshots exist. Complete zero-origin ledger, exact receipt batch/PO/ledger, sale and approved refund linkage, approved physical return linkage. No unproven adjustments or legacy receipt backfill; FIFO rejects return against consumed source layer. Weighted average inventory return cost may differ from supplier credit. Prospective snapshot and original reversal, not GL COGS posting. Bounded 10,000 movements.
+- Matched supplier invoice authorization with exact single receipt batch amount, distinct owner approval and atomic balanced payable/clearing posting. Approved credit application to matched receipt invoice, cap on unapplied balance, original reversal even when pilot off, idempotent event identity. No partial invoice line matching, tax/freight, payments, invoice cancellation, AR or full GL. Operator attestation not external verification.
+- Variant option allowlist in addition to group policy, required-group feasibility and revision protection; editor, shared price, web POS and mobile projection.
+- Android printer transport serialization, bounded queue/payload, paired device, timeout and no auto retry, outcome is transport only. No paper verification.
+- Web/mobile finance panels, web read-only cost preview on product detail, and restore guard extended. Existing branding maintained on changed surfaces.
+
+## Evidence
+Local JVM codec: 12 checks, 2,000 nonce/roundtrip cases. PHP replay: 17 checks, 4,000 conservation runs. PHP payable: 10 checks, 1,000 round trips. PHP modifier: 10 checks, 1,000 subsets. Total 49 named checks. Pure PHP syntax passes. Framework feature tests authored only. No Android/iOS/Flutter runtime, actual printer, database concurrency or screenshot acceptance. Local clone DNS blocked, Composer/Flutter/PDO SQLite unavailable. Full source available from GitHub candidate; no full local archive verification.
+
+## Remaining
+Complete native migration/recovery device acceptance and secure export/reconciliation workflow, full general ledger with opening/inventory/COGS postings, AP payment and AR, line-level invoice/tax matching, historical warehouse allocation for variant and transaction-bearing stock, full master data and independent premium redesign of all pages, printer device acceptance, performance/security remediation and consolidated acceptance. Preserve all feature flags default-off; no merge/deploy before acceptance.

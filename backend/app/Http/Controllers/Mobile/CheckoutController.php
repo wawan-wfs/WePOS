@@ -17,8 +17,12 @@ class CheckoutController
 
     public function capabilities(Request $request): JsonResponse
     {
-        return $this->json(['checkout_enabled' => $this->enabled($request),
+        $routing=$this->enabled($request)&&config('mobile_checkout.expanded_enabled')&&config('mobile_checkout.warehouse_sale_routing_enabled')&&\App\Services\WarehouseStock::enabled();
+        $warehouses=$routing?\App\Models\Warehouse::where('store_id',$request->user()->store_id)->where('is_active',true)->orderBy('id')->limit(201)->get(['id','name']):collect();
+        if($warehouses->count()>200){$routing=false;$warehouses=collect();}
+        return $this->json(['warehouse_routing_enabled'=>(bool)$routing,'warehouses'=>$warehouses,'checkout_enabled' => $this->enabled($request),
             'epoch' => CheckoutResolution::validEpoch(config('mobile_checkout.epoch')) ? config('mobile_checkout.epoch') : null,
+            'expanded_checkout_enabled' => $this->enabled($request) && (bool)config('mobile_checkout.expanded_enabled'),
             'cash_only' => true, 'offline_finalization' => false]);
     }
 
@@ -38,7 +42,7 @@ class CheckoutController
     {
         abort_unless($this->enabled($request), 403);
         $this->assertEpoch($request);
-        $data = $request->validate($this->rules());
+        $data = $request->validate($this->rules($request));
         return $this->respond(fn () => ['quote' => $this->checkout->quote($request->user(), $data)]);
     }
 
@@ -46,7 +50,7 @@ class CheckoutController
     {
         abort_unless($this->enabled($request), 403);
         $this->assertEpoch($request);
-        $data = $request->validate($this->rules() + [
+        $data = $request->validate($this->rules($request) + [
             'request_key' => ['required', 'uuid'],
             'expected_total' => ['required', 'integer', 'min:1', 'max:100000000000'],
             'cash_tendered' => ['required', 'integer', 'min:1', 'max:100000000000'],
@@ -82,9 +86,12 @@ class CheckoutController
             409, 'Generasi server berubah atau belum dikonfigurasi. Rekonsiliasi melalui supervisor.');
     }
 
-    private function rules(): array
+    private function rules(Request $request): array
     {
-        return [
+        $request->validate(['contract_version'=>['sometimes','integer','in:1,2']]);
+        $expanded = (int)$request->input('contract_version',1) === 2;
+        abort_if($expanded && !config('mobile_checkout.expanded_enabled'),403);
+        $base = [
             'epoch' => ['required', 'uuid'],
             'shift_id' => ['required', 'integer', 'min:1'],
             'items' => ['required', 'array', 'list', 'min:1', 'max:100'],
@@ -94,6 +101,28 @@ class CheckoutController
             'customer_id' => ['nullable', 'integer', 'min:1'],
             'discount_amount' => ['nullable', 'integer', 'min:0', 'max:100000000000'],
         ];
+        if (!$expanded) {
+            return $base + [
+                'contract_version'=>['sometimes','integer','in:1'],
+                'discount_id'=>['prohibited'], 'order_type'=>['prohibited'],
+                'table_number'=>['prohibited'],'notes'=>['prohibited'],'warehouse_id'=>['prohibited'],
+            ];
+        }
+        return array_replace($base, [
+            'contract_version'=>['required','integer','in:2'],
+            'warehouse_id'=>['nullable','integer','min:1'],
+            'items.*'=>['required','array:product_id,variant_id,quantity,modifiers,notes'],
+            'items.*.product_id'=>['required','integer','min:1'],
+            'items.*.variant_id'=>['nullable','integer','min:1'],
+            'items.*.modifiers'=>['sometimes','array','list','max:30'],
+            'items.*.modifiers.*'=>['required','array:modifier_option_id'],
+            'items.*.modifiers.*.modifier_option_id'=>['required','integer','min:1'],
+            'items.*.notes'=>['nullable','string','max:500'],
+            'order_type'=>['required','in:dine_in,takeaway,delivery'],
+            'table_number'=>['required_if:order_type,dine_in','prohibited_unless:order_type,dine_in','nullable','string','max:50'],
+            'discount_id'=>['nullable','integer','min:1'],
+            'notes'=>['nullable','string','max:1000'],
+        ]);
     }
 
     private function respond(callable $action): JsonResponse

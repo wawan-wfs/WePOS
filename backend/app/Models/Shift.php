@@ -105,6 +105,7 @@ class Shift extends Model
     {
         $this->total_sales = $this->orders()->revenue()->sum('total');
         $this->total_transactions = $this->orders()->revenue()->count();
+        app(\App\Services\CreditCashEvidence::class)->shiftSummary($this);
         $this->expected_cash = $this->calculateExpectedCash();
         $this->closing_cash = $closingCash;
         $this->cash_difference = $closingCash - $this->expected_cash;

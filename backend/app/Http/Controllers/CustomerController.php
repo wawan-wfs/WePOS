@@ -238,7 +238,12 @@ class CustomerController extends Controller
             abort(403);
         }
 
-        $customer->delete();
+        try { DB::transaction(function()use($request,$customer){
+            $u=\App\Services\MasterDataIntegrity::lock($request->user(),'manage_customers');
+            $c=Customer::where('store_id',$u->store_id)->whereKey($customer->id)->lockForUpdate()->firstOrFail();
+            \App\Services\MasterDataIntegrity::customerArchive($u,$c);$c->delete();
+            if(!ActivityLogger::log('customer','archived','Pelanggan diarsipkan',$c,[],$u))throw new \App\Services\OrderException('Audit gagal.',503);
+        },3); } catch(\App\Services\OrderException $e){return back()->with('error',$e->getMessage());}
 
         return redirect()->route('customers.index')
             ->with('success', 'Pelanggan berhasil dihapus.');
@@ -256,16 +261,21 @@ class CustomerController extends Controller
         }
 
         $validated = $request->validate([
-            'points' => ['required', 'integer', 'min:1'],
+            'points' => ['required', 'integer', 'min:1','max:1000000'],
             'reason' => ['nullable', 'string', 'max:255'],
         ]);
 
+        try { DB::transaction(function()use($request,$customer,$validated){
+        $user=\App\Services\MasterDataIntegrity::lock($request->user(),'manage_customers');
+        $customer=Customer::where('store_id',$user->store_id)->whereKey($customer->id)->lockForUpdate()->firstOrFail();
+        if((int)$customer->loyalty_points>2147483647-(int)$validated['points'])throw new \App\Services\OrderException('Batas poin tercapai.',409);
         $customer->increment('loyalty_points', $validated['points']);
 
-        ActivityLogger::log('customer', 'points_added', "Menambah {$validated['points']} poin untuk {$customer->name}", $customer, [
+        if(!ActivityLogger::log('customer', 'points_added', "Menambah {$validated['points']} poin untuk {$customer->name}", $customer, [
             'points' => (int) $validated['points'],
             'reason' => $validated['reason'] ?? null,
-        ], $user);
+        ], $user))throw new \App\Services\OrderException('Audit gagal.',503);
+        },3); }catch(\App\Services\OrderException $e){return back()->with('error',$e->getMessage());}
 
         return back()->with('success', "Berhasil menambah {$validated['points']} poin.");
     }
@@ -282,18 +292,18 @@ class CustomerController extends Controller
         }
 
         $validated = $request->validate([
-            'points' => ['required', 'integer', 'min:1'],
+            'points' => ['required', 'integer', 'min:1','max:1000000'],
         ]);
 
-        if ($customer->loyalty_points < $validated['points']) {
-            return back()->with('error', 'Poin tidak mencukupi.');
-        }
+        try { DB::transaction(function()use($request,$customer,$validated){
+        $user=\App\Services\MasterDataIntegrity::lock($request->user(),'manage_customers');
+        $customer=Customer::where('store_id',$user->store_id)->whereKey($customer->id)->lockForUpdate()->firstOrFail();
+        if(!$customer->redeemPoints((int)$validated['points']))throw new \App\Services\OrderException('Poin tidak mencukupi.',409);
 
-        $customer->decrement('loyalty_points', $validated['points']);
-
-        ActivityLogger::log('customer', 'points_redeemed', "Menukar {$validated['points']} poin milik {$customer->name}", $customer, [
+        if(!ActivityLogger::log('customer', 'points_redeemed', "Menukar {$validated['points']} poin milik {$customer->name}", $customer, [
             'points' => (int) $validated['points'],
-        ], $user);
+        ], $user))throw new \App\Services\OrderException('Audit gagal.',503);
+        },3); }catch(\App\Services\OrderException $e){return back()->with('error',$e->getMessage());}
 
         return back()->with('success', "Berhasil menukar {$validated['points']} poin.");
     }

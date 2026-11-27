@@ -105,46 +105,37 @@ class PrintService {
     }
   }
 
-  /// Request Bluetooth permissions (Android 12+)
-  Future<bool> requestBluetoothPermissions() async {
-    // For Android 12+ (API 31+), need BLUETOOTH_SCAN and BLUETOOTH_CONNECT
-    Map<Permission, PermissionStatus> statuses = await [
-      Permission.bluetoothScan,
-      Permission.bluetoothConnect,
-      Permission.bluetooth,
-      Permission.location,
-    ].request();
-
-    debugPrint('Bluetooth permissions: $statuses');
-
-    bool allGranted = statuses.values.every(
-      (status) => status.isGranted || status.isLimited,
-    );
-
-    if (!allGranted) {
-      // Check if any are permanently denied
-      bool permanentlyDenied = statuses.values.any(
-        (status) => status.isPermanentlyDenied,
-      );
-
-      if (permanentlyDenied) {
-        debugPrint('Some permissions permanently denied, opening settings...');
-        await openAppSettings();
-      }
-    }
-
-    return allGranted;
+  /// Explicit diagnostic check. No pairing, print or permission prompt.
+  Future<Map<String,dynamic>> diagnostics() async {
+    int? sdk;
+    try { sdk=await _channel.invokeMethod<int>('sdkInt'); } catch (_) {}
+    final permitted=await hasBluetoothPermissions();
+    if(permitted){await _checkConnection();}else{_isConnected=false;}
+    Map? transport;try{transport=await _channel.invokeMapMethod<String,dynamic>('transportStatus');}catch(_){}
+    return {'sdk':sdk,'permission_granted':permitted,'connected':_isConnected,'transport_state':transport?['state']??'unknown','queued':transport?['queued']??0,
+      'saved_printer':_printerName,'auto_print_preference':_autoPrint,
+      'physical_print_verified':false};
   }
 
-  /// Check if Bluetooth permissions are granted
-  Future<bool> hasBluetoothPermissions() async {
-    final bluetoothScan = await Permission.bluetoothScan.status;
-    final bluetoothConnect = await Permission.bluetoothConnect.status;
-    final location = await Permission.location.status;
+  /// Only paired devices: location access is not needed for this feature.
+  Future<bool> requestBluetoothPermissions() async {
+    try {
+      final sdk=await _channel.invokeMethod<int>('sdkInt');
+      if(sdk==null)return false;
+      if(sdk<31)return true;
+      final statuses=await [Permission.bluetoothScan,Permission.bluetoothConnect].request();
+      return statuses.values.every((s)=>s.isGranted);
+    }catch(_){return false;}
+  }
 
-    return (bluetoothScan.isGranted || bluetoothScan.isLimited) &&
-        (bluetoothConnect.isGranted || bluetoothConnect.isLimited) &&
-        (location.isGranted || location.isLimited);
+  Future<bool> hasBluetoothPermissions() async {
+    try{
+      final sdk=await _channel.invokeMethod<int>('sdkInt');
+      if(sdk==null)return false;
+      if(sdk<31)return true;
+      return (await Permission.bluetoothScan.status).isGranted&&
+        (await Permission.bluetoothConnect.status).isGranted;
+    }catch(_){return false;}
   }
 
   /// Scan for available Bluetooth printers (paired devices)
@@ -219,6 +210,16 @@ class PrintService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('printer_address');
     await prefs.remove('printer_name');
+  }
+
+  /// Explicit printable text from a fresh server order. A successful socket write
+  /// does not prove the paper was actually printed.
+  Future<bool> printServerCopy(String text) async {
+    if(text.isEmpty||text.length>16000||text.codeUnits.any((c)=>c!=10&&(c<32||c>126)))return false;
+    await _checkConnection();
+    if(!_isConnected)return false;
+    try{return await _channel.invokeMethod<bool>('print',{'content':text})==true;}
+    catch(_){_isConnected=false;return false;}
   }
 
   /// Print receipt for an order
@@ -375,7 +376,7 @@ class PrintService {
     // ========== FOOTER ==========
     buffer.writeln('');
     buffer.writeln(_center(_receiptFooter, width));
-    buffer.writeln(_center('Powered by WePOS', width));
+    buffer.writeln(_center('WePOS by WFS Project', width));
     buffer.writeln('');
     buffer.writeln('');
     buffer.writeln('');

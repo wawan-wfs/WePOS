@@ -6,6 +6,8 @@ use App\Models\Notification;
 use App\Models\Order;
 use App\Models\Shift;
 use App\Services\ActivityLogger;
+use App\Services\OrderException;
+use App\Services\PosWriteGuard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -88,32 +90,39 @@ class ShiftController extends Controller
 
         $user = $request->user();
 
-        // Check if user already has open shift
-        if ($user->hasOpenShift()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Anda sudah memiliki shift yang sedang berjalan.',
-            ], 422);
+        try {
+            return DB::transaction(function () use ($user, $validated) {
+                $user = PosWriteGuard::operator($user);
+                // Check if user already has open shift
+                if (Shift::where('user_id', $user->id)->open()->lockForUpdate()->first()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Anda sudah memiliki shift yang sedang berjalan.',
+                    ], 422);
+                }
+
+                $shift = Shift::create([
+                    'store_id' => $user->store_id,
+                    'user_id' => $user->id,
+                    'device_id' => $validated['device_id'] ?? null,
+                    'opened_at' => now(),
+                    'opening_cash' => $validated['opening_cash'],
+                    'status' => 'open',
+                ]);
+
+                ActivityLogger::log('shift', 'opened', "Membuka shift #{$shift->id}", $shift, [
+                    'opening_cash' => (float) $shift->opening_cash,
+                ], $user);
+
+                return response()->json([
+                    'success' => true,
+                    'shift' => $shift,
+                    'message' => 'Shift berhasil dibuka.',
+                ]);
+            }, 3);
+        } catch (OrderException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], $e->status);
         }
-
-        $shift = Shift::create([
-            'store_id' => $user->store_id,
-            'user_id' => $user->id,
-            'device_id' => $validated['device_id'] ?? null,
-            'opened_at' => now(),
-            'opening_cash' => $validated['opening_cash'],
-            'status' => 'open',
-        ]);
-
-        ActivityLogger::log('shift', 'opened', "Membuka shift #{$shift->id}", $shift, [
-            'opening_cash' => (float) $shift->opening_cash,
-        ], $user);
-
-        return response()->json([
-            'success' => true,
-            'shift' => $shift,
-            'message' => 'Shift berhasil dibuka.',
-        ]);
     }
 
     /**
@@ -217,6 +226,9 @@ class ShiftController extends Controller
             'cash_out' => $shift->cashLogs()->where('type', 'cash_out')->sum('amount'),
         ];
 
+        $stats['credit_sales']=app(\App\Services\CreditShiftReport::class)->report($shift);
+        $stats['credit_cash']=$stats['credit_sales']['drawer'];
+        $stats['recognized_sales']=(float)$stats['total_sales']+$stats['credit_sales']['recognized_credit_sales_minor']/100;
         $stats['expected_cash'] = $shift->opening_cash + $stats['cash_sales'] + $stats['cash_in'] - $stats['cash_out'];
 
         return response()->json([
@@ -273,6 +285,9 @@ class ShiftController extends Controller
         $stats['cash_sales'] = $shift->cashSales();
         $stats['cash_in'] = (float) $shift->cashLogs->where('type', 'cash_in')->sum('amount');
         $stats['cash_out'] = (float) $shift->cashLogs->where('type', 'cash_out')->sum('amount');
+        $stats['credit_sales']=app(\App\Services\CreditShiftReport::class)->report($shift);
+        $stats['credit_cash']=$stats['credit_sales']['drawer'];
+        $stats['recognized_sales']=(float)$stats['total_sales']+$stats['credit_sales']['recognized_credit_sales_minor']/100;
         $stats['expected_cash'] = $shift->calculateExpectedCash();
 
         // Slim order list for the page; the full relation (items, payments) is not sent to the browser

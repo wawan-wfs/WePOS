@@ -22,6 +22,9 @@ class User {
   });
 
   factory User.fromJson(Map<String, dynamic> json) {
+    if(json['id'] is! int||json['id']<=0||json['store_id'] is! int||json['store_id']<=0){
+      throw const FormatException('Identitas akun atau toko tidak valid');
+    }
     return User(
       id: json['id'],
       name: json['name'],
@@ -30,7 +33,7 @@ class User {
       isOwner: json['is_owner'] ?? json['role'] == 'owner',
       canViewReports: json['can_view_reports'] == true,
       canViewInventory: json['can_view_inventory'] == true,
-      storeId: json['store_id'] ?? 1,
+      storeId: json['store_id'],
       storeName: json['store']?['name'] ?? json['store_name'],
     );
   }

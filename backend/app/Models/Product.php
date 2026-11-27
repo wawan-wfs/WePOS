@@ -39,6 +39,7 @@ class Product extends Model
         'price' => 'decimal:2',
         'cost_price' => 'decimal:2',
         'track_stock' => 'boolean',
+        'warehouse_tracking'=>'boolean',
         'is_active' => 'boolean',
         'is_featured' => 'boolean',
         'has_variants' => 'boolean',
@@ -47,10 +48,37 @@ class Product extends Model
 
     protected $appends = ['formatted_price', 'is_low_stock'];
 
+    private bool $warehouseWrite=false;
+
+    public function enableWarehouseTracking(): void
+    {
+        if(!\Illuminate\Support\Facades\DB::transactionLevel()||!\Illuminate\Support\Facades\DB::table('warehouse_stock_profiles')->where('product_id',$this->id)->where('store_id',$this->store_id)->exists())throw new \LogicException('Missing warehouse profile');
+        $this->warehouseWrite=true;
+        try{$this->forceFill(['warehouse_tracking'=>true])->save();}finally{$this->warehouseWrite=false;}
+    }
+
+    public function saveWarehouseAggregate(int $quantity): void
+    {
+        if($this->warehouse_tracking&&!\Illuminate\Support\Facades\DB::transactionLevel())throw new \LogicException('Warehouse aggregate transaction required');
+        $this->warehouseWrite=true;
+        try{$this->forceFill(['stock_quantity'=>$quantity])->save();}finally{$this->warehouseWrite=false;}
+    }
+
     protected static function boot()
     {
         parent::boot();
 
+        static::updating(function($product){
+            if(!$product->isDirty(['store_id','stock_mode','track_stock','warehouse_tracking','stock_quantity']))return;
+            if(\Illuminate\Support\Facades\DB::table('inventory_gl_profiles')->where('product_id',$product->id)->exists()&&($product->isDirty(['store_id','stock_mode','track_stock'])||($product->isDirty('stock_quantity')&&!$product->warehouseWrite)))
+                throw new \App\Services\OrderException('Profil GL aktif; perubahan stok harus melalui ledger.',409);
+            $current=static::withTrashed()->whereKey($product->id)->first(['warehouse_tracking']);
+            if($current?->warehouse_tracking&&!$product->getOriginal('warehouse_tracking'))throw new \App\Services\OrderException('Profil lokasi berubah. Muat ulang.',409);
+            if($product->getOriginal('warehouse_tracking') && ($product->isDirty(['store_id','stock_mode','track_stock','warehouse_tracking'])||($product->isDirty('stock_quantity')&&!$product->warehouseWrite)))
+                throw new \App\Services\OrderException('Perubahan stok lokasi harus melalui ledger.',409);
+            if($product->isDirty('warehouse_tracking')&&!$product->warehouseWrite)throw new \App\Services\OrderException('Aktivasi lokasi harus melalui service.',409);
+        });
+        static::deleting(function($product){if(\Illuminate\Support\Facades\DB::table('inventory_gl_profiles')->where('product_id',$product->id)->exists())throw new \App\Services\OrderException('Histori inventory GL harus dipertahankan.',409);if(static::withTrashed()->whereKey($product->id)->where('warehouse_tracking',true)->exists())throw new \App\Services\OrderException('Arsipkan produk lokasi; histori tidak boleh dihapus.',409);});
         static::creating(function ($product) {
             if (empty($product->slug)) {
                 $product->slug = static::uniqueSlug((int) $product->store_id, $product->name);
@@ -172,12 +200,20 @@ class Product extends Model
         ?int $userId = null,
         ?string $referenceType = null,
         ?int $referenceId = null,
+        ?int $warehouseId = null,
+        ?int $originalWarehouseId = null,
     ): StockLedger {
+        if ($this->stock_mode === 'variant') throw new \App\Services\OrderException('Gunakan mutasi stok per varian.',409);
+        if($warehouseId!==null&&!$this->warehouse_tracking)throw new \App\Services\OrderException('Produk belum dilacak per lokasi.',409);
+        \App\Services\InventoryGl::guardMove($this,0,$type,$referenceType);
         $before = (int) $this->stock_quantity;
-        $this->stock_quantity = $before + $quantity;
-        $this->save();
+        if($this->warehouse_tracking){
+            $locked=static::where('store_id',$this->store_id)->whereKey($this->id)->lockForUpdate()->firstOrFail();
+            if(!\Illuminate\Support\Facades\DB::transactionLevel()||(int)$locked->stock_quantity!==$before)throw new \App\Services\OrderException('Saldo lokasi berubah.',409);
+        }
+        $this->saveWarehouseAggregate($before+$quantity);
 
-        return StockLedger::create([
+        $ledger=StockLedger::create([
             'store_id' => $this->store_id,
             'product_id' => $this->id,
             'user_id' => $userId ?? auth()->id(),
@@ -189,6 +225,8 @@ class Product extends Model
             'reference_id' => $referenceId,
             'notes' => $notes,
         ]);
+        if($this->warehouse_tracking)app(\App\Services\WarehouseStock::class)->postDefault($this,0,$ledger,$before,$warehouseId,$originalWarehouseId);
+        return $ledger;
     }
 
     /**

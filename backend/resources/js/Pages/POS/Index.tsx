@@ -36,7 +36,7 @@ import { useHotkeys, useLocalStorage, useOnlineStatus } from '@/hooks/useUtility
 import { apiRequest } from '@/lib/api';
 import { computeTotals, type PricedModifier } from '@/lib/pricing';
 import { formatCurrency } from '@/lib/format';
-import type { Category, Shift, Store } from '@/types';
+import type { Category, Shift, Store,ProductVariant } from '@/types';
 
 interface POSProps {
     categories: Category[];
@@ -47,6 +47,7 @@ interface POSProps {
     store: Store;
     tables: TableOption[];
     discounts: DiscountOption[];
+    warehouseOptions?: Array<{id:number;name:string}>;
 }
 
 const uuid = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -71,7 +72,7 @@ function beep(freq = 880, ms = 70) {
     }
 }
 
-export default function POSIndex({ categories = [], products = [], customers = [], openOrders = [], currentShift, store, tables = [], discounts = [] }: POSProps) {
+export default function POSIndex({ categories = [], products = [], customers = [], openOrders = [], currentShift, store, tables = [], discounts = [], warehouseOptions = [] }: POSProps) {
     const cart = usePosCart(products);
     const confirm = useConfirm();
     const { toggleTheme, isDark } = useTheme();
@@ -83,6 +84,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
     // Order meta
     // /pos?table=Meja%203 (from the Tables page) pre-selects a dine-in table
     const presetTable = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('table') ?? '' : '';
+    const [warehouseId,setWarehouseId]=useState<number|null>(null);
     const [orderType, setOrderType] = useState<OrderType>('dine_in');
     const [tableName, setTableName] = useState(presetTable);
     const [customer, setCustomer] = useState<PosCustomer | null>(null);
@@ -180,8 +182,8 @@ export default function POSIndex({ categories = [], products = [], customers = [
 
     /* ---------- cart actions ---------- */
     const addProduct = useCallback(
-        (product: PosProduct, origin: HTMLElement | null, modifiers: PricedModifier[] = [], quantity = 1, notes?: string) => {
-            const result = cart.add(product, modifiers, quantity, notes);
+        (product: PosProduct, origin: HTMLElement | null, modifiers: PricedModifier[] = [], quantity = 1, notes?: string,variant?:ProductVariant) => {
+            const result = cart.add(product, modifiers, quantity, notes,variant);
             if (!result.ok) {
                 toast.warning(result.reason);
                 tick(220);
@@ -196,7 +198,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
 
     const handleSelect = useCallback(
         (product: PosProduct, origin: HTMLElement) => {
-            if ((product.modifiers?.length ?? 0) > 0) {
+            if ((product.modifiers?.length ?? 0) > 0||(product.variants?.length??0)>0) {
                 setModifierProduct(product);
                 return;
             }
@@ -211,7 +213,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
         const exact = products.find((p) => p.is_active && ((p.barcode ?? '').toLowerCase() === q || (p.sku ?? '').toLowerCase() === q));
         const target = exact ?? (filtered.length === 1 ? filtered[0] : undefined);
         if (!target) return;
-        if ((target.modifiers?.length ?? 0) > 0) setModifierProduct(target);
+        if ((target.modifiers?.length ?? 0) > 0||(target.variants?.length??0)>0) setModifierProduct(target);
         else addProduct(target, searchRef.current);
         setQuery('');
     };
@@ -243,6 +245,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
         setOrderNotes('');
         setCustomer(null);
         setTableName('');
+        setWarehouseId(null);
         checkoutKey.current = uuid();
     }, [cart]);
 
@@ -251,18 +254,20 @@ export default function POSIndex({ categories = [], products = [], customers = [
         if (ok) resetOrder();
     };
 
-    const refreshServerData = () => router.reload({ only: ['products', 'openOrders', 'tables', 'customers', 'currentShift'] });
+    const refreshServerData = () => router.reload({ only: ['products', 'openOrders', 'tables', 'customers', 'currentShift', 'warehouseOptions'] });
 
     /* ---------- order + payment ---------- */
     const orderPayload = () => ({
         items: cart.lines.map((l) => ({
             product_id: l.product.id,
+            ...(l.variant_id?{variant_id:l.variant_id}:{}),
             quantity: l.quantity,
             notes: l.notes ?? null,
             modifiers: l.modifiers.map((m) => ({ modifier_option_id: m.modifier_option_id })),
         })),
         customer_id: customer?.id ?? null,
         order_type: orderType,
+        ...(warehouseId===null?{}:{warehouse_id:warehouseId}),
         table_number: orderType === 'dine_in' && tableName ? tableName : null,
         discount_id: voucher && totals.voucherApplies ? voucher.id : null,
         notes: orderNotes.trim() || null,
@@ -454,6 +459,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
                         <div className="sidebar-logo" style={{ width: 34, height: 34, fontSize: 15 }}>W</div>
                         <div className="pos-brand-text">
                             <strong>WePOS Kasir</strong>
+                            <small className="text-muted">by WFS Project</small>
                             <span>{store?.name}</span>
                         </div>
                     </div>
@@ -487,6 +493,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
                     </div>
 
                     <div className="pos-header-actions">
+                        {(warehouseOptions.length>0||warehouseId!==null)&&<label className="flex items-center gap-2 text-xs"><span>Gudang</span><select aria-label="Gudang penjualan" className="border rounded-lg bg-transparent p-2 max-w-40" disabled={busy||payOpen} value={warehouseId??0} onChange={e=>setWarehouseId(Number(e.target.value)||null)}><option value={0}>Default produk</option>{warehouseId!==null&&!warehouseOptions.some(w=>w.id===warehouseId)&&<option value={warehouseId}>Lokasi tidak tersedia #{warehouseId}</option>}{warehouseOptions.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>}
                         <button type="button" className="pos-held-btn" onClick={() => setHeldOpen(true)} aria-label={`Order tertunda: ${openOrders.length}`}>
                             <PauseCircle size={18} />
                             <span>Tertunda</span>
@@ -601,8 +608,8 @@ export default function POSIndex({ categories = [], products = [], customers = [
             <ModifierModal
                 product={modifierProduct}
                 onClose={() => setModifierProduct(null)}
-                onConfirm={(product, mods, qty, notes) => {
-                    if (addProduct(product, null, mods, qty, notes)) {
+                onConfirm={(product, mods, qty, notes,variant) => {
+                    if (addProduct(product, null, mods, qty, notes,variant)) {
                         setModifierProduct(null);
                         // no origin element → pulse the cart icon instead
                         cartIconRef.current?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.4)' }, { transform: 'scale(1)' }], { duration: 350 });

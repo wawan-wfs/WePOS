@@ -5,6 +5,8 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
+use LogicException;
 
 class Store extends Model
 {
@@ -114,22 +116,30 @@ class Store extends Model
     }
 
     /**
-     * Generate the next order number: PREFIX-yymmdd-0001.
-     * Counts soft-deleted orders too and probes for a free number so concurrent
-     * requests / deleted rows can never produce a duplicate.
+     * Allocate a global daily sequence inside the caller's order transaction.
+     * The displayed prefix/date format remains compatible with existing receipts.
      */
     public function generateOrderNumber(): string
     {
+        if (DB::transactionLevel() < 1) {
+            throw new LogicException('Order number allocation requires a transaction.');
+        }
         $prefix = $this->settings['order_prefix'] ?? 'ORD';
         $date = now()->format('ymd');
-        $sequence = Order::withTrashed()
-            ->where('store_id', $this->id)
-            ->whereDate('created_at', today())
-            ->count() + 1;
-
+        $claimed = DB::table('pos_order_sequences')->insertOrIgnore(['day' => $date, 'last_number' => 0]);
+        $row = DB::table('pos_order_sequences')->where('day', $date)->lockForUpdate()->first();
+        if (!$row) {
+            throw new LogicException('Order sequence could not be allocated.');
+        }
+        $sequence = (int) $row->last_number;
+        if ($claimed) {
+            // Existing receipts are not renumbered. Probe collisions including deleted rows.
+            $sequence = max($sequence, Order::withTrashed()->whereDate('created_at', today())->count());
+        }
         do {
-            $number = sprintf('%s-%s-%04d', $prefix, $date, $sequence++);
-        } while (Order::withTrashed()->where('order_number', $number)->exists());
+            $number = sprintf('%s-%s-%04d', $prefix, $date, ++$sequence);
+        } while (Order::withTrashed()->where('order_number', $number)->lockForUpdate()->first(['id']));
+        DB::table('pos_order_sequences')->where('day', $date)->update(['last_number' => $sequence]);
 
         return $number;
     }

@@ -1,0 +1,18 @@
+# Phase 11 — ledger and portable recovery candidate
+Baseline 622409a86c001d5c401606634b158a3e30af3541; PR #4 draft. Development first, remote CI deferred.
+
+## Implemented
+- Exact line-level invoice match against existing verified receipt and PO/stock ledger; optional for compatibility, mandatory when line flag enabled. Same-total line variance is rejected. Persist submitted line evidence, revalidate at approval.
+- AP payment attestation with document/hash, distinct owner approval, shared outstanding cap with credit applications, exact original reversal even when payment pilot off. Clearing account only: no movement of money or bank/provider settlement assertion.
+- Inventory GL profiles per product/variant, explicitly approved opening amount/method/digest matching full source replay. Append-only opening/receipt/sale COGS/refund/return postings within source transactions. A refund of a pre-opening sale restores inventory against opening equity. Enrolled keys reject unsupported stock mutations; prior legacy histories with incomplete acquisition evidence remain blocked. Verified opening and source-prefix integrity; no backdated posting.
+- External AR opening per customer and approved collections/reversal, shared original event cap and attested clearing. No POS credit sales, credit limits, aging or externally verified collection.
+- Unified cumulative trial balance for recorded pilot entries (tender, payable, receivable, enrolled inventory). Read-only replay of inventory sources, fail closed on gaps; max 50 profiles, 10,000 source movements and bounded journal rows. Not whole-store or statutory GL. Opening inventory and AR offsets do not establish full opening equity/cash/AP.
+- Portable recovery for one pending intent using random 256-bit key and native AES-GCM. User separately retains key and encrypted WP1 bundle; account/store/origin binding, lookup before import, HTTP 404 remains pending, matching terminal receipt confirms, conflict blocks admission, no auto-send or source deletion. Cannot recover already key-lost local database without previously exported bundle and functioning target journal. No whole-archive backup or automatic cross-device coordination.
+- Variant historical warehouse opening from complete zero-origin per-variant balance/revision and aggregate adjustment/opname chain, physical allocation by variant/location, no retroactive location guesses. Histories containing orders or POs and incomplete variant opening remain blocked.
+- New finance workspace trial balance page, invoice line editor, approval forms, AP/AR views, mobile recovery and variant location allocation. Restore guards retain added finance evidence.
+
+## Local evidence
+34 new named PHP checks (21 finance controls, 13 warehouse variant policy; 3,000 deterministic cases); 89 prior PHP/JVM checks re-run (12,000 deterministic cases), 123 total. No full Laravel, Flutter, target DB, device, printer or actual visual acceptance. Local source checkout unavailable (DNS); Composer, Flutter and PDO SQLite unavailable. Full source on GitHub; evidence ZIP contains only tested source and logs. Feature tests authored and not executed.
+
+## Remaining
+Full entity opening balance and general ledger reconciliation, AP bank settlement/payment verification, AR POS credit sales/aging, tax/freight/partial invoice matching, full encrypted archive transfer/device tests, historical transaction-bearing warehouse allocation with genuine original-location evidence, all master data, printer device acceptance and total independent redesign of all web/Flutter pages. Preserve default-off flags and existing features, run consolidated acceptance only after implementation.

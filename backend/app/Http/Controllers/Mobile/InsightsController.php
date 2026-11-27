@@ -7,6 +7,7 @@ use App\Models\Payment;
 use App\Models\Product;
 use App\Models\Shift;
 use App\Support\Period;
+use App\Services\PaymentReconciliation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -78,6 +79,14 @@ class InsightsController
             'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage()],
             'as_of' => now()->toISOString(),
         ]);
+    }
+
+    public function reconciliation(Request $request,PaymentReconciliation $service): JsonResponse
+    {
+        abort_unless($request->user()->checkPermissionTo('view_reports','web'),403);
+        $request->validate(['period'=>['sometimes','in:today,yesterday,7days,30days']]);
+        abort_if($request->hasAny(['from','to']),422);
+        return $this->json($service->report($request->user(),Period::fromRequest($request)));
     }
 
     private function json(array $data): JsonResponse

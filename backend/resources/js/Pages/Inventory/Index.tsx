@@ -13,9 +13,10 @@ interface InventoryProduct {
     sku: string | null;
     category: string | null;
     stock_quantity: number;
+    stock_mode: 'product' | 'variant';
     low_stock_threshold: number;
     unit: string;
-    cost_price: number;
+    cost_price: number|null;
     price: number;
     status: Status;
     sold_7d: number;
@@ -78,6 +79,7 @@ export default function InventoryIndex({ products, stats, week, recentMovements 
     }, [products, filter, search]);
 
     const openAdjust = (p: InventoryProduct, type: 'in' | 'out' | 'adjustment' = 'in') => {
+        if(p.stock_mode==='variant'){window.location.assign('/inventory/variants?product_id='+p.id);return;}
         form.reset();
         form.clearErrors();
         form.setData('type', type);
@@ -109,7 +111,7 @@ export default function InventoryIndex({ products, stats, week, recentMovements 
                 </div>
             ),
         },
-        { key: 'stock', header: 'Stok', render: (p: InventoryProduct) => <StockBar p={p} /> },
+        { key: 'stock', header: 'Stok', render: (p: InventoryProduct) => <div><StockBar p={p}/>{p.stock_mode==='variant'&&<Link className="text-xs underline" href={'/inventory/variants?product_id='+p.id}>Alokasi varian</Link>}</div> },
         {
             key: 'status',
             header: 'Status',
@@ -147,7 +149,7 @@ export default function InventoryIndex({ products, stats, week, recentMovements 
             key: 'value',
             header: 'Nilai (modal)',
             className: 'text-right',
-            render: (p: InventoryProduct) => <span className="tabular-nums text-sm">{p.cost_price > 0 ? formatCurrency(Math.max(p.stock_quantity, 0) * p.cost_price) : '—'}</span>,
+            render: (p: InventoryProduct) => <span className="tabular-nums text-sm">{p.stock_mode==='variant'?'Lihat alokasi':p.cost_price!==null&&p.cost_price>0?formatCurrency(Math.max(p.stock_quantity, 0) * p.cost_price):'—'}</span>,
         },
         {
             key: 'actions',
@@ -226,7 +228,7 @@ export default function InventoryIndex({ products, stats, week, recentMovements 
                 <StatCard label="Produk dilacak" count={stats.total_products} icon={<Boxes size={22} />} iconColor="primary" hint={`+${formatNumber(week.incoming)} / −${formatNumber(week.outgoing)} unit minggu ini`} />
                 <StatCard label="Stok menipis" count={stats.low_stock} icon={<AlertTriangle size={22} />} iconColor="warning" hint="di bawah batas minimum" />
                 <StatCard label="Stok habis" count={stats.out_of_stock} icon={<PackageX size={22} />} iconColor="danger" hint="tidak bisa dijual" />
-                <StatCard label="Nilai persediaan" count={stats.total_value} format={formatCurrency} icon={<Wallet size={22} />} iconColor="success" hint={`potensi jual ${formatCurrency(stats.retail_value)}`} />
+                <StatCard label="Nilai stok biasa" count={stats.total_value} format={formatCurrency} icon={<Wallet size={22} />} iconColor="success" hint={`Potensi jual stok biasa ${formatCurrency(stats.retail_value)}; varian terpisah`} />
             </Stagger>
 
             {(stats.low_stock > 0 || stats.out_of_stock > 0) && (

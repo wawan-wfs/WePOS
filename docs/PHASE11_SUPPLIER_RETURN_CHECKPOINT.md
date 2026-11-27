@@ -1,0 +1,7 @@
+# Supplier return pilot — development checkpoint
+Base: 0a744c906f333736dacfe82142d25f94c72d81b6, PR #4 draft. CI/CD deferred by user request.
+
+- Pure planner: 15 standalone PHP checks passed locally (one check covers 1,000 deterministic conservation/value cases), using local copies of PurchaseAmounts minor/decimal. Full source checkout blocked by DNS; no Laravel, Flutter, DB, device, UI or package result claimed. Feature flag default false.
+- Physical returns are limited to immutable partial receipt batches, scoped store, distinct request/approval actors, original default warehouse (if tracked), and available stock. The return value is reference only. Supplier payable, cash, tax, credit note and historical COGS are not posted. Approval records operator confirmation of dispatch, not independently verified shipment.
+- Existing mobile operation ledger handles replay. Pending proposals do not reserve stock; stale proposal approval fails. Pending proposals may remain until a rejection/cancellation workflow is implemented. API preview requires known receipt batch id. No mobile or web form, independent approver permission, or authorized settlement yet.
+- Required before activation: full integration tests, exact target DB concurrency, restore/backup and legacy purchase receipt policy, role separation, pending cancellation and discovery UI, warehouse routing, external reconciliation, and remaining master prompt. No merges, no automatic deployment.

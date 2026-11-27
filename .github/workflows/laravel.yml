@@ -78,6 +78,49 @@ jobs:
         php scripts/check-mobile-checkout-contract.php
         php scripts/check-checkout-resolution.php
         python3 scripts/check-checkout-sqlite-model.py
+        python3 scripts/test-audit-checkout-ledger.py
+        python3 scripts/test-checkout-response-loss.py
+        python3 -W error::ResourceWarning scripts/check-transaction-guards.py
+        php scripts/check-web-order-fingerprint.php
+        php scripts/check-workspace-csv.php
+        php scripts/check-expanded-checkout.php
+        php scripts/check-batch3-contracts.php
+        php scripts/check-batch4-contracts.php
+        php scripts/check-batch5-contracts.php
+        php scripts/check-integrated-contracts.php
+        php scripts/check-supplier-return-plan.php
+        php scripts/check-procurement-policy.php
+        php scripts/check-warehouse-sale-policy.php
+        php scripts/check-procurement-reference.php
+        php scripts/check-accounting-policy.php
+        php scripts/check-variant-modifier-policy.php
+        php scripts/check-warehouse-opening-policy.php
+        php scripts/check-inventory-cost-replay.php
+        php scripts/check-procurement-posting.php
+        php scripts/check-variant-option-policy.php
+        php scripts/check-finance-control-policy.php
+        php scripts/check-warehouse-variant-opening.php
+        php scripts/check-entity-ledger.php
+        php scripts/check-partial-invoice.php
+        php scripts/check-warehouse-reconcile.php
+        php scripts/check-partial-credit-allocation.php
+        php scripts/check-pos-credit.php
+        php scripts/check-credit-cash.php
+        php scripts/check-invoice-expense-credit.php
+        php scripts/check-ledger-reconciliation.php
+        php scripts/check-warehouse-historical-sales.php
+        php scripts/check-finance-fingerprint.php
+        php scripts/check-credit-tender.php
+        php scripts/check-ledger-period.php
+        php scripts/check-invoice-debit.php
+        php scripts/check-provider-payout.php
+        php scripts/check-warehouse-history-v2.php
+        php scripts/check-midtrans-status.php
+        php scripts/check-historical-tender.php
+        python3 -W error::ResourceWarning scripts/check-recovery-history-sql.py
+        python3 -W error::ResourceWarning scripts/check-warehouse-queries.py
+        python3 -W error::ResourceWarning scripts/test-verify-backup.py
+        python3 -W error::ResourceWarning scripts/check-unified-journal-model.py
 
     - name: Run PHPUnit suite against isolated SQLite
       run: php artisan test

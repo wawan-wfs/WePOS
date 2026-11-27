@@ -1,0 +1,8 @@
+# Phase 11 routed procurement checkpoint
+Baseline 3239b0f12322466e2af48ccb4fcd02c637217beb; existing draft PR #4. Development first, remote CI deferred.
+
+Implemented: optional single explicit destination per partial receipt batch (tracked products only); location ledger evidence; returns from the recorded original location, no sale-location override; separate approval permission (existing production roles must explicitly grant), rejection/cancellation without stock mutation; scoped evidence discovery/details; mobile forms use existing durable operation journal and confirmation; role management labels and owner-only privileged grants. Financial settlement remains absent.
+
+Local standalone evidence: 16 named PHP checks including 1,000 deterministic routing round trips. Exact helper and test blobs to verify. Full checkout blocked by DNS; Composer and Flutter unavailable. Laravel tests for routing and terminal decisions authored, not run. No runtime screenshots/APK/package. Existing earlier receipts retain default behavior; mixed tracked/untracked explicit batch is rejected. No automatic retries of physical actions.
+
+Remaining: authorized supplier financial credits, legacy full-receipt return policy, location-aware POS sales and refunds, historical opening and costing, accounting ledger, variant modifier policies, remaining independent web/mobile redesign, actual encrypted journal migration, printer, target DB concurrency and security acceptance. Do not activate pilots before final gates. No merge or deployment.
