@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {Head,Link,router} from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import {apiRequest} from '@/lib/api';
 import {Boxes,Truck,ClipboardCheck,Search,RefreshCw,ArrowLeft,ChevronRight} from 'lucide-react';
 
 type Kind='locations'|'inbound'|'stock'|'inbound-lines'|'ledger';
@@ -36,6 +37,9 @@ function display(key:string,value:Cell|undefined){
 }
 export default function WarehouseControl({modules,result,filters}:{modules:Kind[];result:Result;filters:Filters}){
  const [q,setQ]=useState(filters.q??'');
+ const [recon,setRecon]=useState<{product_id:number;tracking:boolean;verified:boolean;unlocated_ledger_count:number;movement_count?:number;linked_ledger_count?:number}|null>(null);
+ const [reconError,setReconError]=useState(''),[checking,setChecking]=useState(false);
+ async function verifyLocation(){if(checking||!filters.id)return;setChecking(true);setRecon(null);setReconError('');try{const r=await apiRequest<NonNullable<typeof recon>>('/warehouse-reconciliation/'+filters.id);if(!r.ok){setReconError(r.error??'Rantai lokasi belum cocok.');return;}setRecon(r.data);}finally{setChecking(false);}}
  useEffect(()=>setQ(filters.q??''),[result.module,filters.q]);
  const kind=result.module;
  const detail=kind==='inbound-lines'||kind==='ledger';
@@ -48,7 +52,7 @@ export default function WarehouseControl({modules,result,filters}:{modules:Kind[
   <main className="space-y-5">
    <section className="rounded-2xl border p-6" style={{borderColor:'var(--border-primary)',background:'var(--bg-secondary)'}}>
     <div className="flex items-start justify-between flex-wrap gap-3">
-     <div><p className="text-xs uppercase tracking-widest text-muted">WePOS · Inventory assurance</p>
+     <div><p className="text-xs uppercase tracking-widest text-muted">WePOS by WFS Project · Inventory assurance</p>
       <h2 className="text-2xl font-bold mt-2">Pusat kendali warehouse</h2>
       <p className="text-sm text-muted mt-2">Periksa lokasi, rencana penerimaan, dan bukti stok sebelum melakukan tindakan.</p></div>
      <span className="text-sm font-semibold inline-flex gap-2 items-center"><ClipboardCheck size={18}/>Hanya baca</span>
@@ -61,6 +65,7 @@ export default function WarehouseControl({modules,result,filters}:{modules:Kind[
       className={'btn '+(kind===m||(detail&&back===m)?'btn-primary':'btn-secondary')}
       onClick={()=>visit({module:m,page:1})}>{m==='locations'?<Boxes size={16}/>:m==='inbound'?<Truck size={16}/>:<ClipboardCheck size={16}/>} {names[m]}</button>)}
    </nav>
+   {kind==='ledger'&&<section className="border rounded-2xl p-5 space-y-3"><div className="flex justify-between gap-3 flex-wrap"><h3 className="font-semibold">Rekonsiliasi lokasi aktual</h3><button type="button" className="btn btn-secondary" disabled={checking} onClick={verifyLocation}>Verifikasi rantai</button></div><p className="text-sm text-muted">Hanya membaca mutasi lokasi, revisi dan saldo. Histori sebelum pembukaan tidak diberi lokasi otomatis.</p>{reconError&&<p role="alert">{reconError}</p>}{recon&&recon.product_id===filters.id&&<p role="status">{recon.verified?'Rantai lokasi konsisten':'Belum dilacak per lokasi'} · {recon.linked_ledger_count??0} ledger terkait · {recon.unlocated_ledger_count} ledger belum memiliki lokasi.</p>}</section>}
    <section className="rounded-2xl border p-5" style={{borderColor:'var(--border-primary)'}}>
     <div className="flex items-center justify-between gap-3 flex-wrap">
      <div><h3 className="text-lg font-semibold">{names[kind]}{detail?' #'+filters.id:''}</h3>
