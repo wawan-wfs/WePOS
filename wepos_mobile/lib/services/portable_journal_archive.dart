@@ -7,12 +7,14 @@ import 'checkout_outbox.dart';
 import 'financial_journal_db.dart';
 import 'journal_codec.dart';
 import 'portable_journal.dart';
+import 'chunked_journal_envelope.dart';
 
 /// Complete scoped snapshot within explicit bounds. No truncation, no deletion, no send.
 class PortableJournalArchive {
   static const _channel=MethodChannel('wepos/financial-journal');
   static const prefix='WA1:';
   static const maxRecords=100;
+  static const maxLargeRecords=1000;
   static const maxPlainBytes=240000;
   static const _scope='origin=? AND store_id=? AND user_id=?';
   static bool _validSession(CheckoutScope scope,ApiService api,int session)=>
@@ -39,10 +41,10 @@ class PortableJournalArchive {
     if(row['state']=='confirmed'&&!PortableJournal.receiptMatches(table,scope,row,jsonDecode(row['receipt'] as String) as Map))
       throw const FormatException('Invalid archive receipt');
   }
-  static List<Map<String,dynamic>> validateArchive(Map data,CheckoutScope scope){
+  static List<Map<String,dynamic>> validateArchive(Map data,CheckoutScope scope,{int limit=maxRecords}){
     if(data['version']!=1||data['origin']!=scope.origin.toString()||data['store_id']!=scope.storeId||data['user_id']!=scope.userId||
       data['records'] is! List||data['count'] is! int||data['count']!=(data['records'] as List).length||
-      data['count']<1||data['count']>maxRecords)throw const FormatException('Invalid archive scope or count');
+      data['count']<1||data['count']>limit)throw const FormatException('Invalid archive scope or count');
     final result=<Map<String,dynamic>>[];final seen=<String>{};var pending=0;
     for(final item in data['records'] as List){
       if(item is! Map||item['table'] is! String||item['row'] is! Map)throw const FormatException('Invalid archive record');
@@ -54,13 +56,14 @@ class PortableJournalArchive {
     }
     return result;
   }
-  static Future<Map<String,String>> exportAll(CheckoutScope scope)async{
+  static Future<Map<String,String>> exportAll(CheckoutScope scope,{bool large=false})async{
+    final limit=large?maxLargeRecords:maxRecords;
     final db=await FinancialJournalDb.instance.database;
     final records=await db.transaction((tx)async{
       final result=<Map<String,dynamic>>[];
       for(final table in FinancialJournalDb.tables){
-        final rows=await tx.query(table,where:_scope,whereArgs:scope.args,orderBy:'request_key',limit:maxRecords+1);
-        if(result.length+rows.length>maxRecords)throw StateError('Archive record limit exceeded; nothing exported');
+        final rows=await tx.query(table,where:_scope,whereArgs:scope.args,orderBy:'request_key',limit:limit+1);
+        if(result.length+rows.length>limit)throw StateError('Archive record limit exceeded; nothing exported');
         for(final raw in rows){
           final row=await JournalCodec.openRow(table,raw);validateRecord(table,row,scope);
           result.add({'table':table,'row':row});
@@ -69,33 +72,36 @@ class PortableJournalArchive {
       return result;
     });
     final manifest={'version':1,'origin':scope.origin.toString(),'store_id':scope.storeId,'user_id':scope.userId,'count':records.length,'records':records};
-    validateArchive(manifest,scope);
+    validateArchive(manifest,scope,limit:limit);
     final bytes=Uint8List.fromList(utf8.encode(jsonEncode(manifest)));
-    if(bytes.length>maxPlainBytes){bytes.fillRange(0,bytes.length,0);throw StateError('Archive size exceeded; nothing exported');}
+    if(bytes.length>(large?ChunkedJournalEnvelope.maxBytes:maxPlainBytes)){bytes.fillRange(0,bytes.length,0);throw StateError('Archive size exceeded; nothing exported');}
     final rng=Random.secure(),key=Uint8List.fromList(List.generate(32,(_)=>rng.nextInt(256)));
     try{
+      if(large)return {'bundle':await ChunkedJournalEnvelope.seal(bytes,key),'key':base64UrlEncode(key)};
       final cipher=await _channel.invokeMethod<Uint8List>('portableSeal',{'key':key,'data':bytes});
       if(cipher==null||cipher.length!=bytes.length+28)throw StateError('Archive seal failed');
       return {'bundle':prefix+base64UrlEncode(cipher),'key':base64UrlEncode(key)};
     }finally{bytes.fillRange(0,bytes.length,0);key.fillRange(0,key.length,0);}
   }
   static Future<Map<String,int>> restoreAll(CheckoutScope scope,ApiService api,int session,String bundle,String recoveryKey)async{
-    if(!bundle.startsWith(prefix)||bundle.length>350000||recoveryKey.length!=44||!_validSession(scope,api,session))
+    final large=bundle.startsWith(ChunkedJournalEnvelope.prefix);
+    if((!large&&!bundle.startsWith(prefix))||bundle.length>(large?ChunkedJournalEnvelope.maxBundleChars:350000)||recoveryKey.length!=44||!_validSession(scope,api,session))
       throw const FormatException('Invalid archive or session');
     final key=base64Url.decode(recoveryKey);
     if(key.length!=32)throw const FormatException('Invalid recovery key');
     Uint8List? plain;
     try{
-      plain=await _channel.invokeMethod<Uint8List>('portableOpen',{'key':key,'data':base64Url.decode(bundle.substring(prefix.length))});
-      if(plain==null||plain.length>maxPlainBytes)throw const FormatException('Archive open failed');
+      plain=large?await ChunkedJournalEnvelope.open(bundle,key):await _channel.invokeMethod<Uint8List>('portableOpen',{'key':key,'data':base64Url.decode(bundle.substring(prefix.length))});
+      if(plain==null||plain.length>(large?ChunkedJournalEnvelope.maxBytes:maxPlainBytes))throw const FormatException('Archive open failed');
       final data=jsonDecode(utf8.decode(plain));
       if(data is! Map)throw const FormatException('Invalid archive');
-      final records=validateArchive(data,scope);
+      final records=validateArchive(data,scope,limit:large?maxLargeRecords:maxRecords);
       final targets=<Map<String,dynamic>>[];
-      for(var i=0;i<records.length;i+=20){
+      final batchSize=large?100:20;
+      for(var i=0;i<records.length;i+=batchSize){
         if(!_validSession(scope,api,session))throw StateError('Session changed');
-        final batch=records.skip(i).take(20).toList();
-        final result=await api.checkoutRequest('POST','/journal/reconcile',origin:scope.origin,epoch:session,data:{'records':[
+        final batch=records.skip(i).take(batchSize).toList();
+        final result=await api.checkoutRequest('POST',large?'/journal/reconcile-archive':'/journal/reconcile',origin:scope.origin,epoch:session,data:{'records':[
           for(final r in batch){'table':r['table'],'request_key':r['row']['request_key']}
         ]});
         final response=result.data;

@@ -19,6 +19,7 @@ Route::prefix('v1')->name('mobile.')->group(function () {
 
     Route::middleware('auth:mobile')->group(function () {
         Route::get('warehouse-reconciliation/{id}',[\App\Http\Controllers\WarehouseReconciliationController::class,'report'])->whereNumber('id')->middleware('throttle:10,1');
+        Route::post('journal/reconcile-archive',[\App\Http\Controllers\Mobile\JournalRecoveryController::class,'reconcileArchive'])->middleware('throttle:10,1');
         Route::post('journal/reconcile',[\App\Http\Controllers\Mobile\JournalRecoveryController::class,'reconcile'])->middleware('throttle:10,1');
         Route::get('auth/user', [SessionController::class, 'show'])->name('user');
         Route::post('auth/logout', [SessionController::class, 'destroy'])->name('logout');
