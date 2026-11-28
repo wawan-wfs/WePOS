@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Mobile;
 use App\Models\CheckoutRequest;
 use App\Models\Customer;
 use App\Models\Order;
+use App\Models\RefundRequest;
 use App\Models\Shift;
 use App\Services\OrderException;
 use App\Services\OrderService;
@@ -117,6 +118,122 @@ class OrderController
         }
 
         return $this->complete($record, $order, 201, false);
+    }
+
+    /**
+     * Refund (void a paid order) exactly once, with the same idempotency rules as checkout.
+     */
+    public function refund(Request $request, int $order): JsonResponse
+    {
+        $user = $request->user();
+        $store = $user->store;
+
+        if (! $user->checkPermissionTo('refund_orders', 'web')) {
+            return $this->error('Akun ini tidak berwenang melakukan refund.', 403);
+        }
+
+        $key = $this->idempotencyKey($request);
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:255'],
+        ]);
+
+        $found = Order::where('store_id', $store->id)->find($order);
+        if (! $found) {
+            return $this->error('Order tidak ditemukan.', 404);
+        }
+
+        $hash = hash('sha256', json_encode([
+            'order' => $found->id,
+            'reason' => $data['reason'],
+        ], JSON_UNESCAPED_UNICODE));
+
+        $inserted = RefundRequest::insertOrIgnore([
+            'store_id' => $store->id,
+            'user_id' => $user->id,
+            'order_id' => $found->id,
+            'idempotency_key' => $key,
+            'payload_hash' => $hash,
+            'status' => RefundRequest::STATUS_PENDING,
+            'attempts' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $record = RefundRequest::where('store_id', $store->id)
+            ->where('user_id', $user->id)
+            ->where('idempotency_key', $key)
+            ->firstOrFail();
+
+        if ($inserted !== 1 && $record->payload_hash !== $hash && ! $record->isInFlight()) {
+            return $this->error(
+                'Kunci idempotensi sudah dipakai untuk refund berbeda. Gunakan kunci baru.',
+                409,
+                'idempotency_key_reused'
+            );
+        }
+
+        if ($record->isCompleted()) {
+            $body = $record->response;
+            $body['meta']['replayed'] = true;
+
+            return $this->json($body)->setStatusCode(200);
+        }
+
+        if ($inserted !== 1 && $record->isInFlight()) {
+            return $this->error(
+                'Refund dengan kunci ini sedang diproses. Tunggu sebentar lalu coba lagi.',
+                409,
+                'refund_in_progress'
+            );
+        }
+
+        $record->forceFill([
+            'payload_hash' => $hash,
+            'status' => RefundRequest::STATUS_PENDING,
+            'error_message' => null,
+            'http_status' => null,
+            'attempts' => $record->attempts + 1,
+            'updated_at' => now(),
+        ])->save();
+
+        try {
+            $refunded = DB::transaction(
+                fn () => $this->orders->refund($found, $user, $data['reason'])
+            );
+        } catch (OrderException $exception) {
+            return $this->failRefund($record, $exception->getMessage(), $exception->status);
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            return $this->failRefund($record, 'Refund gagal diproses. Coba lagi.', 500);
+        }
+
+        $refunded = $refunded->fresh(['items.modifiers', 'payments', 'customer']);
+        $body = [
+            'data' => $this->payload($refunded),
+            'meta' => ['replayed' => false],
+        ];
+
+        $record->forceFill([
+            'order_id' => $refunded->id,
+            'status' => RefundRequest::STATUS_COMPLETED,
+            'http_status' => 200,
+            'response' => $body,
+            'error_message' => null,
+        ])->save();
+
+        return $this->json($body)->setStatusCode(200);
+    }
+
+    private function failRefund(RefundRequest $record, string $message, int $status): JsonResponse
+    {
+        $record->forceFill([
+            'status' => RefundRequest::STATUS_FAILED,
+            'http_status' => $status,
+            'error_message' => $message,
+        ])->save();
+
+        return $this->error($message, $status);
     }
 
     public function show(Request $request, int $order): JsonResponse

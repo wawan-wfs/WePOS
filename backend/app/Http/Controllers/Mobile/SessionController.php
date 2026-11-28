@@ -63,6 +63,7 @@ class SessionController
             'email' => $user->email,
             'role' => $user->roles->first()?->name,
             'is_owner' => $user->hasRole('owner'),
+            'can_refund' => $user->checkPermissionTo('refund_orders', 'web'),
             'store_id' => $user->store_id,
             'store_name' => $user->store->name,
         ];

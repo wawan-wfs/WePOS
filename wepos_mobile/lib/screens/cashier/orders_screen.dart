@@ -1,8 +1,23 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 
+import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
 import '../../utils/money.dart';
+
+/// Deterministic key: retrying the same reason for the same order reuses the
+/// checkpoint on the server, so a lost response cannot refund twice.
+String refundKeyFor(int orderId, String reason) {
+  var hash = 0x811c9dc5;
+  for (final unit in utf8.encode(reason.trim())) {
+    hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
+  }
+  return 'm-refund-$orderId-${hash.toRadixString(16).padLeft(8, '0')}';
+}
 
 class OrdersScreen extends StatefulWidget {
   const OrdersScreen({super.key, required this.api});
@@ -47,6 +62,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
         );
         _lastPage = (data['meta']?['last_page'] as num?)?.toInt() ?? 1;
       });
+    } on DioException catch (exception) {
+      if (!mounted) return;
+      if (exception.response?.statusCode == 401) {
+        await context.read<AuthProvider>().expireSession();
+        return;
+      }
+      setState(() => _error = 'Riwayat order tidak dapat dimuat.');
     } catch (_) {
       if (mounted) {
         setState(() => _error = 'Riwayat order tidak dapat dimuat.');
@@ -62,9 +84,54 @@ class _OrdersScreenState extends State<OrdersScreen> {
     await _load();
   }
 
+  bool _canRefund(Map<String, dynamic> order, AuthProvider auth) {
+    if (!(auth.user?.canRefund ?? false)) return false;
+    if (order['payment_status'] != 'paid') return false;
+    if (order['status'] != 'completed') return false;
+    return order['order_type'] != 'refund';
+  }
+
+  Future<void> _openRefund(Map<String, dynamic> order) async {
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (_) => _RefundDialog(orderNumber: '${order['order_number'] ?? '-'}'),
+    );
+    if (reason == null || !mounted) return;
+
+    final orderId = (order['id'] as num).toInt();
+    final key = refundKeyFor(orderId, reason);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await widget.api.refundOrder(orderId, reason, key);
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text('Order ${order['order_number'] ?? orderId} direfund.')),
+      );
+      await _load(reset: true);
+    } on DioException catch (exception) {
+      if (!mounted) return;
+      final status = exception.response?.statusCode;
+      if (status == 401) {
+        await context.read<AuthProvider>().expireSession();
+        return;
+      }
+      final data = exception.response?.data;
+      final message = data is Map && data['message'] is String
+          ? data['message'] as String
+          : 'Refund gagal. Periksa koneksi lalu coba lagi.';
+      messenger.showSnackBar(SnackBar(content: Text(message)));
+    } catch (_) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Refund gagal. Coba lagi.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final auth = context.watch<AuthProvider>();
 
     return Scaffold(
       appBar: AppBar(
@@ -130,13 +197,89 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     ].join(' • '),
                     style: theme.textTheme.bodySmall,
                   ),
-                  trailing: Text(
-                    formatMoney((order['total'] as num?) ?? 0),
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        formatMoney((order['total'] as num?) ?? 0),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      if (_canRefund(order, auth))
+                        IconButton(
+                          tooltip: 'Refund order',
+                          onPressed: () => _openRefund(order),
+                          icon: const Icon(Icons.undo),
+                        ),
+                    ],
                   ),
                 );
               },
             ),
+    );
+  }
+}
+
+class _RefundDialog extends StatefulWidget {
+  const _RefundDialog({required this.orderNumber});
+
+  final String orderNumber;
+
+  @override
+  State<_RefundDialog> createState() => _RefundDialogState();
+}
+
+class _RefundDialogState extends State<_RefundDialog> {
+  final _controller = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final reason = _controller.text.trim();
+    if (reason.length < 3) {
+      setState(() => _error = 'Alasan minimal 3 karakter.');
+      return;
+    }
+    Navigator.of(context).pop(reason);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Refund ${widget.orderNumber}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Stok dan poin pelanggan akan dikembalikan. Tindakan ini tercatat.'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            maxLength: 255,
+            decoration: InputDecoration(
+              labelText: 'Alasan refund',
+              errorText: _error,
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Batal'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Kirim')),
+      ],
     );
   }
 }

@@ -13,6 +13,7 @@ Gunakan prefix `/api/v1`, HTTPS di luar pengembangan debug, dan `Accept: applica
 | `POST /orders/checkout` | Bearer + `access_pos`, kunci idempotensi | 201 order baru; 200 replay; lihat bagian checkout |
 | `GET /orders` | Bearer + `access_pos`, `status`, `per_page`, `page` | 200, riwayat order toko, terbaru dulu, maksimal 50 per halaman |
 | `GET /orders/{id}` | Bearer + `access_pos` | 200, struk order milik toko token; 404 untuk order toko lain |
+| `POST /orders/{id}/refund` | Bearer + izin `refund_orders`, kunci idempotensi | 200 order refund + order asal; 409/422 sesuai aturan; lihat bagian refund |
 | `GET /shift/current` | Bearer + `access_pos` | 200, `data.shift` shift milik akun atau `null` |
 
 Token berlaku 12 jam. Server hanya menyimpan hash token SHA-256. Token kedaluwarsa, akun nonaktif, toko nonaktif, dan token akun yang telah pindah toko ditolak. Toko ditentukan dari identitas dan token, bukan `store_id` dari klien. Harga produk dikirim sebagai string desimal, tanpa harga pokok. Respons endpoint mobile memakai `Cache-Control: no-store`.
@@ -79,4 +80,28 @@ Bila koneksi putus setelah commit, ulangi request yang sama dengan kunci yang sa
 - `422` menandakan input tidak valid, shift belum dibuka, stok kurang, atau pembayaran kurang.
 - `429` menandakan pembatasan login, 5 percobaan per IP dan email per menit dengan batas 30 percobaan total per IP per menit. Checkout dibatasi 120 request per menit per akun.
 
-Endpoint presensi, pelanggan, diskon, printer, refund/void, buka/tutup shift, dan laporan owner dari prototipe belum dirilis di mobile. Gunakan web untuk operasional tersebut.
+`GET /auth/user` menyertakan `can_refund` (bool) yang menunjukkan apakah akun ini boleh melakukan refund dari perangkat. Aplikasi menyembunyikan aksi refund bila nilainya `false`; server tetap menolak dengan `403` bila dipaksa.
+
+Endpoint presensi, pelanggan, diskon, printer, buka/tutup shift, dan laporan owner dari prototipe belum dirilis di mobile. Gunakan web untuk operasional tersebut.
+
+## Refund idempoten
+
+`POST /orders/{id}/refund` menerima `reason` (3–255 karakter) dan kunci idempotensi dengan format yang sama seperti checkout, dari body `idempotency_key` atau header `Idempotency-Key`.
+
+```json
+{
+  "idempotency_key": "m-refund-91-0c9f1a2b",
+  "reason": "Barang rusak, pelanggan minta uang kembali"
+}
+```
+
+- Order harus milik toko token dan sudah `paid`/`completed`; order toko lain `404`, order yang belum dibayar atau sudah direfund `422`.
+- Efek refund (stok kembali, poin pelanggan dikoreksi, pembayaran dan order asal ditandai) dijalankan server dalam satu transaksi. Server tidak menerima nominal refund dari klien.
+- Kunci dicatat per **toko + akun**; replay dengan alasan sama mengembalikan `200` dengan `meta.replayed: true` tanpa efek kedua.
+- Kunci sama dengan alasan berbeda: `409`, `code: idempotency_key_reused`.
+- Refund lain untuk order yang sama masih berjalan: `409`, `code: refund_in_progress`; tunggu lalu ulangi.
+- Tanpa izin `refund_orders`: `403`. Alasan tidak valid: `422`.
+- Batas: 60 request per menit per akun.
+- Klien memakai kunci deterministik dari ID order dan alasan (mis. `m-refund-<id>-<hash alasan>`), sehingga menekan ulang tombol setelah koneksi putus memakai checkpoint yang sama.
+
+Admin dapat memantau checkpoint macet dengan `php artisan wepos:monitor-checkpoints --minutes=5`, yang dijalankan penjadwal tiap lima menit dan membuat notifikasi `system` untuk checkout atau refund yang menggantung atau gagal berulang.

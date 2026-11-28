@@ -4,6 +4,7 @@ class User {
   final String email;
   final String? role;
   final bool isOwner;
+  final bool canRefund;
   final int storeId;
   final String? storeName;
 
@@ -13,6 +14,7 @@ class User {
     required this.email,
     this.role,
     this.isOwner = false,
+    this.canRefund = false,
     required this.storeId,
     this.storeName,
   });
@@ -24,6 +26,7 @@ class User {
       email: json['email'],
       role: json['role'],
       isOwner: json['is_owner'] ?? json['role'] == 'owner',
+      canRefund: json['can_refund'] == true,
       storeId: json['store_id'] ?? 1,
       storeName: json['store']?['name'] ?? json['store_name'],
     );
@@ -36,6 +39,7 @@ class User {
       'email': email,
       'role': role,
       'is_owner': isOwner,
+      'can_refund': canRefund,
       'store_id': storeId,
       'store_name': storeName,
     };

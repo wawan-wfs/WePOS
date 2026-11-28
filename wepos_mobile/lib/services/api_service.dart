@@ -129,6 +129,14 @@ class ApiService {
         if (status != null && status.isNotEmpty) 'status': status,
       });
 
+  Future<Response> refundOrder(int orderId, String reason, String idempotencyKey) =>
+      _request(
+        'POST',
+        '/orders/$orderId/refund',
+        data: {'reason': reason, 'idempotency_key': idempotencyKey},
+        headers: {'Idempotency-Key': idempotencyKey},
+      );
+
   Future<Map<String, dynamic>> login(String email, String password) async {
     final generation = _generation;
     final origin = _origin;

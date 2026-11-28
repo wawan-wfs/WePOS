@@ -24,6 +24,8 @@ Route::prefix('v1')->name('mobile.')->group(function () {
             Route::get('orders', [OrderController::class, 'index'])->name('orders.index');
             Route::get('orders/{order}', [OrderController::class, 'show'])
                 ->whereNumber('order')->name('orders.show');
+            Route::post('orders/{order}/refund', [OrderController::class, 'refund'])
+                ->whereNumber('order')->middleware('throttle:60,1')->name('orders.refund');
             Route::get('shift/current', [ShiftController::class, 'current'])->name('shift.current');
         });
     });

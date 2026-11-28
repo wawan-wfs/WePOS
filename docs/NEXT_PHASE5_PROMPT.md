@@ -4,6 +4,16 @@ Phase 4 selesai (2026-11-28): endpoint shift/riwayat, katalog varian & modifier,
 
 Yang **belum** ada: build APK/AAB bertanda tangan dan uji perangkat fisik, sinkronisasi latar belakang, refund/void mobile, buka/tutup shift dari mobile, pelanggan/diskon di UI mobile, printer, presensi, laporan owner, dan pemantauan checkpoint macet di server.
 
+## Progres
+
+Ditandai 2026-11-28:
+
+- [x] P1.1 Refund/void idempoten owner/manager: `POST /orders/{id}/refund` dengan tabel `refund_requests`, replay `meta.replayed`, `409` untuk kunci dipakai ulang atau refund lain berjalan, `403` tanpa `refund_orders`, `422` untuk alasan/order tidak valid. UI di riwayat order mobile (dialog alasan + kunci deterministik), tes `MobileRefundTest` dan `test/refund_ui_test.dart`.
+- [x] P2.1 Pemantauan checkpoint macet: `php artisan wepos:monitor-checkpoints --minutes=5`, dijadwalkan tiap lima menit, membuat notifikasi `system` (tanpa menghapus data). Tes `MonitorCheckpointsCommandTest`.
+- [ ] P0.1–P0.5 build bertanda tangan, uji perangkat, sinkronisasi latar, enkripsi lokal, bagikan struk — butuh Android SDK dan perangkat fisik.
+- [ ] P1.2–P1.5 buka/tutup shift, pelanggan/diskon, printer, presensi.
+- [ ] P2.2–P2.3 uji beban dan rekonsiliasi harian.
+
 ## P0 — Rilis dan ketahanan perangkat
 
 1. Build `flutter build apk --release` dan `flutter build appbundle --release` dengan `applicationId` produksi, `minSdk` sesuai plugin, dan signing key dari Vault. Simpan artefak dan checksum.

@@ -1,6 +1,6 @@
 # WePOS Mobile
 
-Kasir Flutter untuk akun toko dengan izin POS. Login, cek shift, katalog, keranjang, pembayaran, antrean checkout offline, dan riwayat order sudah aktif. Membuka/menutup shift, refund, pelanggan, diskon, presensi, printer, dan laporan owner tetap di web.
+Kasir Flutter untuk akun toko dengan izin POS. Login, cek shift, katalog, keranjang, pembayaran, antrean checkout offline, riwayat order, dan refund oleh owner/manager (dengan alasan wajib dan kunci idempoten) sudah aktif. Refund hanya muncul bila profil mengirim `can_refund: true` dan order berstatus `paid`/`completed`. Membuka/menutup shift, pelanggan, diskon, presensi, printer, dan laporan owner tetap di web.
 
 ## Alur kasir
 

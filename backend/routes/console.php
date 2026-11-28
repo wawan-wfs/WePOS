@@ -17,3 +17,6 @@ Schedule::command('wepos:backup')->dailyAt('02:00');
 
 Schedule::call(fn () => DB::table('mobile_tokens')->where('expires_at', '<=', now())->delete())
     ->name('prune-mobile-tokens')->daily();
+
+// Flags mobile checkout/refund checkpoints that stalled or keep failing; never deletes them
+Schedule::command('wepos:monitor-checkpoints')->everyFiveMinutes()->withoutOverlapping();
