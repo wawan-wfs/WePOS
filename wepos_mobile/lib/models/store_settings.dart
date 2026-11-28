@@ -8,6 +8,7 @@ class StoreSettings {
   final double taxRate;
   final double serviceCharge;
   final bool taxEnabled;
+  final bool taxInclusive;
   final bool serviceChargeEnabled;
   final bool autoPrintReceipt;
   final String orderPrefix;
@@ -24,6 +25,7 @@ class StoreSettings {
     this.taxRate = 0,
     this.serviceCharge = 0,
     this.taxEnabled = false,
+    this.taxInclusive = false,
     this.serviceChargeEnabled = false,
     this.autoPrintReceipt = true,
     this.orderPrefix = 'ORD',
@@ -45,6 +47,7 @@ class StoreSettings {
       taxRate: (json['tax_rate'] ?? 0).toDouble(),
       serviceCharge: (json['service_charge'] ?? 0).toDouble(),
       taxEnabled: settings['tax_enabled'] == true,
+      taxInclusive: settings['tax_inclusive'] == true,
       serviceChargeEnabled: settings['service_charge_enabled'] == true,
       autoPrintReceipt: settings['auto_print_receipt'] != false,
       orderPrefix: settings['order_prefix'] ?? 'ORD',

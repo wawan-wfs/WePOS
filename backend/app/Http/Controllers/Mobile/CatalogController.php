@@ -18,6 +18,9 @@ class CatalogController
         $store = $request->user()->store;
         $query = $store->products()->active()->with([
             'category' => fn ($category) => $category->where('store_id', $store->id)->active(),
+            'variants' => fn ($variants) => $variants->where('is_active', true),
+            'modifiers' => fn ($modifiers) => $modifiers->where('is_active', true),
+            'modifiers.options' => fn ($options) => $options->where('is_active', true)->orderBy('position'),
         ]);
 
         if (isset($input['category_id'])) {
@@ -40,6 +43,25 @@ class CatalogController
                 'track_stock' => $product->track_stock,
                 'has_modifiers' => $product->has_modifiers,
                 'has_variants' => $product->has_variants,
+                'variants' => $product->variants->map(fn ($variant) => [
+                    'id' => $variant->id,
+                    'name' => $variant->name,
+                    'price' => (float) $variant->price,
+                    'stock' => (int) $variant->stock_quantity,
+                ])->values()->all(),
+                'modifiers' => $product->modifiers->map(fn ($modifier) => [
+                    'id' => $modifier->id,
+                    'name' => $modifier->name,
+                    'is_required' => $modifier->is_required,
+                    'min_selections' => (int) $modifier->min_selections,
+                    'max_selections' => (int) $modifier->max_selections,
+                    'options' => $modifier->options->map(fn ($option) => [
+                        'id' => $option->id,
+                        'name' => $option->name,
+                        'price' => (float) $option->price,
+                        'is_default' => $option->is_default,
+                    ])->values()->all(),
+                ])->values()->all(),
             ]),
             'meta' => [
                 'current_page' => $page->currentPage(),
@@ -78,6 +100,7 @@ class CatalogController
             'service_charge' => (float) ($settings['service_charge_percentage'] ?? $store->service_charge),
             'settings' => [
                 'tax_enabled' => (bool) $settings['tax_enabled'],
+                'tax_inclusive' => (bool) ($settings['tax_inclusive'] ?? false),
                 'service_charge_enabled' => (bool) $settings['service_charge_enabled'],
                 'auto_print_receipt' => (bool) $settings['auto_print_receipt'],
                 'order_prefix' => $settings['order_prefix'],

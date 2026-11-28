@@ -24,12 +24,14 @@ class SelectedModifier {
 
 class CartItem {
   final Product product;
+  final ProductVariant? variant;
   int quantity;
   String? notes;
   final List<SelectedModifier> modifiers;
 
   CartItem({
     required this.product,
+    this.variant,
     this.quantity = 1,
     this.notes,
     this.modifiers = const [],
@@ -37,14 +39,18 @@ class CartItem {
 
   double get modifiersTotal => modifiers.fold(0, (sum, m) => sum + m.price);
 
-  double get unitPrice => product.price + modifiersTotal;
+  double get unitPrice => (variant?.price ?? product.price) + modifiersTotal;
 
   double get subtotal => unitPrice * quantity;
+
+  String get displayName =>
+      variant == null ? product.name : '${product.name} (${variant!.name})';
 
   Map<String, dynamic> toJson() {
     return {
       'product_id': product.id,
-      'product_name': product.name,
+      'variant_id': variant?.id,
+      'product_name': displayName,
       'price': unitPrice,
       'quantity': quantity,
       'subtotal': subtotal,
@@ -53,10 +59,23 @@ class CartItem {
     };
   }
 
-  // Create a unique key based on product and modifiers
+  Map<String, dynamic> toCheckoutJson() {
+    return {
+      'product_id': product.id,
+      if (variant != null) 'variant_id': variant!.id,
+      'quantity': quantity,
+      if (notes != null && notes!.trim().isNotEmpty) 'notes': notes!.trim(),
+      if (modifiers.isNotEmpty)
+        'modifiers': modifiers
+            .map((m) => {'modifier_option_id': m.optionId})
+            .toList(),
+    };
+  }
+
+  // Create a unique key based on product, variant and modifiers
   String get uniqueKey {
     final modifierIds = modifiers.map((m) => m.optionId).toList()..sort();
-    return '${product.id}_${modifierIds.join('_')}';
+    return '${product.id}_${variant?.id ?? 0}_${modifierIds.join('_')}';
   }
 }
 

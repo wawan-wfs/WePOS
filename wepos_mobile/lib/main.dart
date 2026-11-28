@@ -7,7 +7,7 @@ import 'services/api_service.dart';
 import 'providers/auth_provider.dart';
 import 'providers/theme_provider.dart';
 import 'screens/auth/login_screen.dart';
-import 'screens/catalog/catalog_screen.dart';
+import 'screens/cashier/cashier_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -69,7 +69,7 @@ class _AuthWrapperState extends State<_AuthWrapper> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     return context.watch<AuthProvider>().isAuthenticated
-        ? CatalogScreen(api: widget.api)
+        ? CashierScreen(api: widget.api)
         : const LoginScreen();
   }
 }

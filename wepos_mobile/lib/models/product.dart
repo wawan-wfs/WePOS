@@ -9,7 +9,9 @@ class Product {
   final int stock;
   final bool trackStock;
   final bool hasModifiers;
+  final bool hasVariants;
   final List<Modifier> modifiers;
+  final List<ProductVariant> variants;
 
   Product({
     required this.id,
@@ -22,7 +24,9 @@ class Product {
     this.stock = 0,
     this.trackStock = false,
     this.hasModifiers = false,
+    this.hasVariants = false,
     this.modifiers = const [],
+    this.variants = const [],
   });
 
   factory Product.fromJson(Map<String, dynamic> json) {
@@ -58,7 +62,13 @@ class Product {
       stock: parseInt(json['stock']),
       trackStock: json['track_stock'] == true,
       hasModifiers: json['has_modifiers'] == true,
+      hasVariants: json['has_variants'] == true,
       modifiers: parseModifiers(json['modifiers']),
+      variants: json['variants'] is List
+          ? (json['variants'] as List)
+                .map((v) => ProductVariant.fromJson(v))
+                .toList()
+          : const [],
     );
   }
 
@@ -73,6 +83,35 @@ class Product {
     'track_stock': trackStock,
     'has_modifiers': hasModifiers,
   };
+}
+
+class ProductVariant {
+  final int id;
+  final String name;
+  final double price;
+  final int stock;
+
+  ProductVariant({
+    required this.id,
+    required this.name,
+    required this.price,
+    this.stock = 0,
+  });
+
+  factory ProductVariant.fromJson(Map<String, dynamic> json) {
+    double parsePrice(dynamic value) {
+      if (value is num) return value.toDouble();
+      if (value is String) return double.tryParse(value) ?? 0.0;
+      return 0.0;
+    }
+
+    return ProductVariant(
+      id: json['id'] is String ? int.parse(json['id']) : (json['id'] ?? 0),
+      name: json['name'] ?? '',
+      price: parsePrice(json['price']),
+      stock: json['stock'] is num ? (json['stock'] as num).toInt() : 0,
+    );
+  }
 }
 
 class Category {

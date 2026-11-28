@@ -76,6 +76,7 @@ class ApiService {
     Map<String, dynamic>? data,
     Map<String, dynamic>? queryParams,
     bool authenticate = true,
+    Map<String, String>? headers,
   }) async {
     final origin = _origin;
     if (origin == null) throw StateError('Alamat server belum diatur.');
@@ -93,6 +94,7 @@ class ApiService {
         followRedirects: false,
         headers: {
           'Accept': 'application/json',
+          ...?headers,
           if (authenticate && token != null) 'Authorization': 'Bearer $token',
         },
       ),
@@ -109,6 +111,23 @@ class ApiService {
       _request('PUT', path, data: data);
 
   Future<Response> delete(String path) => _request('DELETE', path);
+
+  Future<Response> submitCheckout(Map<String, dynamic> payload, String idempotencyKey) =>
+      _request(
+        'POST',
+        '/orders/checkout',
+        data: {...payload, 'idempotency_key': idempotencyKey},
+        headers: {'Idempotency-Key': idempotencyKey},
+      );
+
+  Future<Response> getOrderById(int id) => get('/orders/$id');
+
+  Future<Response> getOrderHistory({int page = 1, String? status, int perPage = 20}) =>
+      get('/orders', queryParams: {
+        'page': page,
+        'per_page': perPage,
+        if (status != null && status.isNotEmpty) 'status': status,
+      });
 
   Future<Map<String, dynamic>> login(String email, String password) async {
     final generation = _generation;

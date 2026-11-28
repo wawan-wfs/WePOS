@@ -1,6 +1,6 @@
 # WePOS
 
-**Kasir web untuk restoran, kafe, dan retail.** Gunakan backend Laravel dan antarmuka React/Inertia untuk penjualan, shift, stok, dan laporan. WePOS Mobile Flutter terhubung untuk login dan **katalog baca-saja**.
+**Kasir web untuk restoran, kafe, dan retail.** Gunakan backend Laravel dan antarmuka React/Inertia untuk penjualan, shift, stok, dan laporan. WePOS Mobile Flutter menyediakan **kasir mobile**: login, cek shift, katalog varian/tambahan, checkout idempoten, antrean offline, dan riwayat order.
 
 | Komponen | Lokasi |
 | --- | --- |
@@ -8,7 +8,7 @@
 | Android dan iOS | [`wepos_mobile/`](wepos_mobile/) |
 | Kontrak API | [`docs/MOBILE_API_V1.md`](docs/MOBILE_API_V1.md) |
 | Catatan pemulihan | [`docs/RECOVERY_PHASE1_PHASE2.md`](docs/RECOVERY_PHASE1_PHASE2.md) |
-| Pekerjaan berikutnya | [`docs/NEXT_PHASE3_PROMPT.md`](docs/NEXT_PHASE3_PROMPT.md) |
+| Pekerjaan berikutnya | [`docs/NEXT_PHASE5_PROMPT.md`](docs/NEXT_PHASE5_PROMPT.md) |
 
 ## Jalankan web secara lokal
 
@@ -34,4 +34,4 @@ Buka [localhost:8000](http://localhost:8000). Pada PowerShell, gunakan `Copy-Ite
 
 Workflow GitHub tidak berjalan saat push atau pembukaan PR. Di [Actions](https://github.com/wawan-wfs/WePOS/actions), pilih workflow, pilih branch yang akan diverifikasi, lalu **Run workflow**. Backend menjalankan build serta tes Laravel, sedangkan mobile memeriksa Flutter terhadap Laravel yang berjalan. Centang `build_package` untuk arsip backend atau `verify_android` untuk APK debug dan smoke test Android 35. Tidak ada deployment otomatis.
 
-Untuk mobile, lihat [panduan Flutter](wepos_mobile/README.md). Checkout, shift, presensi, printer, dan sinkronisasi offline belum tersedia di navigasi mobile. Gunakan kasir web untuk transaksi.
+Untuk mobile, lihat [panduan Flutter](wepos_mobile/README.md). Kasir mobile mendukung transaksi dengan shift yang dibuka dari web. Membuka/menutup shift, refund, pelanggan, diskon, presensi, printer, dan laporan owner tetap di web.
