@@ -212,6 +212,29 @@ void main() {
     expect((await outbox.entries()).single.status, OutboxStatus.confirmed);
   });
 
+  test('sync prunes confirmed receipts older than the retention window', () async {
+    final store = MemoryOutboxStore();
+    final outbox = buildOutbox(
+      store,
+      (_) async => const SendOutcome.response(201, {
+        'data': {'id': 1, 'order_number': 'TRX-1', 'total': 25000},
+      }),
+    );
+    await outbox.enqueue(payload: paymentMap(), origin: '1:7');
+    await outbox.sync(currentOrigin: '1:7');
+    expect((await outbox.entries()).single.isConfirmed, isTrue);
+
+    // A second sync much later prunes the confirmed receipt locally.
+    final later = CheckoutOutbox(
+      store: store,
+      sender: (_) async => const SendOutcome.response(201, null),
+      clock: () => now.add(const Duration(hours: 25)),
+    );
+    await later.sync(currentOrigin: '1:7');
+
+    expect(await later.entries(), isEmpty);
+  });
+
   test('discard removes only that entry', () async {
     final store = MemoryOutboxStore();
     final outbox = buildOutbox(

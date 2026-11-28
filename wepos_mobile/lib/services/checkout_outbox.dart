@@ -172,6 +172,7 @@ class CheckoutOutbox {
     DateTime Function()? clock,
     String Function()? keyFactory,
     this.maxAttempts = 10,
+    this.confirmedRetention = const Duration(hours: 24),
   }) : _clock = clock ?? DateTime.now,
        _keyFactory = keyFactory ?? _randomKey;
 
@@ -180,6 +181,11 @@ class CheckoutOutbox {
   final DateTime Function() _clock;
   final String Function() _keyFactory;
   final int maxAttempts;
+
+  /// Confirmed receipts older than this are dropped from the device on sync;
+  /// the server keeps the authoritative record.
+  final Duration confirmedRetention;
+
   bool _syncing = false;
 
   bool get isSyncing => _syncing;
@@ -237,7 +243,17 @@ class CheckoutOutbox {
     }
     _syncing = true;
     try {
-      final list = await entries();
+      var list = await entries();
+      final cutoff = _clock().subtract(confirmedRetention);
+      final kept = list.length;
+      list = list
+          .where(
+            (entry) =>
+                !(entry.isConfirmed && entry.updatedAt.isBefore(cutoff)),
+          )
+          .toList();
+      if (list.length != kept) await _save(list);
+
       var sent = 0;
       var authRequired = false;
       var offline = false;

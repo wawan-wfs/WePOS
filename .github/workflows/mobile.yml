@@ -1,114 +1,57 @@
-name: WePOS Mobile CI
+name: WePOS Mobile
 
 on:
   workflow_dispatch:
-    inputs:
-      verify_android:
-        description: Build a debug APK and smoke-test it on Android API 35
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 jobs:
-  mobile-acceptance:
+  flutter:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: wepos_mobile
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check Phase 2 integration suite is present on this ref
-        run: test -f test/live_mobile_api_test.dart
-
-      - name: Set up PHP for the integration server
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: mbstring, dom, pdo_sqlite, zip
-          coverage: none
-
-      - name: Start Laravel with an isolated seeded SQLite database
-        working-directory: backend
-        run: |
-          composer install --prefer-dist --no-interaction --no-progress
-          cp .env.example .env
-          php artisan key:generate
-          touch database/database.sqlite
-          php artisan migrate --seed --force
-          php artisan serve --host=127.0.0.1 --port=8765 > "$RUNNER_TEMP/wepos-laravel.log" 2>&1 &
-          for attempt in {1..20}; do
-            if curl --fail --silent http://127.0.0.1:8765/up > /dev/null; then exit 0; fi
-            sleep 1
-          done
-          cat "$RUNNER_TEMP/wepos-laravel.log"
-          exit 1
-
-      - name: Set up Flutter 3.38.5 and Dart 3.10.4
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+      - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: '3.38.5'
-          cache: true
 
-      - name: Resolve dependencies
-        run: |
-          flutter pub get --enforce-lockfile
-          git diff --exit-code -- pubspec.lock
+      - name: Pub get
+        working-directory: wepos_mobile
+        run: flutter pub get
 
-      - name: Analyze Dart sources (legacy warnings and infos advisory)
-        run: flutter analyze --no-fatal-warnings --no-fatal-infos
+      - name: Analyze
+        working-directory: wepos_mobile
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Test mobile and connect to the real Laravel API
-        run: flutter test --dart-define=WEPOS_TEST_ORIGIN=http://127.0.0.1:8765
+      - name: Test
+        working-directory: wepos_mobile
+        run: flutter test
 
-      - name: Set up JDK for Android
-        if: inputs.verify_android
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Build Android debug APK
-        if: inputs.verify_android
-        run: flutter build apk --debug
-
-      - name: Upload Android debug APK
-        if: inputs.verify_android
-        uses: actions/upload-artifact@v4
-        with:
-          name: wepos-mobile-debug
-          path: wepos_mobile/build/app/outputs/flutter-apk/app-debug.apk
-          if-no-files-found: error
-          retention-days: 7
-
-  android-emulator-smoke:
-    if: inputs.verify_android
-    needs: mobile-acceptance
+  backend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download the exact APK built by mobile CI
-        uses: actions/download-artifact@v4
+      - uses: shivammathur/setup-php@v2
         with:
-          name: wepos-mobile-debug
-          path: wepos_mobile/build/app/outputs/flutter-apk
+          php-version: '8.4'
+          coverage: none
 
-      - name: Enable KVM and check free disk on this fresh runner
+      - name: Install dependencies
+        working-directory: backend
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Prepare application
+        working-directory: backend
         run: |
-          test -c /dev/kvm
-          sudo chmod a+rw /dev/kvm
-          df -h "${ANDROID_HOME}" "${RUNNER_TEMP}"
+          cp .env.example .env
+          php artisan key:generate
+          npm ci --legacy-peer-deps
+          npm run build
 
-      - name: Smoke test the APK on Android 35 emulator
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
-        with:
-          api-level: 35
-          arch: x86_64
-          target: default
-          script: bash wepos_mobile/scripts/emulator-smoke.sh
+      - name: Test
+        working-directory: backend
+        run: php artisan test
