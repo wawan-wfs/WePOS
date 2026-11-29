@@ -34,7 +34,7 @@ dependencies:
   flutter_svg: ^2.0.10+1
   
   # Camera & Face Recognition
-  camera: ^0.11.0+1
+  camera: ^0.12.2
   google_mlkit_face_detection: ^0.12.0
   
   # Charts for reports
