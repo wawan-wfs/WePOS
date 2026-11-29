@@ -1,5 +1,6 @@
 /* Tailwind CSS v4 - must be first */
 @import "tailwindcss";
+@import "./self-order.css";
 
 /* WePOS Solo - Modern Design System */
 /* Premium Glassmorphism UI with Dark Mode */

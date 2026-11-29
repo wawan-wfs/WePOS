@@ -4,18 +4,29 @@
     "type": "module",
     "scripts": {
         "build": "vite build",
-        "dev": "vite"
+        "dev": "vite",
+        "lint": "eslint resources/js",
+        "format": "prettier --write \"resources/js/**/*.{ts,tsx,css}\"",
+        "typecheck": "tsc --noEmit"
     },
     "devDependencies": {
+        "@eslint/js": "^9.39.5",
         "@tailwindcss/vite": "^4.0.0",
+        "@types/qrcode": "^1.5.6",
         "@types/react": "^19.2.7",
         "@types/react-dom": "^19.2.3",
         "@vitejs/plugin-react": "^4.7.0",
         "axios": "^1.13.2",
         "concurrently": "^9.0.1",
+        "eslint": "^9.39.5",
+        "eslint-plugin-react-hooks": "^7.1.1",
+        "globals": "^17.14.0",
         "laravel-vite-plugin": "^2.0.0",
+        "prettier": "^3.10.1",
+        "qrcode": "^1.5.4",
         "tailwindcss": "^4.0.0",
         "typescript": "^5.9.3",
+        "typescript-eslint": "^8.74.0",
         "vite": "^7.0.0"
     },
     "dependencies": {

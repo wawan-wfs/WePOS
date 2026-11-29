@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import {
@@ -15,7 +15,8 @@ import {
     cn,
     useConfirm,
 } from '@/Components/ui';
-import { LayoutGrid, Users, Plus, MoreVertical, ShoppingCart, Eye, Sparkles, Clock, CalendarClock, BellRing, Trash2, CheckCircle2, Utensils } from 'lucide-react';
+import { LayoutGrid, Users, Plus, MoreVertical, ShoppingCart, Eye, Sparkles, Clock, CalendarClock, BellRing, Trash2, CheckCircle2, Utensils, QrCode, Printer } from 'lucide-react';
+import QRCode from 'qrcode';
 import { useNow } from '@/hooks/useMotion';
 import { formatCurrency, timeAgo } from '@/lib/format';
 
@@ -26,6 +27,7 @@ interface TableRow {
     zone: string;
     status: 'available' | 'occupied' | 'ready' | 'reserved' | 'cleaning';
     stored_status: string;
+    order_url: string | null;
     reservation: { name: string; time: string; party_size: number } | null;
 }
 
@@ -53,7 +55,7 @@ const statusMeta: Record<TableRow['status'], { label: string; tone: string; icon
     cleaning: { label: 'Dibersihkan', tone: 'neutral', icon: <Sparkles size={14} /> },
 };
 
-function TableCard({ table, orders, canManage, index }: { table: TableRow; orders: ActiveOrder[]; canManage: boolean; index: number }) {
+function TableCard({ table, orders, canManage, index, onShowQr }: { table: TableRow; orders: ActiveOrder[]; canManage: boolean; index: number; onShowQr: (table: TableRow) => void }) {
     const confirm = useConfirm();
     const meta = statusMeta[table.status];
     const order = orders[0];
@@ -68,6 +70,9 @@ function TableCard({ table, orders, canManage, index }: { table: TableRow; order
     };
 
     const menu = [
+        ...(table.order_url
+            ? [{ label: 'QR self-order', icon: <QrCode size={16} />, onClick: () => onShowQr(table) }]
+            : []),
         ...(table.status !== 'available' && orders.length === 0
             ? [{ label: 'Tandai tersedia', icon: <CheckCircle2 size={16} />, onClick: () => setStatus('available') }]
             : []),
@@ -143,7 +148,30 @@ function TableCard({ table, orders, canManage, index }: { table: TableRow; order
 export default function TablesIndex({ tables, activeOrders, canManage }: TablesProps) {
     const [zone, setZone] = useState('');
     const [addOpen, setAddOpen] = useState(false);
+    const [qrTable, setQrTable] = useState<TableRow | null>(null);
+    const [qrImage, setQrImage] = useState('');
     const now = useNow(60_000);
+
+    useEffect(() => {
+        if (!qrTable?.order_url) {
+            setQrImage('');
+            return;
+        }
+        // High error correction: the QR survives a greasy, scratched table sticker.
+        QRCode.toDataURL(qrTable.order_url, { width: 480, margin: 2, errorCorrectionLevel: 'H' })
+            .then(setQrImage)
+            .catch(() => setQrImage(''));
+    }, [qrTable?.order_url]);
+
+    const printQr = () => {
+        if (!qrTable || !qrImage) return;
+        const win = window.open('', '_blank', 'width=420,height=560');
+        if (!win) return;
+        win.document.write(`<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>QR ${qrTable.name}</title><style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;text-align:center}img{width:320px;height:320px}p{margin:6px 0 0;font-size:14px;color:#475569}</style></head><body><div><img src="${qrImage}" alt="QR ${qrTable.name}"><h2 style="margin:12px 0 0">${qrTable.name}</h2><p>Pindai untuk memesan</p></div></body></html>`);
+        win.document.close();
+        win.focus();
+        win.print();
+    };
 
     const zones = useMemo(() => [...new Set(tables.map((t) => t.zone))], [tables]);
     const visible = zone ? tables.filter((t) => t.zone === zone) : tables;
@@ -224,7 +252,7 @@ export default function TablesIndex({ tables, activeOrders, canManage }: TablesP
             ) : (
                 <div className="table-floor">
                     {visible.map((table, i) => (
-                        <TableCard key={table.id} table={table} orders={activeOrders[table.name] ?? []} canManage={canManage} index={i} />
+                        <TableCard key={table.id} table={table} orders={activeOrders[table.name] ?? []} canManage={canManage} index={i} onShowQr={setQrTable} />
                     ))}
                 </div>
             )}
@@ -268,6 +296,35 @@ export default function TablesIndex({ tables, activeOrders, canManage }: TablesP
                     </div>
                     <button type="submit" hidden />
                 </form>
+            </Modal>
+
+            <Modal
+                isOpen={!!qrTable}
+                onClose={() => setQrTable(null)}
+                title={qrTable ? `QR self-order — ${qrTable.name}` : 'QR self-order'}
+                size="sm"
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setQrTable(null)}>
+                            Tutup
+                        </Button>
+                        <Button onClick={printQr} disabled={!qrImage} leftIcon={<Printer size={16} />}>
+                            Cetak
+                        </Button>
+                    </>
+                }
+            >
+                <div className="table-qr">
+                    {qrImage ? <img src={qrImage} alt={`QR untuk ${qrTable?.name ?? 'meja'}`} width={240} height={240} /> : <div className="table-qr-loading">Menyiapkan QR…</div>}
+                    <p className="text-sm text-muted">Pelanggan memindai QR ini untuk memesan dari meja. Pesanan masuk ke kasir sebagai belum dibayar.</p>
+                    {qrTable?.order_url && (
+                        <code className="table-qr-url">
+                            <a href={qrTable.order_url} target="_blank" rel="noreferrer">
+                                {qrTable.order_url}
+                            </a>
+                        </code>
+                    )}
+                </div>
             </Modal>
         </AuthenticatedLayout>
     );

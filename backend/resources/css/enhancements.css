@@ -1380,6 +1380,12 @@ a.ops-tile:hover { transform: translateY(-2px); border-color: var(--border-secon
 .table-legend .is-reserved i { border-color: var(--color-info-500); background: color-mix(in srgb, var(--color-info-500) 20%, transparent); }
 .table-legend .is-cleaning i { border-color: var(--color-slate-400); background: color-mix(in srgb, var(--color-slate-400) 20%, transparent); }
 
+.table-qr { display: grid; justify-items: center; gap: 12px; text-align: center; }
+.table-qr img { display: block; border-radius: 12px; background: #fff; padding: 8px; }
+.table-qr-loading { display: grid; place-items: center; width: 240px; height: 240px; border-radius: 12px; background: var(--bg-tertiary); color: var(--text-muted); font-size: 13px; }
+.table-qr-url { display: block; max-width: 100%; padding: 8px 10px; font-size: 12px; border-radius: 8px; background: var(--bg-tertiary); overflow-wrap: anywhere; }
+.table-qr-url a { color: var(--color-primary-400); }
+
 /* ============================================
    Kitchen display (KDS)
    ============================================ */

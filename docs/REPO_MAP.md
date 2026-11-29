@@ -69,13 +69,14 @@ wepos_mobile/lib/
 
 ## 6. Alur uang (satu sumber kebenaran: `OrderService`)
 
-1. `price()` — harga selalu dari DB; diskon → service charge → pajak (dukung tax-inclusive), dibulatkan ke rupiah utuh.
+1. `price()` — harga selalu dari DB; diskon → tukar poin → service charge → pajak (dukung tax-inclusive), dibulatkan ke rupiah utuh.
 2. `assertStock()` — cek stok saat order dibuat, `lockForUpdate()` opsional.
-3. `create()` — insert order + item dalam `DB::transaction`.
+3. `create()` — insert order + item dalam `DB::transaction`; poin loyalitas dipotong di sini (`lockForUpdate`) agar tidak bisa dipakai dua kali.
 4. `pay()` — `Order::lockForUpdate()`, potong stok **saat lunas**, catat `Payment`, `StockLedger`, `ActivityLog`, notifikasi.
-5. `cancel()` / `refund()` — stok dikembalikan, jurnal stok tercatat.
+5. `cancel()` / `refund()` — stok dikembalikan, jurnal stok tercatat, poin yang terpakai dikembalikan (`loyalty_points_used`).
 
 Aturan ini dipakai web POS dan API mobile. Jangan menduplikasi logika harga di tempat lain.
+Loyalitas: 1 poin = `settings.loyalty_point_value` rupiah saat ditukar (0 = nonaktif), perolehan Rp `loyalty_idr_per_point` per poin.
 
 ## 7. Alur mobile offline
 
@@ -83,24 +84,32 @@ Aturan ini dipakai web POS dan API mobile. Jangan menduplikasi logika harga di t
 
 Endpoint: `POST /api/v1/auth/*`, `GET /api/v1/catalog`, `GET/POST /api/v1/shifts`, `GET/POST /api/v1/orders`, `POST /api/v1/orders/{id}/refund`.
 
+## 7b. Self-order QR per meja
+
+Tamu memindai QR meja → `GET /self-order/{token}` (publik, tanpa auth) → pesan → order `pending`/`unpaid` milik shift kasir yang terbuka, dibayar di kasir.
+- Token: `restaurant_tables.order_token` (40 karakter, unique, dibuat otomatis di migration + `creating` event).
+- Keamanan: tanpa user login, jadi scope `BelongsToStore` tidak aktif — setiap query di `SelfOrderController` memfilter `store_id` dari meja secara eksplisit; produk luar toko ditolak (422); token salah/meja nonaktif = 404; `throttle:self-order` 10/menit/IP.
+- Kasir: halaman Meja punya menu "QR self-order" per meja (tampilkan + cetak, error correction tinggi).
+- Lihat `tests/Feature/SelfOrderTest.php` untuk perilaku yang dijanjikan.
+
 ## 8. Test & verifikasi
 
 ```bash
 # backend (butuh composer install)
 cd backend && php artisan test          # 16 feature test, sqlite :memory:
-# web build / type check
-cd backend && npm run build
+# web build / type check / lint
+cd backend && npm run build && npm run typecheck && npm run lint
 # mobile
 cd wepos_mobile && flutter analyze && flutter test
 ```
 
-Status saat peta ini dibuat: `backend/vendor` belum ada dan `flutter` tidak ada di PATH mesin ini, jadi suite belum dijalankan di sini.
+Test memakai `withoutVite()` (lihat `tests/TestCase.php`), jadi tidak butuh `public/build/manifest.json`.
+PWA: `public/manifest.webmanifest`, `public/sw.js` (hanya cache aset build + `offline.html`; HTML ber-autentikasi tidak pernah di-cache), didaftarkan di `resources/js/bootstrap.js` hanya saat build produksi.
 
 ## 9. Hal yang perlu diketahui sebelum mengubah
 
-- Semua query bisnis wajib difilter `store_id`; tidak ada safety net global scope.
+- Semua model ber-`store_id` memakai trait `App\Models\Concerns\BelongsToStore`: scope global memfilter `store_id` dari user yang sedang login. Query di console/queue/seeder sengaja tidak terfilter (tanpa user). Tetap tulis filter eksplisit untuk query lintas-toko yang disengaja (`withoutGlobalScope('store')`).
 - `OrderService` adalah batas transaksi; jangan menulis order dari controller.
 - Idempotency mobile bergantung pada `checkout_requests` + unique key; jangan ubah payload key tanpa migrasi.
 - UI memakai token di `app.css`; jangan menambah hex/ukuran font lepas.
-- `backend/AUDIT_REPORT.md` sudah usang (masih menulis model "missing").
 - Ada file debug di root backend (`check_cashier_menu.php`, `check_roles.php`) dan log nyasar di `wepos_mobile/` (`anly.txt`, `analyze_output.txt`, `build_log.txt`, `verbose_log.txt`).

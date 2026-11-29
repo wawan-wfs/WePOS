@@ -37,6 +37,10 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
+        RateLimiter::for('self-order', function (Request $request): array {
+            return [Limit::perMinute(10)->by('self-order:'.$request->ip())];
+        });
+
         RateLimiter::for('mobile-login', function (Request $request): array {
             $input = $request->input('email');
             $email = is_string($input) ? mb_strtolower(trim(substr($input, 0, 254))) : '';

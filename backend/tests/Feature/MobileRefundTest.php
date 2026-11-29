@@ -122,7 +122,8 @@ class MobileRefundTest extends TestCase
         ])->assertNotFound();
 
         $this->assertSame(0, Refund::count());
-        $this->assertSame(1, Order::where('store_id', $this->store->id)->count());
+        // Scoped by the acting user, which is still the foreign one after the API call
+        $this->assertSame(1, Order::withoutGlobalScope('store')->where('store_id', $this->store->id)->count());
     }
 
     public function test_profile_exposes_refund_permission_per_role(): void

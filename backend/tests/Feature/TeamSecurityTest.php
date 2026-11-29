@@ -2,6 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\Customer;
+use App\Models\Order;
+use App\Models\Product;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
@@ -89,5 +92,47 @@ class TeamSecurityTest extends TestCase
         $this->actingAs($this->owner)->put("/roles/{$manager->id}", ['name' => 'manager', 'permissions' => ['view_dashboard', 'view_reports']])
             ->assertSessionDoesntHaveErrors();
         $this->assertTrue($manager->fresh()->hasPermissionTo('view_reports'));
+    }
+
+    public function test_another_stores_rows_are_invisible_even_when_a_query_forgets_to_filter(): void
+    {
+        $other = $this->store->replicate();
+        $other->name = 'Toko Sebelah';
+        $other->slug = 'toko-sebelah';
+        $other->save();
+
+        $product = $this->store->products()->first()->replicate();
+        $product->store_id = $other->id;
+        $product->name = 'Produk Rahasia Tetangga';
+        $product->sku = 'TETANGGA-1';
+        $product->save();
+
+        $customer = Customer::first()->replicate();
+        $customer->store_id = $other->id;
+        $customer->name = 'Pelanggan Tetangga';
+        $customer->save();
+
+        $this->actingAs($this->cashier);
+
+        // The global scope wins even when someone writes a query without a store filter.
+        $this->assertNull(Product::find($product->id));
+        $this->assertNull(Customer::find($customer->id));
+        $this->assertSame(0, Product::where('store_id', $other->id)->count());
+        $this->assertSame(0, Customer::where('store_id', $other->id)->count());
+
+        $this->get('/products')->assertOk()->assertDontSee('Produk Rahasia Tetangga');
+        $this->get('/customers')->assertOk()->assertDontSee('Pelanggan Tetangga');
+
+        $foreignOrder = Order::create([
+            'store_id' => $other->id,
+            'user_id' => $this->cashier->id,
+            'order_number' => 'OTH-0001',
+            'order_type' => 'takeaway',
+            'status' => 'pending',
+            'payment_status' => 'unpaid',
+            'subtotal' => 10000,
+            'total' => 10000,
+        ]);
+        $this->getJson("/pos/orders/{$foreignOrder->id}")->assertStatus(404);
     }
 }

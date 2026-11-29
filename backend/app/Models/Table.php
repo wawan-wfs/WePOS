@@ -2,13 +2,16 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToStore;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 class Table extends Model
 {
+    use BelongsToStore;
     use HasFactory;
 
     protected $table = 'restaurant_tables';
@@ -19,6 +22,7 @@ class Table extends Model
         'capacity',
         'zone',
         'status',
+        'order_token',
         'position_x',
         'position_y',
         'is_active',
@@ -27,6 +31,27 @@ class Table extends Model
     protected $casts = [
         'is_active' => 'boolean',
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $table) {
+            $table->order_token ??= Str::random(40);
+        });
+    }
+
+    public function getRouteKeyName(): string
+    {
+        // Staff routes use the id; the public self-order routes bind on the token.
+        return 'id';
+    }
+
+    /**
+     * Find a table by its public self-order token.
+     */
+    public static function findByToken(string $token): ?self
+    {
+        return static::withoutGlobalScope('store')->where('order_token', $token)->first();
+    }
 
     /**
      * Store relationship

@@ -1,0 +1,25 @@
+{
+    "name": "WePOS Solo",
+    "short_name": "WePOS",
+    "description": "Kasir, stok, dan laporan toko dalam satu aplikasi.",
+    "start_url": "/pos",
+    "scope": "/",
+    "display": "standalone",
+    "orientation": "any",
+    "background_color": "#0f172a",
+    "theme_color": "#6366f1",
+    "icons": [
+        {
+            "src": "/icons/app-icon.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "any"
+        },
+        {
+            "src": "/icons/app-icon-maskable.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "maskable"
+        }
+    ]
+}

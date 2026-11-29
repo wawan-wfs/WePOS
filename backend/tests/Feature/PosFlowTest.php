@@ -419,7 +419,9 @@ class PosFlowTest extends TestCase
 
         $this->actingAs($stranger)->getJson("/pos/orders/{$orderId}")->assertStatus(404);
         $this->actingAs($stranger)->postJson("/pos/orders/{$orderId}/cancel")->assertStatus(404);
-        $this->actingAs($stranger)->get("/orders/{$orderId}")->assertStatus(403);
+        // The global store scope hides the row during route-model binding, so it answers 404
+        // instead of 403: another store's order must not even reveal that it exists.
+        $this->actingAs($stranger)->get("/orders/{$orderId}")->assertStatus(404);
     }
 
     public function test_payments_total_matches_paid_revenue(): void
@@ -514,5 +516,27 @@ class PosFlowTest extends TestCase
 
         // points spent (100) come back and points earned (15) are reversed → 200
         $this->assertSame(200, $customer->fresh()->loyalty_points);
+    }
+
+    public function test_the_same_order_cannot_be_paid_twice(): void
+    {
+        $this->openShift($this->cashier);
+        $product = $this->product('Nasi Goreng Special');
+        $stockBefore = $product->stock_quantity;
+
+        $created = $this->createOrder($this->cashier, [$this->line($product)])->assertOk();
+        $orderId = $created->json('order.id');
+        $total = $created->json('order.total');
+
+        $this->payOrder($this->cashier, $orderId, [['payment_method' => 'cash', 'amount' => $total]])->assertOk();
+
+        // A double tap on "Bayar", a retried request or two cashiers racing must not charge twice.
+        $this->payOrder($this->cashier, $orderId, [['payment_method' => 'cash', 'amount' => $total]])
+            ->assertStatus(422)
+            ->assertJson(['success' => false]);
+
+        $this->assertSame(1, Payment::where('order_id', $orderId)->count());
+        $this->assertSame($stockBefore - 1, $product->fresh()->stock_quantity);
+        $this->assertEquals($total, Order::find($orderId)->paid_amount);
     }
 }

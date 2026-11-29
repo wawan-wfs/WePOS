@@ -127,7 +127,10 @@ class PagesSmokeTest extends TestCase
 
     public function test_sales_export_is_a_csv_and_neutralises_formulas(): void
     {
-        Customer::first()->update(['name' => '=HYPERLINK("http://evil")']);
+        // Point at the customer actually attached to the order: `first()` has no defined
+        // row order once the store scope adds a WHERE clause.
+        $order = Order::findOrFail($this->orderId);
+        Customer::findOrFail($order->customer_id)->update(['name' => '=HYPERLINK("http://evil")']);
 
         $res = $this->actingAs($this->owner)->get('/export/sales?period=month')->assertOk();
         $csv = $res->streamedContent();

@@ -55,7 +55,7 @@ export default function TaxSettings({ store, taxes = [] }: TaxSettingsProps) {
         else preset.post('/settings/tax', options);
     };
 
-    const useAsDefault = (t: Tax) =>
+    const applyAsDefault = (t: Tax) =>
         router.put(`/settings/tax/${t.id}`, { name: t.name, rate: t.rate, type: t.type, is_default: true, is_active: true }, { preserveScroll: true });
 
     const removePreset = async (t: Tax) => {
@@ -174,7 +174,7 @@ export default function TaxSettings({ store, taxes = [] }: TaxSettingsProps) {
                                             Dipakai
                                         </Badge>
                                     ) : (
-                                        <Button size="sm" variant="ghost" onClick={() => useAsDefault(t)} leftIcon={<CheckCircle2 size={14} />}>
+                                        <Button size="sm" variant="ghost" onClick={() => applyAsDefault(t)} leftIcon={<CheckCircle2 size={14} />}>
                                             Pakai
                                         </Button>
                                     )}

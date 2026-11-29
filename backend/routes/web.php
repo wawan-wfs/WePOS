@@ -18,6 +18,7 @@ use App\Http\Controllers\ModifierController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\POSController;
+use App\Http\Controllers\SelfOrderController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PurchaseOrderController;
 use App\Http\Controllers\ReceiptController;
@@ -44,6 +45,11 @@ Route::get('/', function () {
     }
     return \Inertia\Inertia::render('Welcome');
 });
+
+// Self-order: guests scan the QR on their table (no auth — see SelfOrderController)
+Route::get('/self-order/{token}', [SelfOrderController::class, 'show'])->name('self-order.show');
+Route::post('/self-order/{token}', [SelfOrderController::class, 'store'])
+    ->middleware('throttle:self-order')->name('self-order.store');
 
 // Guest routes (registration disabled)
 Route::middleware('guest')->group(function () {

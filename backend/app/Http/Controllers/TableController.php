@@ -69,6 +69,7 @@ class TableController extends Controller
                     'zone' => $t->zone ?: 'Indoor',
                     'status' => $status,
                     'stored_status' => $t->status,
+                    'order_url' => $t->order_token ? url('/self-order/'.$t->order_token) : null,
                     'x' => $t->position_x,
                     'y' => $t->position_y,
                     'reservation' => $upcoming->has($t->id) ? [

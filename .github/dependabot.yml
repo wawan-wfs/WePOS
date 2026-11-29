@@ -1,0 +1,27 @@
+version: 2
+updates:
+  - package-ecosystem: composer
+    directory: /backend
+    schedule:
+      interval: weekly
+    groups:
+      laravel:
+        patterns:
+          - 'laravel/*'
+          - 'symfony/*'
+  - package-ecosystem: npm
+    directory: /backend
+    schedule:
+      interval: weekly
+    groups:
+      frontend:
+        patterns:
+          - '*'
+  - package-ecosystem: pub
+    directory: /wepos_mobile
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
