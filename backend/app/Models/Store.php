@@ -53,6 +53,8 @@ class Store extends Model
             'auto_print_receipt' => true,
             // Rupiah spent per loyalty point (0 = loyalty earning disabled)
             'loyalty_idr_per_point' => 1000,
+            // Rupiah value of one point when the customer redeems it (0 = redemption disabled)
+            'loyalty_point_value' => 1,
         ];
     }
 

@@ -2,6 +2,15 @@ name: WePOS Mobile
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - 'wepos_mobile/**'
+      - '.github/workflows/mobile.yml'
+  pull_request:
+    paths:
+      - 'wepos_mobile/**'
+      - '.github/workflows/mobile.yml'
 
 permissions:
   contents: read

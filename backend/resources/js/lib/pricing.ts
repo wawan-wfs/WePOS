@@ -35,12 +35,20 @@ export interface StoreLike {
         tax_inclusive?: boolean;
         service_charge_enabled?: boolean;
         service_charge_percentage?: number | string;
+        loyalty_point_value?: number | string;
     } | null;
+}
+
+export interface LoyaltyLike {
+    points: number;
+    pointValue: number;
 }
 
 export interface Totals {
     subtotal: number;
     discountAmount: number;
+    loyaltyDiscount: number;
+    loyaltyPointsUsed: number;
     serviceCharge: number;
     tax: number;
     total: number;
@@ -77,13 +85,28 @@ export function computeVoucher(voucher: VoucherLike | null | undefined, subtotal
     return Math.round(Math.min(amount, subtotal));
 }
 
-export function computeTotals(lines: PricedLine[], voucher: VoucherLike | null | undefined, store: StoreLike | null | undefined): Totals {
+export function computeTotals(
+    lines: PricedLine[],
+    voucher: VoucherLike | null | undefined,
+    store: StoreLike | null | undefined,
+    loyalty?: LoyaltyLike | null,
+): Totals {
     const subtotal = Math.round(lines.reduce((sum, l) => sum + lineTotal(l), 0));
     const itemsCount = lines.reduce((sum, l) => sum + l.quantity, 0);
 
     const discountAmount = computeVoucher(voucher, subtotal);
     const voucherApplies = !!voucher && discountAmount > 0;
-    const afterDiscount = subtotal - discountAmount;
+    let afterDiscount = subtotal - discountAmount;
+
+    // Points buy money off, exactly like the server: only the points that cover the bill are spent.
+    let loyaltyPointsUsed = 0;
+    let loyaltyDiscount = 0;
+    const pointValue = num(loyalty?.pointValue ?? store?.settings?.loyalty_point_value);
+    if (loyalty && loyalty.points > 0 && pointValue > 0) {
+        loyaltyPointsUsed = Math.min(Math.trunc(loyalty.points), Math.ceil(afterDiscount / pointValue));
+        loyaltyDiscount = loyaltyPointsUsed * pointValue;
+        afterDiscount -= loyaltyDiscount;
+    }
 
     const settings = store?.settings ?? {};
     const taxEnabled = !!settings.tax_enabled;
@@ -99,6 +122,8 @@ export function computeTotals(lines: PricedLine[], voucher: VoucherLike | null |
     return {
         subtotal,
         discountAmount,
+        loyaltyDiscount,
+        loyaltyPointsUsed,
         serviceCharge,
         tax,
         total: Math.round(afterDiscount + (taxInclusive ? 0 : tax) + serviceCharge),

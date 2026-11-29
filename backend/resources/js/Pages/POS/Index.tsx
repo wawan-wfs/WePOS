@@ -86,6 +86,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
     const [orderType, setOrderType] = useState<OrderType>('dine_in');
     const [tableName, setTableName] = useState(presetTable);
     const [customer, setCustomer] = useState<PosCustomer | null>(null);
+    const [loyaltyPoints, setLoyaltyPoints] = useState(0);
     const [voucher, setVoucher] = useState<DiscountOption | null>(null);
     const [orderNotes, setOrderNotes] = useState('');
     const [customerList, setCustomerList] = useState<PosCustomer[]>(customers);
@@ -124,7 +125,17 @@ export default function POSIndex({ categories = [], products = [], customers = [
         if (voucher && !discounts.some((d) => d.id === voucher.id)) setVoucher(null);
     }, [discounts, voucher]);
 
-    const totals = useMemo(() => computeTotals(cart.lines, voucher, store), [cart.lines, voucher, store]);
+    const loyaltyPointValue = Number(store?.settings?.loyalty_point_value ?? 0);
+
+    // Points belong to the selected customer; switching customers must not carry them over
+    useEffect(() => {
+        setLoyaltyPoints(0);
+    }, [customer?.id]);
+
+    const totals = useMemo(
+        () => computeTotals(cart.lines, voucher, store, customer && loyaltyPoints > 0 ? { points: loyaltyPoints, pointValue: loyaltyPointValue } : null),
+        [cart.lines, voucher, store, customer, loyaltyPoints, loyaltyPointValue],
+    );
 
     /* ---------- catalogue ---------- */
     const counts = useMemo(() => {
@@ -242,6 +253,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
         setVoucher(null);
         setOrderNotes('');
         setCustomer(null);
+        setLoyaltyPoints(0);
         setTableName('');
         checkoutKey.current = uuid();
     }, [cart]);
@@ -265,6 +277,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
         order_type: orderType,
         table_number: orderType === 'dine_in' && tableName ? tableName : null,
         discount_id: voucher && totals.voucherApplies ? voucher.id : null,
+        loyalty_points: customer && totals.loyaltyPointsUsed > 0 ? totals.loyaltyPointsUsed : 0,
         notes: orderNotes.trim() || null,
         idempotency_key: checkoutKey.current,
     });
@@ -417,6 +430,9 @@ export default function POSIndex({ categories = [], products = [], customers = [
             }}
             customer={customer}
             onPickCustomer={() => setCustomerOpen(true)}
+            loyaltyPoints={loyaltyPoints}
+            onLoyaltyPoints={setLoyaltyPoints}
+            loyaltyPointValue={loyaltyPointValue}
             tableName={tableName}
             onPickTable={() => setTableOpen(true)}
             voucher={voucher}

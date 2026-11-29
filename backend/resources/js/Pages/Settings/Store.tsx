@@ -22,12 +22,14 @@ export default function StoreSettings({ store }: StoreSettingsProps) {
         kitchen_display_enabled: (settings.kitchen_display_enabled as boolean | undefined) ?? true,
         order_prefix: String(settings.order_prefix ?? 'ORD'),
         loyalty_idr_per_point: String(settings.loyalty_idr_per_point ?? 1000),
+        loyalty_point_value: String(settings.loyalty_point_value ?? 1),
     };
     const form = useForm(initial);
     const { data, setData, errors } = form;
 
     const save = () => form.put('/storesetting', { preserveScroll: true });
     const perPoint = Number(data.loyalty_idr_per_point) || 0;
+    const pointValue = Number(data.loyalty_point_value) || 0;
     const exampleSpend = 100000;
 
     return (
@@ -91,6 +93,18 @@ export default function StoreSettings({ store }: StoreSettingsProps) {
                     </div>
                     <p className="text-xs text-muted" style={{ marginTop: 8 }}>
                         Isi 0 untuk menonaktifkan perolehan poin. Tier: Silver ≥ 1.000 poin, Gold ≥ 5.000, Platinum ≥ 10.000.
+                    </p>
+
+                    <div style={{ height: 16 }} />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" style={{ alignItems: 'start' }}>
+                        <Input label="Nilai tukar 1 poin (Rp)" type="number" min={0} value={data.loyalty_point_value} onChange={(e) => setData('loyalty_point_value', e.target.value)} error={errors.loyalty_point_value} leftAddon={<span className="text-sm">Rp</span>} />
+                        <div className="settings-example">
+                            <small>Potongan saat pelanggan menukar poin</small>
+                            <strong>{pointValue > 0 ? `1.000 poin → potongan ${formatCurrency(1000 * pointValue)}` : 'Penukaran poin dinonaktifkan'}</strong>
+                        </div>
+                    </div>
+                    <p className="text-xs text-muted" style={{ marginTop: 8 }}>
+                        Poin ditukar saat checkout di kasir: hanya poin yang benar-benar menutup tagihan yang diambil, dan poin kembali utuh bila order dibatalkan atau direfund.
                     </p>
                 </CardBody>
             </Card>

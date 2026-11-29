@@ -51,6 +51,7 @@ class OrderController
             'customer_id' => ['nullable', 'integer', 'min:1'],
             'discount_id' => ['nullable', 'integer', 'min:1'],
             'discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'loyalty_points' => ['nullable', 'integer', 'min:0', 'max:1000000'],
             'notes' => ['nullable', 'string', 'max:500'],
             'payments' => ['required', 'array', 'min:1', 'max:5'],
             'payments.*.payment_method' => ['required', 'in:cash,card,transfer,qris,other'],
@@ -96,6 +97,7 @@ class OrderController
                     'customer_id' => $data['customer_id'] ?? null,
                     'discount_id' => $data['discount_id'] ?? null,
                     'discount_amount' => $data['discount_amount'] ?? 0,
+                    'loyalty_points' => $data['loyalty_points'] ?? 0,
                     'notes' => $data['notes'] ?? null,
                 ]);
 
@@ -475,6 +477,8 @@ class OrderController
             'notes' => $order->notes,
             'subtotal' => (float) $order->subtotal,
             'discount_amount' => (float) $order->discount_amount,
+            'loyalty_discount' => (float) $order->loyalty_discount,
+            'loyalty_points_used' => (int) $order->loyalty_points_used,
             'tax_amount' => (float) $order->tax_amount,
             'service_charge' => (float) $order->service_charge,
             'total' => (float) $order->total,

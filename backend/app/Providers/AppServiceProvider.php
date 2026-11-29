@@ -27,6 +27,16 @@ class AppServiceProvider extends ServiceProvider
     {
         Auth::viaRequest('mobile-bearer', fn (Request $request) => app(MobileTokens::class)->resolve($request));
 
+        RateLimiter::for('login', function (Request $request): array {
+            $input = $request->input('email');
+            $email = is_string($input) ? mb_strtolower(trim(substr($input, 0, 254))) : '';
+
+            return [
+                Limit::perMinute(30)->by('ip:'.$request->ip()),
+                Limit::perMinute(5)->by('attempt:'.hash('sha256', $request->ip().'|'.$email)),
+            ];
+        });
+
         RateLimiter::for('mobile-login', function (Request $request): array {
             $input = $request->input('email');
             $email = is_string($input) ? mb_strtolower(trim(substr($input, 0, 254))) : '';

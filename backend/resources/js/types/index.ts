@@ -63,6 +63,8 @@ export interface StoreSettings {
     kitchen_display_enabled?: boolean;
     /** Rupiah spent per loyalty point (0 disables earning) */
     loyalty_idr_per_point?: number;
+    /** Rupiah value of one point when redeemed at checkout (0 disables redemption) */
+    loyalty_point_value?: number;
     order_prefix?: string;
     show_logo?: boolean;
     auto_print_receipt?: boolean;

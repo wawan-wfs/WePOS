@@ -15,6 +15,9 @@ interface CartPanelProps {
     onOrderType: (t: OrderType) => void;
     customer: PosCustomer | null;
     onPickCustomer: () => void;
+    loyaltyPoints: number;
+    onLoyaltyPoints: (points: number) => void;
+    loyaltyPointValue: number;
     tableName: string;
     onPickTable: () => void;
     voucher: DiscountOption | null;
@@ -49,6 +52,9 @@ export const CartPanel: React.FC<CartPanelProps> = ({
     onOrderType,
     customer,
     onPickCustomer,
+    loyaltyPoints,
+    onLoyaltyPoints,
+    loyaltyPointValue,
     tableName,
     onPickTable,
     voucher,
@@ -119,6 +125,29 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                         </button>
                     )}
                 </div>
+
+                {customer && loyaltyPointValue > 0 && (customer.loyalty_points ?? 0) > 0 && (
+                    <div className="pos-loyalty">
+                        <label htmlFor="pos-loyalty-points">Tukar poin</label>
+                        <input
+                            id="pos-loyalty-points"
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            max={customer.loyalty_points}
+                            step={1}
+                            value={loyaltyPoints || ''}
+                            placeholder={`maks ${customer.loyalty_points}`}
+                            onChange={(e) => {
+                                const raw = Math.trunc(Number(e.target.value));
+                                onLoyaltyPoints(Number.isFinite(raw) ? Math.min(Math.max(raw, 0), customer.loyalty_points ?? 0) : 0);
+                            }}
+                        />
+                        <span className="pos-loyalty-value">
+                            {totals.loyaltyDiscount > 0 ? `−${formatCurrency(totals.loyaltyDiscount)}` : `1 poin = ${formatCurrency(loyaltyPointValue)}`}
+                        </span>
+                    </div>
+                )}
             </div>
 
             {/* Lines */}
@@ -278,6 +307,12 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                         <div className="pos-summary-row is-discount anim-fade-down">
                             <span>Diskon{voucher ? ` (${voucher.code})` : ''}</span>
                             <span>−{formatCurrency(totals.discountAmount)}</span>
+                        </div>
+                    )}
+                    {totals.loyaltyDiscount > 0 && (
+                        <div className="pos-summary-row is-discount anim-fade-down">
+                            <span>Tukar poin ({totals.loyaltyPointsUsed})</span>
+                            <span>−{formatCurrency(totals.loyaltyDiscount)}</span>
                         </div>
                     )}
                     {totals.serviceCharge > 0 && (

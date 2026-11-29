@@ -51,6 +51,7 @@ class SettingsController extends Controller
             'tax_enabled' => ['nullable', 'boolean'],
             'tax_inclusive' => ['nullable', 'boolean'],
             'loyalty_idr_per_point' => ['nullable', 'integer', 'min:0', 'max:100000000'],
+            'loyalty_point_value' => ['nullable', 'integer', 'min:0', 'max:1000000'],
             'order_prefix' => ['nullable', 'string', 'alpha_num', 'max:6'],
             'service_charge_percentage' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ]);
@@ -61,7 +62,7 @@ class SettingsController extends Controller
         // Separate settings from main store fields
         $settings = $store->settings ?? [];
 
-        foreach (['loyalty_idr_per_point', 'order_prefix'] as $key) {
+        foreach (['loyalty_idr_per_point', 'loyalty_point_value', 'order_prefix'] as $key) {
             if (array_key_exists($key, $validated) && $validated[$key] !== null) {
                 $settings[$key] = $validated[$key];
             }

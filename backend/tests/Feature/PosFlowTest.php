@@ -432,4 +432,87 @@ class PosFlowTest extends TestCase
         $this->assertEquals(35000, Order::revenue()->sum('total'));
         $this->assertInstanceOf(Discount::class, $this->voucher());
     }
+
+    public function test_redeemed_points_become_a_real_discount_on_the_bill(): void
+    {
+        $this->configureStore(['loyalty_point_value' => 100]); // 1 poin = Rp 100
+        $this->openShift($this->cashier);
+        $customer = Customer::where('store_id', $this->store->id)->first();
+        $customer->update(['loyalty_points' => 150]);
+
+        $res = $this->createOrder($this->cashier, [$this->line($this->product('Nasi Goreng Special'))], [
+            'customer_id' => $customer->id,
+            'loyalty_points' => 100,
+        ])->assertOk();
+
+        $this->assertEquals(25000, $res->json('order.subtotal'));
+        $this->assertEquals(10000, $res->json('order.loyalty_discount'));
+        $this->assertEquals(100, $res->json('order.loyalty_points_used'));
+        $this->assertEquals(15000, $res->json('order.total'));
+        $this->assertSame(50, $customer->fresh()->loyalty_points); // 150 − 100
+    }
+
+    public function test_only_the_points_needed_to_cover_the_bill_are_spent(): void
+    {
+        $this->configureStore(['loyalty_point_value' => 100]);
+        $this->openShift($this->cashier);
+        $customer = Customer::where('store_id', $this->store->id)->first();
+        $customer->update(['loyalty_points' => 500]);
+
+        $res = $this->createOrder($this->cashier, [$this->line($this->product('Nasi Goreng Special'))], [
+            'customer_id' => $customer->id,
+            'loyalty_points' => 500,
+        ])->assertOk();
+
+        // 25.000 bill / 100 per point = 250 points; the other 250 stay with the customer
+        $this->assertEquals(250, $res->json('order.loyalty_points_used'));
+        $this->assertEquals(25000, $res->json('order.loyalty_discount'));
+        $this->assertEquals(0, $res->json('order.total'));
+        $this->assertSame(250, $customer->fresh()->loyalty_points);
+    }
+
+    public function test_spending_more_points_than_the_customer_has_is_rejected(): void
+    {
+        $this->configureStore(['loyalty_point_value' => 100]);
+        $this->openShift($this->cashier);
+        $customer = Customer::where('store_id', $this->store->id)->first();
+        $customer->update(['loyalty_points' => 10]);
+
+        $this->createOrder($this->cashier, [$this->line($this->product('Nasi Goreng Special'))], [
+            'customer_id' => $customer->id,
+            'loyalty_points' => 50,
+        ])->assertStatus(422);
+
+        $this->assertSame(10, $customer->fresh()->loyalty_points);
+        $this->assertSame(0, Order::count());
+    }
+
+    public function test_points_come_back_when_the_order_is_cancelled_or_refunded(): void
+    {
+        $this->configureStore(['loyalty_point_value' => 100]);
+        $this->openShift($this->cashier);
+        $customer = Customer::where('store_id', $this->store->id)->first();
+        $customer->update(['loyalty_points' => 200]);
+
+        $cancelled = $this->createOrder($this->cashier, [$this->line($this->product('Nasi Goreng Special'))], [
+            'customer_id' => $customer->id,
+            'loyalty_points' => 100,
+        ])->assertOk()->json('order.id');
+        $this->assertSame(100, $customer->fresh()->loyalty_points);
+
+        $this->actingAs($this->manager)->postJson("/pos/orders/{$cancelled}/cancel")->assertOk();
+        $this->assertSame(200, $customer->fresh()->loyalty_points);
+
+        $refunded = $this->sale($this->cashier, [$this->line($this->product('Nasi Goreng Special'))], [
+            'customer_id' => $customer->id,
+            'loyalty_points' => 100,
+        ]);
+        // 15.000 paid → 15 points earned (1 per 1.000), so 200 − 100 + 15 = 115 before the refund
+        $this->assertSame(115, $customer->fresh()->loyalty_points);
+
+        $this->actingAs($this->manager)->postJson("/pos/orders/{$refunded}/refund", ['reason' => 'Salah input'])->assertOk();
+
+        // points spent (100) come back and points earned (15) are reversed → 200
+        $this->assertSame(200, $customer->fresh()->loyalty_points);
+    }
 }

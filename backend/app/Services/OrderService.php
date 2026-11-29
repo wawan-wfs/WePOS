@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Customer;
 use App\Models\Discount;
 use App\Models\ModifierOption;
 use App\Models\Notification;
@@ -32,9 +33,9 @@ class OrderService
      * Price a cart without persisting anything.
      *
      * @param  array<int, array<string, mixed>>  $items  [{product_id, variant_id?, quantity, discount_amount?, notes?, modifiers?:[{modifier_option_id}]}]
-     * @return array{lines: array<int, array<string, mixed>>, subtotal: float, discount_amount: float, tax_amount: float, service_charge: float, total: float, discount: ?Discount}
+     * @return array{lines: array<int, array<string, mixed>>, subtotal: float, discount_amount: float, loyalty_discount: float, loyalty_points_used: int, tax_amount: float, service_charge: float, total: float, discount: ?Discount}
      */
-    public function price(Store $store, array $items, ?int $discountId = null, float $manualDiscount = 0.0): array
+    public function price(Store $store, array $items, ?int $discountId = null, float $manualDiscount = 0.0, int $loyaltyPoints = 0, ?Customer $customer = null): array
     {
         if (empty($items)) {
             throw new OrderException('Keranjang masih kosong.');
@@ -142,9 +143,29 @@ class OrderService
             $discountAmount = round(min($manualDiscount, $subtotal));
         }
 
+        $settings = $store->settings;
         $afterDiscount = $subtotal - $discountAmount;
 
-        $settings = $store->settings;
+        // Loyalty points are worth real money: every point is `loyalty_point_value` rupiah off the bill.
+        // Only the points that actually buy something are consumed (never pay points for nothing).
+        $loyaltyDiscount = 0.0;
+        $loyaltyPointsUsed = 0;
+        if ($loyaltyPoints > 0) {
+            if (!$customer) {
+                throw new OrderException('Pilih pelanggan terlebih dahulu untuk menukar poin.');
+            }
+            $pointValue = (int) ($settings['loyalty_point_value'] ?? 1);
+            if ($pointValue <= 0) {
+                throw new OrderException('Penukaran poin tidak aktif untuk toko ini.');
+            }
+            if ($loyaltyPoints > (int) $customer->loyalty_points) {
+                throw new OrderException("Poin {$customer->name} tidak mencukupi (tersedia: {$customer->loyalty_points}).");
+            }
+            $loyaltyPointsUsed = min($loyaltyPoints, (int) ceil($afterDiscount / $pointValue));
+            $loyaltyDiscount = $loyaltyPointsUsed * $pointValue;
+            $afterDiscount -= $loyaltyDiscount;
+        }
+
         $serviceCharge = 0.0;
         if ($settings['service_charge_enabled'] ?? false) {
             $pct = (float) ($settings['service_charge_percentage'] ?? ($store->service_charge ?? 0));
@@ -165,6 +186,8 @@ class OrderService
             'lines' => $lines,
             'subtotal' => round($subtotal),
             'discount_amount' => $discountAmount,
+            'loyalty_discount' => (float) $loyaltyDiscount,
+            'loyalty_points_used' => $loyaltyPointsUsed,
             'tax_amount' => $tax,
             'service_charge' => $serviceCharge,
             'total' => round($afterDiscount + ($taxInclusive ? 0 : $tax) + $serviceCharge),
@@ -221,10 +244,20 @@ class OrderService
             $manual = (float) $data['discount_amount'];
         }
 
-        $priced = $this->price($store, $data['items'], $data['discount_id'] ?? null, $manual);
+        $priced = $this->price($store, $data['items'], $data['discount_id'] ?? null, $manual, (int) ($data['loyalty_points'] ?? 0), $this->customerForOrder($store, $data['customer_id'] ?? null));
         $this->assertStock($priced['lines']);
 
         return DB::transaction(function () use ($user, $store, $shift, $data, $priced) {
+            // Points are taken when the order is created so the same points can't be spent twice;
+            // cancel/refund gives the unearned ones back.
+            if ($priced['loyalty_points_used'] > 0) {
+                $customer = Customer::lockForUpdate()->find($data['customer_id']);
+                if (!$customer || (int) $customer->loyalty_points < $priced['loyalty_points_used']) {
+                    throw new OrderException('Poin pelanggan tidak mencukupi.');
+                }
+                $customer->decrement('loyalty_points', $priced['loyalty_points_used']);
+            }
+
             $order = Order::create([
                 'store_id' => $store->id,
                 'shift_id' => $shift->id,
@@ -238,6 +271,8 @@ class OrderService
                 'payment_status' => 'unpaid',
                 'subtotal' => $priced['subtotal'],
                 'discount_amount' => $priced['discount_amount'],
+                'loyalty_discount' => $priced['loyalty_discount'],
+                'loyalty_points_used' => $priced['loyalty_points_used'],
                 'tax_amount' => $priced['tax_amount'],
                 'service_charge' => $priced['service_charge'],
                 'total' => $priced['total'],
@@ -426,6 +461,8 @@ class OrderService
                 $order->discount->decrement('usage_count');
             }
 
+            $this->restoreLoyaltyPoints($order);
+
             $order->status = 'cancelled';
             $order->cancelled_at = now();
             $order->cancel_reason = $reason;
@@ -460,6 +497,8 @@ class OrderService
             if ($order->status === 'completed' && $order->customer) {
                 $order->customer->reversePurchase((float) $order->total, $order->store);
             }
+
+            $this->restoreLoyaltyPoints($order);
 
             Refund::create([
                 'order_id' => $order->id,
@@ -521,6 +560,38 @@ class OrderService
                 'action_url' => '/inventory',
             ]);
         }
+    }
+
+    /**
+     * The customer must belong to the store; only their own points can be spent.
+     */
+    protected function customerForOrder(Store $store, mixed $customerId): ?Customer
+    {
+        if (!$customerId) {
+            return null;
+        }
+
+        $customer = Customer::where('store_id', $store->id)->find($customerId);
+        if (!$customer) {
+            throw new OrderException('Pelanggan tidak ditemukan.');
+        }
+
+        return $customer;
+    }
+
+    /**
+     * Give back points spent on an order that is cancelled or refunded.
+     */
+    protected function restoreLoyaltyPoints(Order $order): void
+    {
+        $points = (int) $order->loyalty_points_used;
+        if ($points <= 0 || !$order->customer_id) {
+            return;
+        }
+
+        Customer::where('id', $order->customer_id)->increment('loyalty_points', $points);
+        $order->loyalty_points_used = 0;
+        $order->save();
     }
 
     protected function restoreStock(Order $order, User $user, string $label): void

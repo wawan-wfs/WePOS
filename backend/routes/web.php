@@ -48,7 +48,7 @@ Route::get('/', function () {
 // Guest routes (registration disabled)
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
-    Route::post('/login', [AuthenticatedSessionController::class, 'store']);
+    Route::post('/login', [AuthenticatedSessionController::class, 'store'])->middleware('throttle:login');
     // Registration disabled - managed internally
     // Route::get('/register', [RegisteredUserController::class, 'create'])->name('register');
     // Route::post('/register', [RegisteredUserController::class, 'store']);
@@ -58,7 +58,6 @@ Route::middleware('guest')->group(function () {
 Route::middleware('auth')->group(function () {
     // Logout
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
-    Route::get('/logout', [AuthenticatedSessionController::class, 'destroy']);
 
     // Dashboard - accessible by all authenticated users
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');

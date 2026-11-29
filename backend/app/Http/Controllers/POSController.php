@@ -114,6 +114,7 @@ class POSController extends Controller
             'table_number' => ['nullable', 'string', 'max:50'],
             'discount_amount' => ['nullable', 'numeric', 'min:0'],
             'discount_id' => ['nullable', 'exists:discounts,id'],
+            'loyalty_points' => ['nullable', 'integer', 'min:0', 'max:1000000'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'idempotency_key' => ['nullable', 'string', 'max:100'],
         ]);
