@@ -17,7 +17,7 @@ dependencies:
 
   # HTTP & API
   dio: ^5.7.0
-  connectivity_plus: ^6.0.5
+  connectivity_plus: ^7.3.2
 
   # Local Storage & Offline
   shared_preferences: ^2.3.2
