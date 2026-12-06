@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Avatar, Badge, Button, Card, CardBody, CardHeader, CardTitle, Input, Modal, PageHeader, Segmented, Sparkline, Stagger, StatCard, Table, Textarea } from '@/Components/ui';
+import { Avatar, Badge, Button, Card, CardBody, CardHeader, CardTitle, Input, Modal, PageHeader, Segmented, Stagger, StatCard, Table, Textarea } from '@/Components/ui';
 import { ProductImage } from '@/Components/ProductImage';
 import { ArrowDownCircle, ArrowLeft, ArrowUpCircle, Boxes, CircleDollarSign, Edit, Package, Percent, Scale, ShoppingBag, SlidersHorizontal, Star } from 'lucide-react';
 import { formatCurrency, formatDateTime, formatNumber, timeAgo } from '@/lib/format';
@@ -82,6 +82,7 @@ export default function ShowProduct({ product, stockMovements, sales }: ShowProd
             title={product.name}
             header={
                 <PageHeader
+                    breadcrumbs={[{ label: 'Produk', href: '/products' }, { label: product.name }]}
                     icon={<Package size={24} />}
                     title={product.name}
                     subtitle={`${product.category?.name ?? 'Tanpa kategori'} • SKU ${product.sku || '—'}`}
@@ -112,7 +113,7 @@ export default function ShowProduct({ product, stockMovements, sales }: ShowProd
                     <Stagger className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                         <StatCard label="Harga jual" count={price} format={formatCurrency} icon={<CircleDollarSign size={22} />} iconColor="primary" />
                         <StatCard label="Margin" value={margin !== null ? `${margin.toFixed(1)}%` : '—'} icon={<Percent size={22} />} iconColor={margin === null ? 'primary' : margin < 20 ? 'danger' : margin < 40 ? 'warning' : 'success'} hint={cost > 0 ? `laba ${formatCurrency(price - cost)}` : 'isi harga modal'} />
-                        <StatCard label="Terjual" count={sales.quantity} icon={<ShoppingBag size={22} />} iconColor="success" sparkline={sales.last_14_days} hint={sales.last_sold_at ? `terakhir ${timeAgo(sales.last_sold_at)}` : 'belum pernah'} />
+                        <StatCard label="Terjual" count={sales.quantity} icon={<ShoppingBag size={22} />} iconColor="success" hint={sales.last_sold_at ? `terakhir ${timeAgo(sales.last_sold_at)}` : 'belum pernah'} />
                         <StatCard label="Pendapatan" count={sales.revenue} format={formatCurrency} icon={<Scale size={22} />} iconColor="warning" />
                     </Stagger>
 

@@ -41,9 +41,20 @@ class Store extends Model
     {
         return [
             'tax_enabled' => false,
+            'tax_on_service_charge' => false,
             'service_charge_enabled' => false,
             'service_charge_percentage' => 5,
+            'cash_rounding' => 0,
+            'blind_shift_close' => false,
             'kitchen_display_enabled' => true,
+            'kds_sla_minutes' => 15,
+            'qris_provider' => 'manual',
+            'qris_webhook_secret' => null,
+            'delivery_channels' => [
+                'gofood' => ['enabled' => true, 'markup_pct' => 20, 'commission_pct' => 20],
+                'grabfood' => ['enabled' => true, 'markup_pct' => 20, 'commission_pct' => 20],
+                'shopeefood' => ['enabled' => true, 'markup_pct' => 20, 'commission_pct' => 20],
+            ],
             'receipt_header' => null,
             'receipt_footer' => 'Terima kasih atas kunjungan Anda!',
             'currency_symbol' => 'Rp',

@@ -96,9 +96,11 @@ class OrderController extends Controller
 
         return Inertia::render('Orders/Show', [
             'order' => $order,
+            'store' => $user->store?->only(['id', 'name', 'address', 'phone', 'receipt_footer']),
             'can' => [
                 'void' => $user->can('void_order'),
                 'refund' => $user->can('refund_orders'),
+                'pin_override' => $user->can('access_pos'),
             ],
         ]);
     }

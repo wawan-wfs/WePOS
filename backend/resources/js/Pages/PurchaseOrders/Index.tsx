@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Head, router, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Badge, Button, Card, CardBody, Drawer, EmptyState, FilterChips, Input, Modal, PageHeader, SearchInput, Select, Stagger, StatCard, Table, Textarea, cn, useConfirm } from '@/Components/ui';
-import { AlertTriangle, CheckCircle2, CircleDollarSign, ClipboardList, Clock, FileText, PackageCheck, Phone, Plus, Send, Sparkles, Trash2, Truck, XCircle } from 'lucide-react';
+import { Badge, Button, Card, CardBody, Drawer, FilterChips, Input, Modal, PageHeader, SearchInput, Select, Stagger, StatCard, Table, Textarea, cn, useConfirm } from '@/Components/ui';
+import { AlertTriangle, CheckCircle2, CircleDollarSign, ClipboardList, Clock, FileText, PackageCheck, Phone, Plus, Send, Trash2, Truck, XCircle, Zap } from 'lucide-react';
 import { formatCurrency, formatDate, formatNumber } from '@/lib/format';
 
 interface POLine {
@@ -81,6 +81,7 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
     const [search, setSearch] = useState('');
     const [createOpen, setCreateOpen] = useState(false);
     const [selectedId, setSelectedId] = useState<number | null>(null);
+    const [partialQtys, setPartialQtys] = useState<Record<number, number>>({});
     const selected = purchaseOrders.find((p) => p.id === selectedId) ?? null;
 
     const form = useForm({ supplier_id: '', expected_date: tomorrow(), notes: '', items: [blankLine()] as DraftLine[] });
@@ -132,10 +133,29 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
     const setStatus = (po: PurchaseOrder, status: string) => router.post(`/purchase-orders/${po.id}/status`, { status }, { preserveScroll: true });
 
     const receive = async (po: PurchaseOrder) => {
+        const hasPartial = po.items.some((item) => partialQtys[item.id] !== undefined);
+        if (hasPartial) {
+            const payload = po.items.map((item) => ({
+                id: item.id,
+                quantity: Math.max(0, partialQtys[item.id] ?? 0),
+            }));
+            const totalNow = payload.reduce((s, x) => s + x.quantity, 0);
+            if (totalNow <= 0) return;
+            const ok = await confirm({
+                title: `Terima ${totalNow} unit pada ${po.po_number}?`,
+                message: 'Stok produk dan harga modal rata-rata akan diperbarui sesuai jumlah diterima sekarang.',
+                confirmText: 'Ya, terima sekarang',
+                variant: 'primary',
+            });
+            if (ok) {
+                router.post(`/purchase-orders/${po.id}/receive`, { items: payload }, { preserveScroll: true, onSuccess: () => setPartialQtys({}) });
+            }
+            return;
+        }
         const ok = await confirm({
-            title: `Terima barang ${po.po_number}?`,
-            message: `${po.items_count} item akan masuk ke stok dan harga modal produk diperbarui mengikuti harga di PO. Tindakan ini tidak bisa dibatalkan.`,
-            confirmText: 'Ya, terima barang',
+            title: `Terima penuh ${po.po_number}?`,
+            message: `Seluruh sisa item akan masuk ke stok dan harga modal rata-rata produk diperbarui. Tindakan ini tidak bisa dibatalkan.`,
+            confirmText: 'Ya, terima penuh',
             variant: 'primary',
         });
         if (ok) router.post(`/purchase-orders/${po.id}/receive`, {}, { preserveScroll: true });
@@ -235,7 +255,7 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
                         <strong>{lowStock.length} produk perlu restock</strong>
                         <span>{lowStock.slice(0, 4).map((p) => p.name).join(', ')}{lowStock.length > 4 ? ' …' : ''}</span>
                     </div>
-                    <Button size="sm" variant="secondary" leftIcon={<Sparkles size={15} />} onClick={() => openCreate(lowStock.map((p) => ({ product_id: p.id, quantity: p.suggested_quantity, unit_price: Math.round(p.cost_price) })))}>
+                    <Button size="sm" variant="secondary" leftIcon={<Zap size={15} />} onClick={() => openCreate(lowStock.map((p) => ({ product_id: p.id, quantity: p.suggested_quantity, unit_price: Math.round(p.cost_price) })))}>
                         Buat PO otomatis
                     </Button>
                 </div>
@@ -266,7 +286,14 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
                 columns={columns}
                 data={visible}
                 keyExtractor={(po) => po.id}
-                onRowClick={(po) => setSelectedId(po.id)}
+                onRowClick={(po) => {
+                    const init: Record<number, number> = {};
+                    po.items.forEach((i) => {
+                        init[i.id] = Math.max(0, i.quantity - (i.received_quantity ?? 0));
+                    });
+                    setPartialQtys(init);
+                    setSelectedId(po.id);
+                }}
                 emptyMessage={purchaseOrders.length === 0 ? 'Belum ada purchase order' : 'Tidak ada PO yang cocok'}
                 emptyDescription="Buat PO untuk memesan stok ke supplier."
                 emptyIcon={<ClipboardList size={30} />}
@@ -351,18 +378,39 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
 
                         <h4 className="po-section">Item ({selected.items.length})</h4>
                         <ul className="po-lines">
-                            {selected.items.map((l) => (
-                                <li key={l.id}>
-                                    <div>
-                                        <strong>{l.product_name}</strong>
-                                        <small>
-                                            {formatNumber(l.quantity)} {l.unit ?? ''} × {formatCurrency(l.unit_price)}
-                                            {selected.status === 'received' ? ' • diterima penuh' : ''}
-                                        </small>
-                                    </div>
-                                    <span>{formatCurrency(l.subtotal)}</span>
-                                </li>
-                            ))}
+                            {selected.items.map((l) => {
+                                const remaining = Math.max(0, l.quantity - (l.received_quantity ?? 0));
+                                const canPartial = ['pending', 'ordered', 'partial'].includes(selected.status) && remaining > 0;
+                                return (
+                                    <li key={l.id}>
+                                        <div className="flex-1 min-w-0">
+                                            <strong>{l.product_name}</strong>
+                                            <small>
+                                                {formatNumber(l.quantity)} {l.unit ?? ''} × {formatCurrency(l.unit_price)}
+                                                {l.received_quantity > 0 ? ` • diterima ${formatNumber(l.received_quantity)}/${formatNumber(l.quantity)}` : ''}
+                                            </small>
+                                        </div>
+                                        {canPartial && (
+                                            <div style={{ width: 92 }}>
+                                                <Input
+                                                    aria-label={`Terima ${l.product_name}`}
+                                                    type="number"
+                                                    min={0}
+                                                    max={remaining}
+                                                    value={partialQtys[l.id] ?? remaining}
+                                                    onChange={(e) =>
+                                                        setPartialQtys((prev) => ({
+                                                            ...prev,
+                                                            [l.id]: Math.min(remaining, Math.max(0, parseInt(e.target.value) || 0)),
+                                                        }))
+                                                    }
+                                                />
+                                            </div>
+                                        )}
+                                        <span>{formatCurrency(l.subtotal)}</span>
+                                    </li>
+                                );
+                            })}
                         </ul>
                         <div className="po-total">
                             <span>Total</span>
@@ -404,7 +452,7 @@ export default function PurchaseOrdersIndex({ purchaseOrders, suppliers, product
                         <div className="po-lines-head">
                             <strong>Barang yang dipesan</strong>
                             {lowStock.length > 0 && (
-                                <Button type="button" size="sm" variant="ghost" leftIcon={<Sparkles size={15} />} onClick={fillFromLowStock}>
+                                <Button type="button" size="sm" variant="ghost" leftIcon={<Zap size={15} />} onClick={fillFromLowStock}>
                                     Isi dari stok menipis
                                 </Button>
                             )}

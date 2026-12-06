@@ -42,7 +42,7 @@ class SettingsController extends Controller
             'email' => ['nullable', 'email', 'max:255'],
             'tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'service_charge' => ['nullable', 'numeric', 'min:0', 'max:100'],
-            'currency' => ['nullable', 'string', 'max:10'],
+            'currency' => ['nullable', 'string', 'max:3'],
             'timezone' => ['nullable', 'string', 'max:50'],
             'receipt_header' => ['nullable', 'string', 'max:500'],
             'receipt_footer' => ['nullable', 'string', 'max:500'],
@@ -50,6 +50,16 @@ class SettingsController extends Controller
             'service_charge_enabled' => ['nullable', 'boolean'],
             'tax_enabled' => ['nullable', 'boolean'],
             'tax_inclusive' => ['nullable', 'boolean'],
+            'tax_on_service_charge' => ['nullable', 'boolean'],
+            'cash_rounding' => ['nullable', 'integer', 'in:0,100,500'],
+            'blind_shift_close' => ['nullable', 'boolean'],
+            'kds_sla_minutes' => ['nullable', 'integer', 'min:1', 'max:180'],
+            'qris_provider' => ['nullable', 'in:manual,midtrans,xendit,duitku'],
+            'qris_webhook_secret' => ['nullable', 'string', 'max:128'],
+            'delivery_channels' => ['nullable', 'array'],
+            'delivery_channels.*.enabled' => ['nullable', 'boolean'],
+            'delivery_channels.*.markup_pct' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'delivery_channels.*.commission_pct' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'loyalty_idr_per_point' => ['nullable', 'integer', 'min:0', 'max:100000000'],
             'loyalty_point_value' => ['nullable', 'integer', 'min:0', 'max:1000000'],
             'order_prefix' => ['nullable', 'string', 'alpha_num', 'max:6'],
@@ -87,6 +97,53 @@ class SettingsController extends Controller
         if (array_key_exists('tax_inclusive', $validated)) {
             $settings['tax_inclusive'] = (bool) $validated['tax_inclusive'];
             unset($validated['tax_inclusive']);
+        }
+
+        if (array_key_exists('tax_on_service_charge', $validated)) {
+            $settings['tax_on_service_charge'] = (bool) $validated['tax_on_service_charge'];
+            unset($validated['tax_on_service_charge']);
+        }
+
+        if (array_key_exists('cash_rounding', $validated) && $validated['cash_rounding'] !== null) {
+            $settings['cash_rounding'] = (int) $validated['cash_rounding'];
+            unset($validated['cash_rounding']);
+        }
+
+        if (array_key_exists('blind_shift_close', $validated)) {
+            $settings['blind_shift_close'] = (bool) $validated['blind_shift_close'];
+            unset($validated['blind_shift_close']);
+        }
+
+        if (array_key_exists('kds_sla_minutes', $validated) && $validated['kds_sla_minutes'] !== null) {
+            $settings['kds_sla_minutes'] = (int) $validated['kds_sla_minutes'];
+            unset($validated['kds_sla_minutes']);
+        }
+
+        if (array_key_exists('qris_provider', $validated) && $validated['qris_provider'] !== null) {
+            $settings['qris_provider'] = (string) $validated['qris_provider'];
+            unset($validated['qris_provider']);
+        }
+
+        if (array_key_exists('qris_webhook_secret', $validated)) {
+            $secret = trim((string) ($validated['qris_webhook_secret'] ?? ''));
+            $settings['qris_webhook_secret'] = $secret !== '' ? $secret : null;
+            unset($validated['qris_webhook_secret']);
+        }
+
+        if (array_key_exists('delivery_channels', $validated) && is_array($validated['delivery_channels'])) {
+            $channels = $settings['delivery_channels'] ?? [];
+            foreach (['gofood', 'grabfood', 'shopeefood'] as $ch) {
+                if (isset($validated['delivery_channels'][$ch]) && is_array($validated['delivery_channels'][$ch])) {
+                    $row = $validated['delivery_channels'][$ch];
+                    $channels[$ch] = [
+                        'enabled' => array_key_exists('enabled', $row) ? (bool) $row['enabled'] : true,
+                        'markup_pct' => (float) ($row['markup_pct'] ?? 0),
+                        'commission_pct' => (float) ($row['commission_pct'] ?? 0),
+                    ];
+                }
+            }
+            $settings['delivery_channels'] = $channels;
+            unset($validated['delivery_channels']);
         }
 
         // The percentage shown in POS comes from `service_charge` (store column); keep both in sync

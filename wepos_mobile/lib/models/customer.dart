@@ -1,34 +1,28 @@
-class Customer {
+class MobileCustomer {
   final int id;
   final String name;
   final String? phone;
   final String? email;
-  final String? address;
   final int loyaltyPoints;
-  final int totalTransactions;
-  final double totalSpent;
+  final String tier;
 
-  Customer({
+  const MobileCustomer({
     required this.id,
     required this.name,
     this.phone,
     this.email,
-    this.address,
     this.loyaltyPoints = 0,
-    this.totalTransactions = 0,
-    this.totalSpent = 0,
+    this.tier = 'bronze',
   });
 
-  factory Customer.fromJson(Map<String, dynamic> json) {
-    return Customer(
-      id: json['id'] ?? 0,
-      name: json['name'] ?? '',
-      phone: json['phone'],
-      email: json['email'],
-      address: json['address'],
-      loyaltyPoints: json['loyalty_points'] ?? 0,
-      totalTransactions: json['total_transactions'] ?? 0,
-      totalSpent: (json['total_spent'] ?? 0).toDouble(),
+  factory MobileCustomer.fromJson(Map<String, dynamic> json) {
+    return MobileCustomer(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      name: '${json['name'] ?? ''}',
+      phone: json['phone'] as String?,
+      email: json['email'] as String?,
+      loyaltyPoints: (json['loyalty_points'] as num?)?.toInt() ?? 0,
+      tier: '${json['tier'] ?? 'bronze'}',
     );
   }
 
@@ -37,6 +31,23 @@ class Customer {
     'name': name,
     'phone': phone,
     'email': email,
-    'address': address,
+    'loyalty_points': loyaltyPoints,
+    'tier': tier,
   };
+
+  MobileCustomer copyWith({
+    int? id,
+    String? name,
+    String? phone,
+    String? email,
+    int? loyaltyPoints,
+    String? tier,
+  }) => MobileCustomer(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    phone: phone ?? this.phone,
+    email: email ?? this.email,
+    loyaltyPoints: loyaltyPoints ?? this.loyaltyPoints,
+    tier: tier ?? this.tier,
+  );
 }

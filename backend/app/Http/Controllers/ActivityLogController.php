@@ -10,7 +10,7 @@ use Inertia\Response;
 class ActivityLogController extends Controller
 {
     /** Types shown in the filter bar (any other type still lists under "Semua"). */
-    private const TYPES = ['order', 'product', 'stock', 'shift', 'employee', 'customer', 'discount', 'purchase', 'reservation', 'expense', 'settings', 'backup', 'auth'];
+    private const TYPES = ['order', 'product', 'stock', 'inventory', 'shift', 'employee', 'customer', 'discount', 'purchase', 'reservation', 'expense', 'settings', 'backup', 'auth'];
 
     /**
      * Display the audit trail for the store (newest first, paginated).

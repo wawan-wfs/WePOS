@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Banknote, CreditCard, QrCode, Landmark, Delete, Plus, X, Check, Split } from 'lucide-react';
+import { Banknote, CreditCard, QrCode, Landmark, Delete, Plus, X, Check, Split, RefreshCw } from 'lucide-react';
+import QRCode from 'qrcode';
 import { Modal, Button, AnimatedNumber, cn } from '@/Components/ui';
 import { formatCurrency, formatNumber } from '@/lib/format';
 import { cashSuggestions } from '@/lib/pricing';
@@ -18,6 +19,17 @@ export interface PaymentSubmit {
     change: number;
 }
 
+export interface DynamicQrisData {
+    id: number;
+    order_id: number;
+    provider: string;
+    external_id: string;
+    qr_string: string;
+    amount: number;
+    status: string;
+    expires_at?: string | null;
+}
+
 interface PaymentModalProps {
     isOpen: boolean;
     onClose: () => void;
@@ -25,6 +37,10 @@ interface PaymentModalProps {
     title?: string;
     busy: boolean;
     error?: string;
+    qrisProvider?: string;
+    onGenerateQris?: (amount: number) => Promise<DynamicQrisData | null>;
+    onCheckQrisStatus?: (orderId: number) => Promise<{ status: string; order?: Record<string, unknown> | null } | null>;
+    onQrisSettled?: (orderId: number, order: Record<string, unknown>) => void;
     onSubmit: (payload: PaymentSubmit) => void;
 }
 
@@ -38,17 +54,62 @@ const methods: Array<{ id: PayMethod; label: string; icon: React.ReactNode }> = 
 const methodLabel = (m: PayMethod) => methods.find((x) => x.id === m)?.label ?? m;
 const keys = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '000', '0', 'back'];
 
-export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, total, title = 'Pembayaran', busy, error, onSubmit }) => {
+export const PaymentModal: React.FC<PaymentModalProps> = ({
+    isOpen,
+    onClose,
+    total,
+    title = 'Pembayaran',
+    busy,
+    error,
+    qrisProvider = 'manual',
+    onGenerateQris,
+    onCheckQrisStatus,
+    onQrisSettled,
+    onSubmit,
+}) => {
     const [rows, setRows] = useState<Row[]>([{ id: 1, method: 'cash', amount: '' }]);
     const [active, setActive] = useState(0);
+    const [qrisTx, setQrisTx] = useState<DynamicQrisData | null>(null);
+    const [qrisImage, setQrisImage] = useState('');
+    const [qrisBusy, setQrisBusy] = useState(false);
+    const [qrisError, setQrisError] = useState('');
     const nextId = React.useRef(2);
 
     useEffect(() => {
         if (isOpen) {
             setRows([{ id: 1, method: 'cash', amount: '' }]);
             setActive(0);
+            setQrisTx(null);
+            setQrisImage('');
+            setQrisBusy(false);
+            setQrisError('');
         }
     }, [isOpen]);
+
+    useEffect(() => {
+        if (!qrisTx?.qr_string) {
+            setQrisImage('');
+            return;
+        }
+        QRCode.toDataURL(qrisTx.qr_string, { width: 220, margin: 1 })
+            .then(setQrisImage)
+            .catch(() => setQrisImage(''));
+    }, [qrisTx?.qr_string]);
+
+    useEffect(() => {
+        if (!isOpen || !qrisTx || qrisTx.status === 'paid' || !onCheckQrisStatus) return;
+        const timer = window.setInterval(async () => {
+            const res = await onCheckQrisStatus(qrisTx.order_id);
+            if (!res) return;
+            if (res.status === 'paid' && res.order) {
+                setQrisTx((prev) => (prev ? { ...prev, status: 'paid' } : prev));
+                onQrisSettled?.(qrisTx.order_id, res.order);
+            } else if (res.status !== qrisTx.status) {
+                setQrisTx((prev) => (prev ? { ...prev, status: res.status } : prev));
+            }
+        }, 3000);
+        return () => window.clearInterval(timer);
+    }, [isOpen, onCheckQrisStatus, onQrisSettled, qrisTx]);
 
     const single = rows.length === 1;
 
@@ -56,16 +117,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, tot
     const amountOf = (row: Row) => (single && row.method !== 'cash' ? total : Number(row.amount || 0));
 
     const calc = useMemo(() => {
-        const cash = rows.filter((r) => r.method === 'cash').reduce((s, r) => s + amountOf(r), 0);
-        const nonCash = rows.filter((r) => r.method !== 'cash').reduce((s, r) => s + amountOf(r), 0);
+        const rowAmount = (row: Row) => (rows.length === 1 && row.method !== 'cash' ? total : Number(row.amount || 0));
+        const cash = rows.filter((r) => r.method === 'cash').reduce((s, r) => s + rowAmount(r), 0);
+        const nonCash = rows.filter((r) => r.method !== 'cash').reduce((s, r) => s + rowAmount(r), 0);
         const cashDue = Math.max(0, total - nonCash);
         const paid = cash + nonCash;
         const remaining = Math.max(0, total - paid);
         const change = Math.max(0, cash - cashDue);
         const overNonCash = nonCash > total + 0.5;
-        const valid = !overNonCash && paid + 0.5 >= total && rows.every((r) => amountOf(r) > 0);
+        const valid =
+            total <= 0
+                ? rows.length === 1 && !overNonCash
+                : !overNonCash && paid + 0.5 >= total && rows.every((r) => rowAmount(r) > 0);
         return { cash, nonCash, cashDue, paid, remaining, change, overNonCash, valid };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [rows, total]);
 
     const row = rows[active] ?? rows[0];
@@ -188,9 +252,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, tot
                         </div>
                     )}
 
-                    <button type="button" className="pay-split" onClick={addSplit} disabled={calc.remaining <= 0 && single && row.method !== 'cash'}>
-                        {single ? <Split size={15} /> : <Plus size={15} />} {single ? 'Bagi pembayaran' : 'Tambah metode'}
-                    </button>
+                    {total > 0 && (
+                        <button type="button" className="pay-split" onClick={addSplit} disabled={calc.remaining <= 0 && single && row.method !== 'cash'}>
+                            {single ? <Split size={15} /> : <Plus size={15} />} {single ? 'Bagi pembayaran' : 'Tambah metode'}
+                        </button>
+                    )}
                 </div>
 
                 <div className="pay-right">
@@ -224,15 +290,64 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, tot
                         </>
                     ) : (
                         <div className="pay-noncash">
-                            <div className="pay-noncash-icon anim-pop">{methods.find((m) => m.id === row.method)?.icon}</div>
-                            <p className="pay-noncash-title">Pembayaran {methodLabel(row.method)}</p>
-                            {single ? (
-                                <p className="pay-noncash-sub">Nominal otomatis sesuai total tagihan. Tekan konfirmasi setelah pembayaran diterima.</p>
-                            ) : (
-                                <div className="pay-amount" style={{ width: '100%' }}>
-                                    <span>Nominal</span>
-                                    <input inputMode="numeric" value={row.amount ? formatNumber(Number(row.amount)) : ''} onChange={(e) => setAmount(e.target.value)} placeholder="0" autoFocus />
+                            {row.method === 'qris' && qrisTx ? (
+                                <div className="flex flex-col items-center gap-2 text-center">
+                                    {qrisImage && <img src={qrisImage} alt="QRIS Dinamis" width={180} height={180} className="rounded-lg border p-1 bg-white" />}
+                                    <p className="text-xs font-semibold">{qrisTx.external_id} · {formatCurrency(qrisTx.amount)}</p>
+                                    <p className="text-xs text-muted">
+                                        {qrisTx.status === 'paid' ? 'Pembayaran diterima!' : `Menunggu scan QRIS (${qrisProvider.toUpperCase()})…`}
+                                    </p>
+                                    {onCheckQrisStatus && qrisTx.status !== 'paid' && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="secondary"
+                                            leftIcon={<RefreshCw size={14} />}
+                                            onClick={async () => {
+                                                const res = await onCheckQrisStatus(qrisTx.order_id);
+                                                if (res?.status === 'paid' && res.order) {
+                                                    onQrisSettled?.(qrisTx.order_id, res.order);
+                                                }
+                                            }}
+                                        >
+                                            Cek status QRIS
+                                        </Button>
+                                    )}
                                 </div>
+                            ) : (
+                                <>
+                                    <div className="pay-noncash-icon anim-pop">{methods.find((m) => m.id === row.method)?.icon}</div>
+                                    <p className="pay-noncash-title">Pembayaran {methodLabel(row.method)}</p>
+                                    {single ? (
+                                        <p className="pay-noncash-sub">Nominal otomatis sesuai total tagihan. Tekan konfirmasi setelah pembayaran diterima.</p>
+                                    ) : (
+                                        <div className="pay-amount" style={{ width: '100%' }}>
+                                            <span>Nominal</span>
+                                            <input inputMode="numeric" value={row.amount ? formatNumber(Number(row.amount)) : ''} onChange={(e) => setAmount(e.target.value)} placeholder="0" autoFocus />
+                                        </div>
+                                    )}
+                                    {row.method === 'qris' && onGenerateQris && amountOf(row) > 0 && (
+                                        <Button
+                                            type="button"
+                                            variant="secondary"
+                                            size="sm"
+                                            className="mt-3"
+                                            isLoading={qrisBusy}
+                                            leftIcon={<QrCode size={15} />}
+                                            onClick={async () => {
+                                                setQrisBusy(true);
+                                                setQrisError('');
+                                                const tx = await onGenerateQris(amountOf(row));
+                                                setQrisBusy(false);
+                                                if (!tx) setQrisError('Gagal membuat QRIS dinamis');
+                                                else setQrisTx(tx);
+                                            }}
+                                        >
+                                            Buat QR Dinamis
+                                        </Button>
+                                    )}
+                                    {qrisError && <p className="form-error mt-2">{qrisError}</p>}
+                                </>
                             )}
                         </div>
                     )}

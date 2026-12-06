@@ -17,12 +17,15 @@ class Order extends Model
     protected $fillable = [
         'store_id',
         'shift_id',
+        'parent_order_id',
         'user_id',
         'customer_id',
         'discount_id',
         'order_number',
         'order_type',
+        'sales_channel',
         'table_number',
+        'table_id',
         'status',
         'payment_status',
         'subtotal',
@@ -31,6 +34,7 @@ class Order extends Model
         'loyalty_discount',
         'tax_amount',
         'service_charge',
+        'channel_commission',
         'total',
         'paid_amount',
         'change_amount',
@@ -49,6 +53,7 @@ class Order extends Model
         'loyalty_discount' => 'decimal:2',
         'tax_amount' => 'decimal:2',
         'service_charge' => 'decimal:2',
+        'channel_commission' => 'decimal:2',
         'total' => 'decimal:2',
         'paid_amount' => 'decimal:2',
         'change_amount' => 'decimal:2',
@@ -70,6 +75,30 @@ class Order extends Model
     public function shift(): BelongsTo
     {
         return $this->belongsTo(Shift::class);
+    }
+
+    /**
+     * Parent order when this order was created by splitting a bill.
+     */
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_order_id');
+    }
+
+    /**
+     * Child orders created from splitting this order.
+     */
+    public function splits(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_order_id');
+    }
+
+    /**
+     * Linked restaurant table (for dine-in orders).
+     */
+    public function table(): BelongsTo
+    {
+        return $this->belongsTo(Table::class, 'table_id');
     }
 
     /**
@@ -121,11 +150,19 @@ class Order extends Model
     }
 
     /**
+     * Dynamic QRIS gateway payment transactions linked to this order.
+     */
+    public function paymentTransactions(): HasMany
+    {
+        return $this->hasMany(PaymentTransaction::class);
+    }
+
+    /**
      * Formatted total accessor
      */
     public function getFormattedTotalAttribute(): string
     {
-        return 'Rp ' . number_format($this->total, 0, ',', '.');
+        return 'Rp ' . number_format((float) $this->total, 0, ',', '.');
     }
 
     /**
@@ -163,10 +200,14 @@ class Order extends Model
      */
     public function calculateTotals(): void
     {
-        $this->subtotal = $this->items->sum('subtotal');
-        $this->tax_amount = $this->items->sum('tax_amount');
-        $this->total = $this->subtotal - $this->discount_amount + $this->tax_amount + $this->service_charge;
-        $this->save();
+        $subtotal = (float) $this->items->sum('subtotal');
+        $taxAmount = (float) $this->items->sum('tax_amount');
+        $total = $subtotal - (float) $this->discount_amount + $taxAmount + (float) $this->service_charge;
+        $this->fill([
+            'subtotal' => $subtotal,
+            'tax_amount' => $taxAmount,
+            'total' => $total,
+        ])->save();
     }
 
     /**
@@ -175,10 +216,11 @@ class Order extends Model
      */
     public function markAsPaid(float $paidAmount): void
     {
-        $this->paid_amount = $paidAmount;
-        $this->change_amount = max(0, round($paidAmount - (float) $this->total, 2));
-        $this->payment_status = 'paid';
-        $this->save();
+        $this->fill([
+            'paid_amount' => $paidAmount,
+            'change_amount' => max(0, round($paidAmount - (float) $this->total, 2)),
+            'payment_status' => 'paid',
+        ])->save();
     }
 
     /**
@@ -194,9 +236,10 @@ class Order extends Model
             return; // idempotent
         }
 
-        $this->status = 'completed';
-        $this->completed_at = now();
-        $this->save();
+        $this->fill([
+            'status' => 'completed',
+            'completed_at' => now(),
+        ])->save();
 
         if ($this->customer) {
             $this->customer->recordPurchase((float) $this->total, $this->store);

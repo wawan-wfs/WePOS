@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -123,89 +124,122 @@ class _OutboxScreenState extends State<OutboxScreen> {
             ),
           ],
         ),
-        body: entries == null
-            ? const Center(child: CircularProgressIndicator())
-            : entries.isEmpty
-                ? const Center(child: Text('Antrean kosong.'))
-                : ListView.separated(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: entries.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (context, index) {
-                      final entry = entries[index];
-                      return Card(
-                        margin: EdgeInsets.zero,
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
+        body: SafeArea(
+          child: entries == null
+              ? const Center(child: CircularProgressIndicator())
+              : entries.isEmpty
+                  ? RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView(
+                        children: const [
+                          SizedBox(height: 160),
+                          Center(child: Text('Antrean kosong.')),
+                        ],
+                      ),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView.separated(
+                        padding: const EdgeInsets.all(12),
+                        itemCount: entries.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder: (context, index) {
+                          final entry = entries[index];
+                          return Card(
+                            margin: EdgeInsets.zero,
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  _statusChip(theme, entry.status),
-                                  const Spacer(),
+                                  Row(
+                                    children: [
+                                      _statusChip(theme, entry.status),
+                                      const Spacer(),
+                                      Text(
+                                        DateFormat(
+                                          'dd MMM HH:mm',
+                                        ).format(entry.updatedAt.toLocal()),
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
                                   Text(
-                                    DateFormat(
-                                      'dd MMM HH:mm',
-                                    ).format(entry.updatedAt.toLocal()),
+                                    entry.orderNumber ??
+                                        'Kunci ${entry.idempotencyKey.length > 12 ? '${entry.idempotencyKey.substring(0, 12)}…' : entry.idempotencyKey}',
+                                    style: theme.textTheme.titleSmall,
+                                  ),
+                                  if ((entry.receiptItems ?? entry.displayItems) case final items? when items.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Text(
+                                        items
+                                            .map(
+                                              (item) =>
+                                                  '${item['quantity']}× ${item['name'] ?? item['product_name'] ?? ''}',
+                                            )
+                                            .join(', '),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                                    ),
+                                  if (entry.total != null)
+                                    Text(
+                                      'Total ${formatMoney(entry.total!)}',
+                                      style: theme.textTheme.bodyMedium?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  if (entry.lastError != null)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Text(
+                                        entry.lastError!,
+                                        style: theme.textTheme.bodySmall?.copyWith(
+                                          color: theme.colorScheme.error,
+                                        ),
+                                      ),
+                                    ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Percobaan ${entry.attempts}',
                                     style: theme.textTheme.bodySmall,
                                   ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                entry.orderNumber ??
-                                    'Kunci ${entry.idempotencyKey.substring(0, 12)}…',
-                                style: theme.textTheme.titleSmall,
-                              ),
-                              if (entry.total != null)
-                                Text(
-                                  'Total ${formatMoney(entry.total!)}',
-                                  style: theme.textTheme.bodyMedium,
-                                ),
-                              if (entry.lastError != null)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 4),
-                                  child: Text(
-                                    entry.lastError!,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: theme.colorScheme.error,
-                                    ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      if (!entry.isConfirmed &&
+                                          entry.status != OutboxStatus.sending)
+                                        TextButton(
+                                          onPressed: _busy ? null : () => _retry(entry),
+                                          child: const Text('Kirim ulang'),
+                                        ),
+                                      if (!entry.isConfirmed)
+                                        TextButton(
+                                          onPressed: _busy ? null : () => _discard(entry),
+                                          child: const Text('Hapus'),
+                                        ),
+                                      if (entry.isConfirmed)
+                                        TextButton(
+                                          onPressed: _busy ? null : () => _discard(entry),
+                                          child: const Text('Bersihkan'),
+                                        ),
+                                    ],
                                   ),
-                                ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Percobaan ${entry.attempts}',
-                                style: theme.textTheme.bodySmall,
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
-                                  if (!entry.isConfirmed &&
-                                      entry.status != OutboxStatus.sending)
-                                    TextButton(
-                                      onPressed: () => _retry(entry),
-                                      child: const Text('Kirim ulang'),
-                                    ),
-                                  if (!entry.isConfirmed)
-                                    TextButton(
-                                      onPressed: () => _discard(entry),
-                                      child: const Text('Hapus'),
-                                    ),
-                                  if (entry.isConfirmed)
-                                    TextButton(
-                                      onPressed: () => _discard(entry),
-                                      child: const Text('Bersihkan'),
-                                    ),
                                 ],
                               ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+        ),
       ),
     );
   }

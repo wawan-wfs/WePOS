@@ -9,6 +9,7 @@ use App\Models\RefundRequest;
 use App\Models\Shift;
 use App\Services\OrderException;
 use App\Services\OrderService;
+use App\Services\QrisGatewayService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,8 +17,10 @@ use Illuminate\Validation\ValidationException;
 
 class OrderController
 {
-    public function __construct(private readonly OrderService $orders)
-    {
+    public function __construct(
+        private readonly OrderService $orders,
+        private readonly QrisGatewayService $qris,
+    ) {
     }
 
     /**
@@ -47,15 +50,16 @@ class OrderController
             'items.*.modifiers' => ['nullable', 'array', 'max:20'],
             'items.*.modifiers.*.modifier_option_id' => ['required', 'integer', 'min:1'],
             'order_type' => ['required', 'in:dine_in,takeaway,delivery'],
+            'sales_channel' => ['nullable', 'in:gofood,grabfood,shopeefood'],
             'table_number' => ['nullable', 'string', 'max:20'],
             'customer_id' => ['nullable', 'integer', 'min:1'],
             'discount_id' => ['nullable', 'integer', 'min:1'],
             'discount_amount' => ['nullable', 'numeric', 'min:0'],
             'loyalty_points' => ['nullable', 'integer', 'min:0', 'max:1000000'],
             'notes' => ['nullable', 'string', 'max:500'],
-            'payments' => ['required', 'array', 'min:1', 'max:5'],
+            'payments' => ['present', 'array', 'max:5'],
             'payments.*.payment_method' => ['required', 'in:cash,card,transfer,qris,other'],
-            'payments.*.amount' => ['required', 'numeric', 'gt:0'],
+            'payments.*.amount' => ['required', 'numeric', 'min:0'],
             'payments.*.reference' => ['nullable', 'string', 'max:100'],
             'payments.*.notes' => ['nullable', 'string', 'max:255'],
         ]);
@@ -93,6 +97,7 @@ class OrderController
                 $order = $this->orders->create($user, $shift, [
                     'items' => $data['items'],
                     'order_type' => $data['order_type'],
+                    'sales_channel' => $data['sales_channel'] ?? null,
                     'table_number' => $data['table_number'] ?? null,
                     'customer_id' => $data['customer_id'] ?? null,
                     'discount_id' => $data['discount_id'] ?? null,
@@ -161,47 +166,98 @@ class OrderController
             'updated_at' => now(),
         ]);
 
-        $record = RefundRequest::where('store_id', $store->id)
-            ->where('user_id', $user->id)
-            ->where('idempotency_key', $key)
-            ->firstOrFail();
+        if ($inserted === 1) {
+            $record = RefundRequest::where('store_id', $store->id)
+                ->where('user_id', $user->id)
+                ->where('idempotency_key', $key)
+                ->firstOrFail();
+        } else {
+            $claimResult = DB::transaction(function () use ($store, $user, $key, $hash, $found) {
+                $record = RefundRequest::where('store_id', $store->id)
+                    ->where('user_id', $user->id)
+                    ->where('idempotency_key', $key)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-        if ($inserted !== 1 && $record->payload_hash !== $hash && ! $record->isInFlight()) {
-            return $this->error(
-                'Kunci idempotensi sudah dipakai untuk refund berbeda. Gunakan kunci baru.',
-                409,
-                'idempotency_key_reused'
-            );
+                if ($record->payload_hash !== $hash && ! $record->isInFlight()) {
+                    return $this->error(
+                        'Kunci idempotensi sudah dipakai untuk refund berbeda. Gunakan kunci baru.',
+                        409,
+                        'idempotency_key_reused'
+                    );
+                }
+
+                if ($record->isCompleted()) {
+                    $body = $record->response;
+                    $body['meta']['replayed'] = true;
+
+                    return $this->json($body)->setStatusCode(200);
+                }
+
+                if ($record->isInFlight()) {
+                    return $this->error(
+                        'Refund dengan kunci ini sedang diproses. Tunggu sebentar lalu coba lagi.',
+                        409,
+                        'refund_in_progress'
+                    );
+                }
+
+                // Recover if the refund already committed inside orders before response was saved
+                $latestOrder = Order::with(['items.modifiers', 'payments', 'customer'])
+                    ->where('store_id', $store->id)
+                    ->find($found->id);
+                if ($latestOrder && $latestOrder->payment_status === 'refunded' && $record->order_id === $latestOrder->id) {
+                    $body = [
+                        'data' => $this->payload($latestOrder),
+                        'meta' => ['replayed' => true],
+                    ];
+                    $record->forceFill([
+                        'status' => RefundRequest::STATUS_COMPLETED,
+                        'http_status' => 200,
+                        'response' => $body,
+                        'error_message' => null,
+                    ])->save();
+
+                    return $this->json($body)->setStatusCode(200);
+                }
+
+                $record->forceFill([
+                    'payload_hash' => $hash,
+                    'status' => RefundRequest::STATUS_PENDING,
+                    'error_message' => null,
+                    'http_status' => null,
+                    'attempts' => $record->attempts + 1,
+                    'updated_at' => now(),
+                ])->save();
+
+                return $record;
+            });
+
+            if ($claimResult instanceof JsonResponse) {
+                return $claimResult;
+            }
+            $record = $claimResult;
         }
-
-        if ($record->isCompleted()) {
-            $body = $record->response;
-            $body['meta']['replayed'] = true;
-
-            return $this->json($body)->setStatusCode(200);
-        }
-
-        if ($inserted !== 1 && $record->isInFlight()) {
-            return $this->error(
-                'Refund dengan kunci ini sedang diproses. Tunggu sebentar lalu coba lagi.',
-                409,
-                'refund_in_progress'
-            );
-        }
-
-        $record->forceFill([
-            'payload_hash' => $hash,
-            'status' => RefundRequest::STATUS_PENDING,
-            'error_message' => null,
-            'http_status' => null,
-            'attempts' => $record->attempts + 1,
-            'updated_at' => now(),
-        ])->save();
 
         try {
-            $refunded = DB::transaction(
-                fn () => $this->orders->refund($found, $user, $data['reason'])
-            );
+            $body = DB::transaction(function () use ($found, $user, $data, $record) {
+                $refunded = $this->orders->refund($found, $user, $data['reason']);
+                $refunded = $refunded->fresh(['items.modifiers', 'payments', 'customer']);
+                $body = [
+                    'data' => $this->payload($refunded),
+                    'meta' => ['replayed' => false],
+                ];
+
+                $record->forceFill([
+                    'order_id' => $refunded->id,
+                    'status' => RefundRequest::STATUS_COMPLETED,
+                    'http_status' => 200,
+                    'response' => $body,
+                    'error_message' => null,
+                ])->save();
+
+                return $body;
+            });
         } catch (OrderException $exception) {
             return $this->failRefund($record, $exception->getMessage(), $exception->status);
         } catch (\Throwable $exception) {
@@ -209,20 +265,6 @@ class OrderController
 
             return $this->failRefund($record, 'Refund gagal diproses. Coba lagi.', 500);
         }
-
-        $refunded = $refunded->fresh(['items.modifiers', 'payments', 'customer']);
-        $body = [
-            'data' => $this->payload($refunded),
-            'meta' => ['replayed' => false],
-        ];
-
-        $record->forceFill([
-            'order_id' => $refunded->id,
-            'status' => RefundRequest::STATUS_COMPLETED,
-            'http_status' => 200,
-            'response' => $body,
-            'error_message' => null,
-        ])->save();
 
         return $this->json($body)->setStatusCode(200);
     }
@@ -265,8 +307,16 @@ class OrderController
             'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
         ]);
 
-        $orders = Order::where('store_id', $store->id)
-            ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
+        $status = isset($filters['status']) ? (string) $filters['status'] : null;
+
+        $query = Order::where('store_id', $store->id);
+        if ($status === 'refunded') {
+            $query->where('payment_status', 'refunded');
+        } elseif ($status !== null && $status !== '') {
+            $query->where('status', $status);
+        }
+
+        $orders = $query
             ->withCount('items')
             ->orderByDesc('id')
             ->paginate($filters['per_page'] ?? 20);
@@ -310,43 +360,49 @@ class OrderController
             'updated_at' => now(),
         ]);
 
-        $record = $this->find($storeId, $userId, $key);
-
         if ($inserted === 1) {
+            return $this->find($storeId, $userId, $key);
+        }
+
+        return DB::transaction(function () use ($storeId, $userId, $key, $hash) {
+            $record = CheckoutRequest::where('store_id', $storeId)
+                ->where('user_id', $userId)
+                ->where('idempotency_key', $key)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($record->payload_hash !== $hash && ! $record->isInFlight()) {
+                return $this->error(
+                    'Kunci idempotensi sudah dipakai untuk payload berbeda. Gunakan kunci baru.',
+                    409,
+                    'idempotency_key_reused'
+                );
+            }
+
+            if ($record->isCompleted()) {
+                return $record;
+            }
+
+            if ($record->isInFlight()) {
+                return $this->error(
+                    'Checkout dengan kunci ini sedang diproses. Tunggu sebentar lalu coba lagi.',
+                    409,
+                    'checkout_in_progress'
+                );
+            }
+
+            // Failed, or a pending attempt whose process died: retry the same payload safely.
+            $record->forceFill([
+                'payload_hash' => $hash,
+                'status' => CheckoutRequest::STATUS_PENDING,
+                'error_message' => null,
+                'http_status' => null,
+                'attempts' => $record->attempts + 1,
+                'updated_at' => now(),
+            ])->save();
+
             return $record;
-        }
-
-        if ($record->payload_hash !== $hash && ! $record->isInFlight()) {
-            return $this->error(
-                'Kunci idempotensi sudah dipakai untuk payload berbeda. Gunakan kunci baru.',
-                409,
-                'idempotency_key_reused'
-            );
-        }
-
-        if ($record->isCompleted()) {
-            return $record;
-        }
-
-        if ($record->isInFlight()) {
-            return $this->error(
-                'Checkout dengan kunci ini sedang diproses. Tunggu sebentar lalu coba lagi.',
-                409,
-                'checkout_in_progress'
-            );
-        }
-
-        // Failed, or a pending attempt whose process died: retry the same payload safely.
-        $record->forceFill([
-            'payload_hash' => $hash,
-            'status' => CheckoutRequest::STATUS_PENDING,
-            'error_message' => null,
-            'http_status' => null,
-            'attempts' => $record->attempts + 1,
-            'updated_at' => now(),
-        ])->save();
-
-        return $record;
+        });
     }
 
     /**
@@ -473,6 +529,7 @@ class OrderController
             'status' => $order->status,
             'payment_status' => $order->payment_status,
             'order_type' => $order->order_type,
+            'sales_channel' => $order->sales_channel,
             'table_number' => $order->table_number,
             'notes' => $order->notes,
             'subtotal' => (float) $order->subtotal,
@@ -481,6 +538,7 @@ class OrderController
             'loyalty_points_used' => (int) $order->loyalty_points_used,
             'tax_amount' => (float) $order->tax_amount,
             'service_charge' => (float) $order->service_charge,
+            'channel_commission' => (float) ($order->channel_commission ?? 0),
             'total' => (float) $order->total,
             'paid_amount' => (float) $order->paid_amount,
             'change_amount' => (float) $order->change_amount,
@@ -511,6 +569,66 @@ class OrderController
                 'reference' => $payment->reference,
             ])->values()->all(),
         ];
+    }
+
+    public function generateQris(Request $request, Order $order): JsonResponse
+    {
+        $store = $request->user()->store;
+        if ($order->store_id !== $store->id) {
+            return $this->error('Order tidak ditemukan.', 404);
+        }
+
+        $validated = $request->validate([
+            'amount' => ['nullable', 'numeric', 'min:1'],
+        ]);
+
+        try {
+            $tx = $this->qris->generateForOrder(
+                $order,
+                isset($validated['amount']) ? (float) $validated['amount'] : null
+            );
+        } catch (OrderException $e) {
+            return $this->error($e->getMessage(), $e->status, null, $e->errors);
+        }
+
+        return $this->json([
+            'data' => [
+                'id' => $tx->id,
+                'order_id' => $tx->order_id,
+                'provider' => $tx->provider,
+                'external_id' => $tx->external_id,
+                'qr_string' => $tx->qr_string,
+                'amount' => (float) $tx->amount,
+                'status' => $tx->status,
+                'expires_at' => $tx->expires_at?->toIso8601String(),
+                'paid_at' => $tx->paid_at?->toIso8601String(),
+            ],
+        ]);
+    }
+
+    public function qrisStatus(Request $request, Order $order): JsonResponse
+    {
+        $store = $request->user()->store;
+        if ($order->store_id !== $store->id) {
+            return $this->error('Order tidak ditemukan.', 404);
+        }
+
+        $tx = $order->paymentTransactions()->latest('id')->first();
+
+        return $this->json([
+            'data' => $tx ? [
+                'id' => $tx->id,
+                'order_id' => $tx->order_id,
+                'provider' => $tx->provider,
+                'external_id' => $tx->external_id,
+                'qr_string' => $tx->qr_string,
+                'amount' => (float) $tx->amount,
+                'status' => $tx->status,
+                'expires_at' => $tx->expires_at?->toIso8601String(),
+                'paid_at' => $tx->paid_at?->toIso8601String(),
+            ] : null,
+            'payment_status' => $order->payment_status,
+        ]);
     }
 
     private function error(string $message, int $status, ?string $code = null, array $errors = []): JsonResponse

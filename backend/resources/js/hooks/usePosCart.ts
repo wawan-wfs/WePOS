@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Product } from '@/types';
+import type { PosProduct, PosVariant } from '@/Components/pos/types';
 import type { PricedModifier } from '@/lib/pricing';
 
 export interface CartLine {
     key: string;
-    product: Product;
+    product: PosProduct;
+    variant?: PosVariant | null;
     quantity: number;
     unit_price: number;
     modifiers: PricedModifier[];
@@ -24,13 +25,17 @@ const modifierKey = (mods: PricedModifier[]) =>
         .sort((a, b) => a - b)
         .join('-');
 
-const available = (p: Product) => (p.track_stock ? Number(p.stock_quantity) : Number.POSITIVE_INFINITY);
+const lineKey = (productId: number, variantId: number | undefined | null, mods: PricedModifier[]) =>
+    `${productId}:${variantId ?? 0}:${modifierKey(mods)}`;
+
+const availableProduct = (p: PosProduct) => (p.track_stock ? Number(p.stock_quantity) : Number.POSITIVE_INFINITY);
+const availableVariant = (p: PosProduct, v?: PosVariant | null) =>
+    p.track_stock && v ? Number(v.stock_quantity) : Number.POSITIVE_INFINITY;
 
 /**
- * Cart state for the POS: stock-aware add/update, animated removal and localStorage persistence
- * (a page refresh no longer wipes the cashier's work).
+ * Cart state for the POS: stock-aware add/update, variant support, animated removal and localStorage persistence.
  */
-export function usePosCart(products: Product[]) {
+export function usePosCart(products: PosProduct[]) {
     const [lines, setLines] = useState<CartLine[]>([]);
     const [leaving, setLeaving] = useState<string[]>([]);
     const hydrated = useRef(false);
@@ -43,19 +48,22 @@ export function usePosCart(products: Product[]) {
         try {
             const raw = window.localStorage.getItem(STORAGE_KEY);
             if (!raw) return;
-            const saved = JSON.parse(raw) as Array<{ productId: number; quantity: number; modifiers: PricedModifier[]; notes?: string }>;
+            const saved = JSON.parse(raw) as Array<{ productId: number; variantId?: number | null; quantity: number; modifiers: PricedModifier[]; notes?: string }>;
             const restored: CartLine[] = [];
             for (const s of saved) {
                 const product = productById.get(s.productId);
                 if (!product || !product.is_active) continue;
-                const max = available(product);
+                const variant = s.variantId ? (product.variants ?? []).find((v) => v.id === s.variantId && v.is_active) ?? null : null;
+                if (s.variantId && !variant) continue;
+                const max = Math.min(availableProduct(product), availableVariant(product, variant));
                 const quantity = Math.min(s.quantity, max);
                 if (quantity <= 0) continue;
                 restored.push({
-                    key: `${product.id}:${modifierKey(s.modifiers)}`,
+                    key: lineKey(product.id, variant?.id, s.modifiers),
                     product,
+                    variant,
                     quantity,
-                    unit_price: Number(product.price),
+                    unit_price: variant ? Number(variant.price) : Number(product.price),
                     modifiers: s.modifiers,
                     notes: s.notes,
                     pulse: 0,
@@ -74,7 +82,7 @@ export function usePosCart(products: Product[]) {
             else
                 window.localStorage.setItem(
                     STORAGE_KEY,
-                    JSON.stringify(lines.map((l) => ({ productId: l.product.id, quantity: l.quantity, modifiers: l.modifiers, notes: l.notes })))
+                    JSON.stringify(lines.map((l) => ({ productId: l.product.id, variantId: l.variant?.id ?? null, quantity: l.quantity, modifiers: l.modifiers, notes: l.notes })))
                 );
         } catch {
             /* ignore quota */
@@ -84,25 +92,40 @@ export function usePosCart(products: Product[]) {
     const quantityOf = useCallback((productId: number) => lines.filter((l) => l.product.id === productId).reduce((s, l) => s + l.quantity, 0), [lines]);
 
     const add = useCallback(
-        (product: Product, modifiers: PricedModifier[] = [], quantity = 1, notes?: string): AddResult => {
+        (product: PosProduct, modifiers: PricedModifier[] = [], quantity = 1, notes?: string, variant?: PosVariant | null): AddResult => {
             const inCart = lines.filter((l) => l.product.id === product.id).reduce((s, l) => s + l.quantity, 0);
-            if (inCart + quantity > available(product)) {
+            if (inCart + quantity > availableProduct(product)) {
                 return {
                     ok: false,
                     reason:
-                        available(product) <= 0
+                        availableProduct(product) <= 0
                             ? `${product.name} sedang habis`
                             : `Stok ${product.name} tidak mencukupi (tersedia: ${product.stock_quantity})`,
                 };
             }
+            if (variant) {
+                const variantInCart = lines
+                    .filter((l) => l.product.id === product.id && l.variant?.id === variant.id)
+                    .reduce((s, l) => s + l.quantity, 0);
+                if (variantInCart + quantity > availableVariant(product, variant)) {
+                    return {
+                        ok: false,
+                        reason:
+                            availableVariant(product, variant) <= 0
+                                ? `Varian ${variant.name} sedang habis`
+                                : `Stok ${variant.name} tidak mencukupi (tersedia: ${variant.stock_quantity})`,
+                    };
+                }
+            }
 
-            const key = `${product.id}:${modifierKey(modifiers)}`;
+            const key = lineKey(product.id, variant?.id, modifiers);
+            const unitPrice = variant ? Number(variant.price) : Number(product.price);
             setLines((prev) => {
                 const existing = prev.find((l) => l.key === key);
                 if (existing) {
                     return prev.map((l) => (l.key === key ? { ...l, quantity: l.quantity + quantity, notes: l.notes ?? notes, pulse: l.pulse + 1 } : l));
                 }
-                return [...prev, { key, product, quantity, unit_price: Number(product.price), modifiers, notes, pulse: 0 }];
+                return [...prev, { key, product, variant: variant ?? null, quantity, unit_price: unitPrice, modifiers, notes, pulse: 0 }];
             });
             return { ok: true };
         },
@@ -118,8 +141,16 @@ export function usePosCart(products: Product[]) {
                 return { ok: true };
             }
             const others = lines.filter((l) => l.product.id === line.product.id && l.key !== key).reduce((s, l) => s + l.quantity, 0);
-            if (others + quantity > available(line.product)) {
+            if (others + quantity > availableProduct(line.product)) {
                 return { ok: false, reason: `Stok ${line.product.name} tidak mencukupi (tersedia: ${line.product.stock_quantity})` };
+            }
+            if (line.variant) {
+                const otherVar = lines
+                    .filter((l) => l.product.id === line.product.id && l.variant?.id === line.variant?.id && l.key !== key)
+                    .reduce((s, l) => s + l.quantity, 0);
+                if (otherVar + quantity > availableVariant(line.product, line.variant)) {
+                    return { ok: false, reason: `Stok ${line.variant.name} tidak mencukupi (tersedia: ${line.variant.stock_quantity})` };
+                }
             }
             setLines((prev) => prev.map((l) => (l.key === key ? { ...l, quantity, pulse: l.pulse + 1 } : l)));
             return { ok: true };

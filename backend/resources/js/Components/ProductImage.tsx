@@ -17,26 +17,6 @@ export const ProductImage: React.FC<ProductImageProps> = ({
 }) => {
     const [error, setError] = useState(false);
 
-    // Get a consistent color based on product name
-    const getPlaceholderColor = (name: string) => {
-        const colors = [
-            'from-indigo-500 to-purple-600',
-            'from-emerald-500 to-teal-600',
-            'from-orange-500 to-red-600',
-            'from-blue-500 to-cyan-600',
-            'from-pink-500 to-rose-600',
-            'from-amber-500 to-yellow-600',
-            'from-violet-500 to-fuchsia-600',
-            'from-lime-500 to-green-600',
-        ];
-        let hash = 0;
-        for (let i = 0; i < name.length; i++) {
-            hash = name.charCodeAt(i) + ((hash << 5) - hash);
-        }
-        const index = Math.abs(hash) % colors.length;
-        return colors[index];
-    };
-
     // Get icon based on keywords in name
     const getIcon = (name: string) => {
         const lowerName = name.toLowerCase();
@@ -54,7 +34,7 @@ export const ProductImage: React.FC<ProductImageProps> = ({
             lowerName.includes('rendang') ||
             lowerName.includes('gado')
         ) {
-            return <UtensilsCrossed size={iconSize} className="text-white/80" />;
+            return <UtensilsCrossed size={iconSize} style={{ color: 'var(--text-muted)' }} />;
         }
         if (
             lowerName.includes('minum') ||
@@ -67,9 +47,9 @@ export const ProductImage: React.FC<ProductImageProps> = ({
             lowerName.includes('cola') ||
             lowerName.includes('soda')
         ) {
-            return <Coffee size={iconSize} className="text-white/80" />;
+            return <Coffee size={iconSize} style={{ color: 'var(--text-muted)' }} />;
         }
-        return <Package size={iconSize} className="text-white/80" />;
+        return <Package size={iconSize} style={{ color: 'var(--text-muted)' }} />;
     };
 
     // Build the correct image URL
@@ -92,6 +72,8 @@ export const ProductImage: React.FC<ProductImageProps> = ({
             <img
                 src={getImageUrl(src)}
                 alt={name}
+                loading="lazy"
+                decoding="async"
                 className={cn('w-full h-full object-cover', className)}
                 onError={() => setError(true)}
             />
@@ -99,11 +81,10 @@ export const ProductImage: React.FC<ProductImageProps> = ({
     }
 
     return (
-        <div className={cn(
-            'w-full h-full flex items-center justify-center bg-gradient-to-br',
-            getPlaceholderColor(name),
-            className
-        )}>
+        <div
+            className={cn('w-full h-full flex items-center justify-center', className)}
+            style={{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }}
+        >
             {getIcon(name)}
         </div>
     );

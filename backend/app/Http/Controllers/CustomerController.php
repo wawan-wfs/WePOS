@@ -97,6 +97,11 @@ class CustomerController extends Controller
         ]);
     }
 
+    public function create()
+    {
+        return redirect()->route('customers.index', ['new' => 1]);
+    }
+
     /**
      * Store a newly created customer
      */
@@ -166,6 +171,7 @@ class CustomerController extends Controller
             'favorite_items' => DB::table('order_items')
                 ->join('orders', 'order_items.order_id', '=', 'orders.id')
                 ->where('orders.customer_id', $customer->id)
+                ->whereNull('orders.deleted_at')
                 ->where('orders.payment_status', 'paid')
                 ->where('orders.status', '!=', 'cancelled')
                 ->select('order_items.name', DB::raw('SUM(order_items.quantity) as qty'))
@@ -200,6 +206,13 @@ class CustomerController extends Controller
             'pointsLog' => $pointsLog,
             'pointsPerRupiah' => (int) ($user->store?->settings['loyalty_idr_per_point'] ?? 1000),
         ]);
+    }
+
+    public function edit(Request $request, Customer $customer)
+    {
+        abort_unless($customer->store_id === $request->user()->store_id, 403);
+
+        return redirect()->route('customers.show', $customer->id);
     }
 
     /**

@@ -117,7 +117,8 @@ export default function CustomerShow({ customer, recentOrders, purchaseStats, mo
             title={customer.name}
             header={
                 <PageHeader
-                    icon={<span style={{ fontSize: '1.35rem', fontWeight: 800 }}>{customer.name.charAt(0).toUpperCase()}</span>}
+                    breadcrumbs={[{ label: 'Pelanggan', href: '/customers' }, { label: customer.name }]}
+                    icon={<span style={{ fontSize: '1.35rem', fontWeight: 600 }}>{customer.name.charAt(0).toUpperCase()}</span>}
                     title={customer.name}
                     subtitle={`Member sejak ${formatDate(customer.created_at, { day: 'numeric', month: 'long', year: 'numeric' })}`}
                     actions={
@@ -174,7 +175,7 @@ export default function CustomerShow({ customer, recentOrders, purchaseStats, mo
                                 </>
                             ) : (
                                 <div className="loyalty-progress-head">
-                                    <span>Tier tertinggi tercapai 🎉</span>
+                                    <span>Tier tertinggi tercapai</span>
                                 </div>
                             )}
                         </div>

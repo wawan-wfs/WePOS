@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\Notification;
 use App\Models\Order;
 use App\Models\Shift;
+use App\Models\User;
 use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -19,11 +21,13 @@ class ShiftController extends Controller
     {
         $user = $request->user();
 
+        $canViewAll = $user->hasRole(['owner', 'manager']) || $user->can('view_all_shifts');
+
         $query = Shift::where('store_id', $user->store_id)
             ->with('user:id,name');
 
-        // Filter by user if not admin/manager
-        if (!$user->hasRole(['owner', 'manager'])) {
+        // Filter by user if not allowed to view all shifts
+        if (!$canViewAll) {
             $query->where('user_id', $user->id);
         }
 
@@ -54,11 +58,16 @@ class ShiftController extends Controller
                 return $shift;
             });
 
-        $storeShifts = fn () => Shift::where('store_id', $user->store_id);
+        $storeShifts = fn () => Shift::where('store_id', $user->store_id)
+            ->when(!$canViewAll, fn ($q) => $q->where('user_id', $user->id));
         $stats = [
             'total_shifts' => $storeShifts()->count(),
             'active_shifts' => $storeShifts()->where('status', 'open')->count(),
-            'total_sales_today' => (float) Order::where('store_id', $user->store_id)->revenue()->whereDate('created_at', today())->sum('total'),
+            'total_sales_today' => (float) Order::where('store_id', $user->store_id)
+                ->when(!$canViewAll, fn ($q) => $q->where('user_id', $user->id))
+                ->revenue()
+                ->whereDate('created_at', today())
+                ->sum('total'),
             'avg_sales_per_shift' => (float) ($storeShifts()->where('status', 'closed')->avg('total_sales') ?? 0),
             'cash_difference_30d' => (float) $storeShifts()->where('status', 'closed')->where('closed_at', '>=', now()->subDays(30))->sum('cash_difference'),
             'mismatched_30d' => $storeShifts()->where('status', 'closed')->where('closed_at', '>=', now()->subDays(30))->where('cash_difference', '!=', 0)->count(),
@@ -87,22 +96,28 @@ class ShiftController extends Controller
 
         $user = $request->user();
 
-        // Check if user already has open shift
-        if ($user->hasOpenShift()) {
+        $shift = DB::transaction(function () use ($user, $validated) {
+            User::lockForUpdate()->findOrFail($user->id);
+            if ($user->hasOpenShift()) {
+                return null;
+            }
+
+            return Shift::create([
+                'store_id' => $user->store_id,
+                'user_id' => $user->id,
+                'device_id' => $validated['device_id'] ?? null,
+                'opened_at' => now(),
+                'opening_cash' => $validated['opening_cash'],
+                'status' => 'open',
+            ]);
+        });
+
+        if (!$shift) {
             return response()->json([
                 'success' => false,
                 'message' => 'Anda sudah memiliki shift yang sedang berjalan.',
             ], 422);
         }
-
-        $shift = Shift::create([
-            'store_id' => $user->store_id,
-            'user_id' => $user->id,
-            'device_id' => $validated['device_id'] ?? null,
-            'opened_at' => now(),
-            'opening_cash' => $validated['opening_cash'],
-            'status' => 'open',
-        ]);
 
         ActivityLogger::log('shift', 'opened', "Membuka shift #{$shift->id}", $shift, [
             'opening_cash' => (float) $shift->opening_cash,
@@ -202,23 +217,26 @@ class ShiftController extends Controller
 
         // Load related data
         $shift->load('cashLogs.user:id,name');
+        $blindClose = (bool) ($user->store?->settings['blind_shift_close'] ?? false);
 
         // Calculate current stats (revenue = paid & not voided/refunded)
         $stats = [
             'total_orders' => $shift->orders()->count(),
             'completed_orders' => $shift->orders()->completed()->count(),
             'total_sales' => $shift->orders()->revenue()->sum('total'),
-            'cash_sales' => $shift->cashSales(),
+            'cash_sales' => $blindClose ? null : $shift->cashSales(),
             'cash_in' => $shift->cashLogs()->where('type', 'cash_in')->sum('amount'),
             'cash_out' => $shift->cashLogs()->where('type', 'cash_out')->sum('amount'),
+            'expected_cash' => $blindClose
+                ? null
+                : ($shift->opening_cash + $shift->cashSales() + $shift->cashLogs()->where('type', 'cash_in')->sum('amount') - $shift->cashLogs()->where('type', 'cash_out')->sum('amount')),
         ];
-
-        $stats['expected_cash'] = $shift->opening_cash + $stats['cash_sales'] + $stats['cash_in'] - $stats['cash_out'];
 
         return response()->json([
             'success' => true,
             'shift' => $shift,
             'stats' => $stats,
+            'blind_close' => $blindClose,
         ]);
     }
 
@@ -234,7 +252,7 @@ class ShiftController extends Controller
             abort(403);
         }
 
-        if (!$user->hasRole(['owner', 'manager']) && $shift->user_id !== $user->id) {
+        if (!$user->hasRole(['owner', 'manager']) && !$user->can('view_all_shifts') && $shift->user_id !== $user->id) {
             abort(403);
         }
 
@@ -288,6 +306,90 @@ class ShiftController extends Controller
             'shift' => $shift,
             'stats' => $stats,
             'orders' => $orders,
+        ]);
+    }
+
+    /**
+     * Printable Z-Report summary for a shift.
+     */
+    public function report(Request $request, Shift $shift): Response
+    {
+        $user = $request->user();
+
+        if ($shift->store_id !== $user->store_id) {
+            abort(403);
+        }
+        if (!$user->hasRole(['owner', 'manager']) && !$user->can('view_all_shifts') && $shift->user_id !== $user->id) {
+            abort(403);
+        }
+
+        $shift->load([
+            'store',
+            'user:id,name',
+            'cashLogs.user:id,name',
+            'orders' => fn ($q) => $q->with(['items.product.category:id,name', 'payments']),
+        ]);
+
+        $revenueOrders = $shift->orders->filter(fn ($o) => $o->payment_status === 'paid' && $o->status !== 'cancelled');
+        $cancelledOrders = $shift->orders->where('status', 'cancelled');
+
+        $paymentBreakdown = [
+            'cash' => 0.0,
+            'card' => 0.0,
+            'transfer' => 0.0,
+            'qris' => 0.0,
+            'other' => 0.0,
+        ];
+        $categoryTotals = [];
+
+        foreach ($revenueOrders as $order) {
+            foreach ($order->payments as $payment) {
+                $paymentBreakdown[$payment->payment_method] = ($paymentBreakdown[$payment->payment_method] ?? 0.0) + (float) $payment->amount;
+            }
+            foreach ($order->items as $item) {
+                $cat = $item->product?->category?->name ?? 'Tanpa Kategori';
+                if (!isset($categoryTotals[$cat])) {
+                    $categoryTotals[$cat] = ['name' => $cat, 'qty' => 0, 'total' => 0.0];
+                }
+                $categoryTotals[$cat]['qty'] += (int) $item->quantity;
+                $categoryTotals[$cat]['total'] += (float) $item->subtotal;
+            }
+        }
+
+        usort($categoryTotals, fn ($a, $b) => $b['total'] <=> $a['total']);
+
+        $cashIn = (float) $shift->cashLogs->where('type', 'cash_in')->sum('amount');
+        $cashOut = (float) $shift->cashLogs->where('type', 'cash_out')->sum('amount');
+        $expectedCash = $shift->status === 'closed' && $shift->expected_cash !== null
+            ? (float) $shift->expected_cash
+            : $shift->calculateExpectedCash();
+
+        $summary = [
+            'total_orders' => $shift->orders->count(),
+            'paid_orders' => $revenueOrders->count(),
+            'cancelled_orders' => $cancelledOrders->count(),
+            'cancelled_amount' => (float) $cancelledOrders->sum('total'),
+            'gross_sales' => (float) $revenueOrders->sum('subtotal'),
+            'discount_total' => (float) $revenueOrders->sum('discount_amount') + (float) $revenueOrders->sum('loyalty_discount'),
+            'tax_total' => (float) $revenueOrders->sum('tax_amount'),
+            'service_charge_total' => (float) $revenueOrders->sum('service_charge'),
+            'net_sales' => (float) $revenueOrders->sum('total'),
+            'payment_breakdown' => $paymentBreakdown,
+            'cash_in' => $cashIn,
+            'cash_out' => $cashOut,
+            'expected_cash' => $expectedCash,
+            'closing_cash' => $shift->closing_cash !== null ? (float) $shift->closing_cash : null,
+            'cash_difference' => $shift->cash_difference !== null ? (float) $shift->cash_difference : null,
+            'categories' => $categoryTotals,
+        ];
+
+        $shiftData = $shift->toArray();
+        unset($shiftData['orders'], $shiftData['store']);
+
+        return Inertia::render('Shifts/Report', [
+            'shift' => $shiftData,
+            'store' => $shift->store,
+            'summary' => $summary,
         ]);
     }
 

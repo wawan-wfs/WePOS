@@ -8,6 +8,8 @@ export interface User {
     email_verified_at?: string;
     avatar?: string;
     is_active?: boolean;
+    has_pin?: boolean;
+    commission_rate?: number;
     roles: Role[];
     permissions: string[];
     created_at: string;
@@ -61,6 +63,11 @@ export interface StoreSettings {
     currency_position: 'before' | 'after';
     decimal_places: number;
     kitchen_display_enabled?: boolean;
+    blind_shift_close?: boolean;
+    kds_sla_minutes?: number;
+    qris_provider?: 'manual' | 'midtrans' | 'xendit' | 'duitku';
+    qris_webhook_secret?: string | null;
+    delivery_channels?: Record<string, { enabled?: boolean; markup_pct?: number; commission_pct?: number }>;
     /** Rupiah spent per loyalty point (0 disables earning) */
     loyalty_idr_per_point?: number;
     /** Rupiah value of one point when redeemed at checkout (0 disables redemption) */
@@ -117,6 +124,7 @@ export interface Product {
     is_featured: boolean;
     has_variants: boolean;
     has_modifiers: boolean;
+    kitchen_station?: 'kitchen' | 'bar' | 'pastry' | 'all';
     category?: Category;
     variants?: ProductVariant[];
     modifiers?: Modifier[];
@@ -184,6 +192,8 @@ export interface Order {
     user_id: number;
     customer_id?: number;
     order_type: 'dine_in' | 'takeaway' | 'delivery';
+    sales_channel?: 'gofood' | 'grabfood' | 'shopeefood' | null;
+    channel_commission?: number;
     table_number?: string;
     status: 'pending' | 'processing' | 'ready' | 'completed' | 'cancelled';
     payment_status: 'unpaid' | 'partial' | 'paid' | 'refunded';
@@ -319,6 +329,7 @@ export interface PageProps {
         user: User | null;
     };
     store?: Store;
+    stores?: Array<{ id: number; name: string }>;
     notifications?: {
         unreadCount: number;
     };

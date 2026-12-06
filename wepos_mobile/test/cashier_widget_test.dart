@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -79,7 +80,7 @@ void main() {
       PaymentSheet(
         totals: const CheckoutTotals(subtotal: 50000, total: 50000),
         busy: false,
-        onConfirm: (_, __, ___) {},
+        onConfirm: (_, _, _) {},
       ),
     );
 
@@ -123,6 +124,48 @@ void main() {
     expect(find.text('Pembayaran berhasil'), findsOneWidget);
     expect(find.text('TRX-9'), findsOneWidget);
     expect(find.text('Rp 52.500'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('receipt dialog renders real item names from CheckoutService.buildPayload + server receiptItems', (
+    tester,
+  ) async {
+    final product = Product(
+      id: 12,
+      name: 'Kopi Susu Gula Aren',
+      price: 22000,
+      categoryId: 1,
+    );
+    final payload = CheckoutService.buildPayload(
+      items: [CartItem(product: product, quantity: 2)],
+      orderType: 'takeaway',
+      payments: const [
+        {'payment_method': 'cash', 'amount': 50000},
+      ],
+    );
+
+    final entry = OutboxEntry(
+      localId: 2,
+      idempotencyKey: 'm-real-payload-1',
+      origin: '1:7',
+      fingerprint: 'y',
+      payload: payload,
+      receiptItems: const [
+        {'name': 'Kopi Susu Gula Aren', 'quantity': 2, 'subtotal': 44000},
+      ],
+      status: OutboxStatus.confirmed,
+      orderId: 99,
+      orderNumber: 'TRX-99',
+      total: 44000,
+      change: 6000,
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    );
+
+    await phone(tester, ReceiptDialog(entry: entry));
+
+    expect(find.text('2× Kopi Susu Gula Aren'), findsOneWidget);
+    expect(find.text('Rp 44.000'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 }

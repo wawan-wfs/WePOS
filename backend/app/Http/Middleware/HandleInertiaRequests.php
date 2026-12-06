@@ -72,6 +72,9 @@ class HandleInertiaRequests extends Middleware
                 'currency' => $user->store->currency,
                 'settings' => $user->store->settings,
             ] : null,
+            'stores' => $user
+                ? $user->accessibleStores()->map(fn ($s) => ['id' => $s->id, 'name' => $s->name])->values()->all()
+                : [],
             'notifications' => [
                 'unreadCount' => $unreadNotifications,
             ],

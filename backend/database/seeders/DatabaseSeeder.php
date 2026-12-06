@@ -12,6 +12,7 @@ use App\Models\Tax;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 
@@ -67,6 +68,7 @@ class DatabaseSeeder extends Seeder
             'create_order',
             'void_order',
             'apply_discount',
+            'manage_discounts',
 
             // Products
             'view_products',
@@ -134,6 +136,7 @@ class DatabaseSeeder extends Seeder
             'create_order',
             'void_order',
             'apply_discount',
+            'manage_discounts',
             'view_products',
             'create_products',
             'edit_products',
@@ -286,6 +289,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $makanan->id,
                 'name' => 'Nasi Goreng Special',
+                'image' => 'products/nasi-goreng-special.jpg',
                 'price' => 25000,
                 'cost_price' => 15000,
                 'stock_quantity' => 100,
@@ -293,6 +297,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $makanan->id,
                 'name' => 'Mie Goreng',
+                'image' => 'products/mie-goreng.jpg',
                 'price' => 20000,
                 'cost_price' => 12000,
                 'stock_quantity' => 100,
@@ -300,6 +305,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $makanan->id,
                 'name' => 'Ayam Geprek',
+                'image' => 'products/ayam-geprek.jpg',
                 'price' => 22000,
                 'cost_price' => 14000,
                 'stock_quantity' => 80,
@@ -307,6 +313,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $makanan->id,
                 'name' => 'Ayam Bakar',
+                'image' => 'products/ayam-bakar.jpg',
                 'price' => 28000,
                 'cost_price' => 18000,
                 'stock_quantity' => 50,
@@ -314,6 +321,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $makanan->id,
                 'name' => 'Sate Ayam (10 tusuk)',
+                'image' => 'products/sate-ayam.jpg',
                 'price' => 25000,
                 'cost_price' => 15000,
                 'stock_quantity' => 60,
@@ -322,6 +330,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $minuman->id,
                 'name' => 'Es Teh Manis',
+                'image' => 'products/es-teh-manis.jpg',
                 'price' => 5000,
                 'cost_price' => 2000,
                 'stock_quantity' => 200,
@@ -329,6 +338,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $minuman->id,
                 'name' => 'Es Jeruk',
+                'image' => 'products/es-jeruk.jpg',
                 'price' => 8000,
                 'cost_price' => 4000,
                 'stock_quantity' => 150,
@@ -336,6 +346,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $minuman->id,
                 'name' => 'Kopi Susu',
+                'image' => 'products/kopi-susu.jpg',
                 'price' => 15000,
                 'cost_price' => 7000,
                 'stock_quantity' => 100,
@@ -343,6 +354,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $minuman->id,
                 'name' => 'Jus Alpukat',
+                'image' => 'products/jus-alpukat.jpg',
                 'price' => 18000,
                 'cost_price' => 10000,
                 'stock_quantity' => 80,
@@ -350,6 +362,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $minuman->id,
                 'name' => 'Air Mineral',
+                'image' => 'products/air-mineral.jpg',
                 'price' => 5000,
                 'cost_price' => 2500,
                 'stock_quantity' => 300,
@@ -358,6 +371,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $snack->id,
                 'name' => 'Kentang Goreng',
+                'image' => 'products/kentang-goreng.jpg',
                 'price' => 15000,
                 'cost_price' => 8000,
                 'stock_quantity' => 100,
@@ -365,6 +379,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $snack->id,
                 'name' => 'Tahu Crispy',
+                'image' => 'products/tahu-crispy.jpg',
                 'price' => 12000,
                 'cost_price' => 5000,
                 'stock_quantity' => 120,
@@ -372,6 +387,7 @@ class DatabaseSeeder extends Seeder
             [
                 'category_id' => $snack->id,
                 'name' => 'Pisang Goreng',
+                'image' => 'products/pisang-goreng.svg',
                 'price' => 10000,
                 'cost_price' => 4000,
                 'stock_quantity' => 100,
@@ -379,6 +395,13 @@ class DatabaseSeeder extends Seeder
         ];
 
         foreach ($products as $productData) {
+            if (! app()->runningUnitTests() && ! empty($productData['image'])) {
+                $asset = database_path('seeders/assets/'.$productData['image']);
+                if (is_file($asset) && ! Storage::disk('public')->exists($productData['image'])) {
+                    Storage::disk('public')->put($productData['image'], (string) file_get_contents($asset));
+                }
+            }
+
             Product::create([
                 'store_id' => $store->id,
                 ...$productData,

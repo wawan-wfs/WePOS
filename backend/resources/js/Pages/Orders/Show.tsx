@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Card, CardHeader, CardTitle, CardBody, Badge, Button, Modal, Textarea, PageHeader, toast, cn } from '@/Components/ui';
-import { ArrowLeft, Receipt, User, CreditCard, ShoppingCart, Printer, Ban, Undo2, CheckCircle2, CircleDot, XCircle, Ticket, Phone, Utensils, Store } from 'lucide-react';
+import { Card, CardHeader, CardTitle, CardBody, Badge, Button, Input, Modal, Textarea, PageHeader, toast, cn } from '@/Components/ui';
+import { ArrowLeft, Receipt, User, CreditCard, ShoppingCart, Printer, Ban, Undo2, CheckCircle2, CircleDot, XCircle, Ticket, Phone, Utensils, Store as StoreIcon, MessageCircle, Lock } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 import { formatCurrency, formatDateTime, orderStatusMeta, orderTypeLabel, paymentMethodLabel, paymentStatusMeta } from '@/lib/format';
-import type { Order } from '@/types';
+import { buildWhatsAppReceiptUrl } from '@/lib/whatsapp';
+import type { Order, Store } from '@/types';
 
 type FullOrder = Order & {
     refunds?: Array<{ id: number; amount: number | string; reason: string; created_at: string; user?: { name: string } }>;
@@ -14,7 +15,8 @@ type FullOrder = Order & {
 
 interface OrderShowProps {
     order: FullOrder;
-    can: { void: boolean; refund: boolean };
+    store?: Pick<Store, 'id' | 'name' | 'address' | 'phone' | 'receipt_footer'> | null;
+    can: { void: boolean; refund: boolean; pin_override?: boolean };
 }
 
 interface Step {
@@ -52,9 +54,10 @@ function buildTimeline(order: FullOrder): Step[] {
     ];
 }
 
-export default function OrderShow({ order, can }: OrderShowProps) {
+export default function OrderShow({ order, store, can }: OrderShowProps) {
     const [dialog, setDialog] = useState<null | 'void' | 'refund'>(null);
     const [reason, setReason] = useState('');
+    const [supervisorPin, setSupervisorPin] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
 
@@ -62,11 +65,12 @@ export default function OrderShow({ order, can }: OrderShowProps) {
     const pay = paymentStatusMeta[order.payment_status] ?? { label: order.payment_status, variant: 'neutral' as const };
     const steps = buildTimeline(order);
 
-    const canVoid = order.status !== 'cancelled' && order.status !== 'completed' && (order.payment_status !== 'paid' || can.void);
-    const canRefund = order.status === 'completed' && order.payment_status === 'paid' && can.refund;
+    const canVoid = order.status !== 'cancelled' && order.status !== 'completed' && (order.payment_status !== 'paid' || can.void || !!can.pin_override);
+    const canRefund = order.status === 'completed' && order.payment_status === 'paid' && (can.refund || !!can.pin_override);
 
     const open = (kind: 'void' | 'refund') => {
         setReason('');
+        setSupervisorPin('');
         setError('');
         setDialog(kind);
     };
@@ -76,9 +80,17 @@ export default function OrderShow({ order, can }: OrderShowProps) {
             setError('Alasan refund wajib diisi');
             return;
         }
+        const needsPin = (dialog === 'refund' && !can.refund) || (dialog === 'void' && order.payment_status === 'paid' && !can.void);
+        if (needsPin && supervisorPin.length !== 6) {
+            setError('Masukkan PIN supervisor 6 digit');
+            return;
+        }
         setBusy(true);
         const url = dialog === 'refund' ? `/pos/orders/${order.id}/refund` : `/pos/orders/${order.id}/cancel`;
-        const res = await apiRequest(url, 'POST', { reason: reason.trim() || null });
+        const res = await apiRequest(url, 'POST', {
+            reason: reason.trim() || null,
+            ...(supervisorPin ? { supervisor_pin: supervisorPin } : {}),
+        });
         setBusy(false);
         if (!res.ok) {
             setError(res.error ?? 'Gagal memproses');
@@ -89,6 +101,31 @@ export default function OrderShow({ order, can }: OrderShowProps) {
         router.reload();
     };
 
+    const waHref = buildWhatsAppReceiptUrl(
+        {
+            storeName: store?.name ?? 'WePOS',
+            storeAddress: store?.address,
+            storeFooter: store?.receipt_footer,
+            orderNumber: order.order_number,
+            createdAt: order.created_at,
+            tableNumber: order.table_number,
+            items: order.items.map((it) => ({
+                name: it.name,
+                quantity: Number(it.quantity),
+                subtotal: Number(it.subtotal),
+                modifiers: it.modifiers,
+            })),
+            subtotal: Number(order.subtotal),
+            discountAmount: Number(order.discount_amount),
+            serviceCharge: Number(order.service_charge),
+            taxAmount: Number(order.tax_amount),
+            total: Number(order.total),
+            paidAmount: Number(order.paid_amount),
+            changeAmount: Number(order.change_amount),
+        },
+        order.customer?.phone
+    );
+
     const lineTotal = (i: Order['items'][number]) => Number(i.subtotal);
 
     return (
@@ -96,6 +133,7 @@ export default function OrderShow({ order, can }: OrderShowProps) {
             title={`Order ${order.order_number}`}
             header={
                 <PageHeader
+                    breadcrumbs={[{ label: 'Orders', href: '/orders' }, { label: order.order_number }]}
                     icon={<Receipt size={24} />}
                     title={order.order_number}
                     subtitle={formatDateTime(order.created_at)}
@@ -115,6 +153,11 @@ export default function OrderShow({ order, can }: OrderShowProps) {
                             <a href={`/receipt/${order.id}`} target="_blank" rel="noopener noreferrer">
                                 <Button variant="secondary" leftIcon={<Printer size={18} />}>
                                     Struk
+                                </Button>
+                            </a>
+                            <a href={waHref} target="_blank" rel="noopener noreferrer">
+                                <Button variant="secondary" leftIcon={<MessageCircle size={18} />}>
+                                    WhatsApp
                                 </Button>
                             </a>
                             {canVoid && (
@@ -294,7 +337,7 @@ export default function OrderShow({ order, can }: OrderShowProps) {
                     <Card>
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2">
-                                <Store size={20} /> Ringkasan
+                                <StoreIcon size={20} /> Ringkasan
                             </CardTitle>
                         </CardHeader>
                         <CardBody>
@@ -371,6 +414,20 @@ export default function OrderShow({ order, can }: OrderShowProps) {
                           : 'Order belum dibayar akan dibatalkan.'}
                 </p>
                 <Textarea label={dialog === 'refund' ? 'Alasan (wajib)' : 'Alasan (opsional)'} value={reason} onChange={(e) => setReason(e.target.value)} error={error} placeholder="mis. pesanan salah / makanan dingin" style={{ minHeight: 84 }} />
+                {((dialog === 'refund' && !can.refund) || (dialog === 'void' && order.payment_status === 'paid' && !can.void)) && (
+                    <div className="mt-3">
+                        <Input
+                            label="PIN Supervisor (6 digit)"
+                            type="password"
+                            inputMode="numeric"
+                            maxLength={6}
+                            placeholder="••••••"
+                            value={supervisorPin}
+                            onChange={(e) => setSupervisorPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                            leftAddon={<Lock size={15} />}
+                        />
+                    </div>
+                )}
             </Modal>
         </AuthenticatedLayout>
     );

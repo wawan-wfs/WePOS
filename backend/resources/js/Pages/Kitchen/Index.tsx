@@ -13,6 +13,7 @@ interface KitchenItem {
     quantity: number;
     notes?: string | null;
     kitchen_status: 'pending' | 'preparing' | 'done';
+    kitchen_station?: 'kitchen' | 'bar' | 'pastry' | 'all';
     modifiers?: Array<{ id: number; name: string }>;
 }
 
@@ -41,10 +42,12 @@ interface ReadyOrder {
 interface KitchenProps {
     orders: KitchenOrder[];
     readyOrders: ReadyOrder[];
+    slaMinutes?: number;
 }
 
 const REFRESH_SECONDS = 15;
 const typeIcon = { dine_in: <Utensils size={14} />, takeaway: <ShoppingBag size={14} />, delivery: <Bike size={14} /> } as const;
+const stationLabel: Record<string, string> = { kitchen: 'Dapur', bar: 'Bar', pastry: 'Pastry', all: 'Semua' };
 
 function chime() {
     try {
@@ -75,18 +78,21 @@ function elapsed(createdAt: string, now: Date) {
     return { sec, label: `${String(m).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`, minutes: m };
 }
 
-const urgency = (minutes: number) => (minutes >= 15 ? 'late' : minutes >= 8 ? 'warn' : 'ok');
+const getUrgency = (minutes: number, slaMinutes: number) =>
+    minutes >= slaMinutes ? 'late' : minutes >= Math.max(1, Math.ceil(slaMinutes * 0.55)) ? 'warn' : 'ok';
 
-export default function KitchenIndex({ orders, readyOrders }: KitchenProps) {
+export default function KitchenIndex({ orders, readyOrders, slaMinutes = 15 }: KitchenProps) {
     const now = useNow(1000);
     const reduced = usePrefersReducedMotion();
     const { toggleTheme, isDark } = useTheme();
     const [sound, setSound] = useLocalStorage<boolean>('wepos-kds-sound', true);
     const [filter, setFilter] = useState('all');
+    const [station, setStation] = useState<'all' | 'kitchen' | 'bar' | 'pastry'>('all');
     const [fullscreen, setFullscreen] = useState(false);
     const [countdown, setCountdown] = useState(REFRESH_SECONDS);
     const [busy, setBusy] = useState<number | null>(null);
     const seen = useRef<Set<number> | null>(null);
+    const overdueSeen = useRef<Set<number>>(new Set());
     const [fresh, setFresh] = useState<Set<number>>(new Set());
 
     // Auto-refresh with a visible countdown; also refresh when the tab becomes visible again
@@ -148,7 +154,30 @@ export default function KitchenIndex({ orders, readyOrders }: KitchenProps) {
         });
     };
 
-    const visible = useMemo(() => (filter === 'all' ? orders : orders.filter((o) => o.order_type === filter)), [orders, filter]);
+    const visible = useMemo(() => {
+        return orders
+            .filter((o) => filter === 'all' || o.order_type === filter)
+            .map((o) => {
+                if (station === 'all') return o;
+                const items = o.items.filter((it) => (it.kitchen_station ?? 'kitchen') === station || it.kitchen_station === 'all');
+                return { ...o, items };
+            })
+            .filter((o) => o.items.length > 0);
+    }, [orders, filter, station]);
+
+    const lateCount = orders.filter((o) => elapsed(o.created_at, now).minutes >= slaMinutes).length;
+
+    // Alert chime when a ticket newly breaches SLA
+    useEffect(() => {
+        const newlyLate = orders.filter(
+            (o) => elapsed(o.created_at, now).minutes >= slaMinutes && !overdueSeen.current.has(o.id)
+        );
+        if (newlyLate.length > 0) {
+            newlyLate.forEach((o) => overdueSeen.current.add(o.id));
+            if (sound) chime();
+        }
+    }, [orders, now, slaMinutes, sound]);
+
     const pending = orders.filter((o) => o.status === 'pending').length;
     const cooking = orders.filter((o) => o.status === 'processing').length;
     const avgWait = orders.length ? Math.round(orders.reduce((s, o) => s + elapsed(o.created_at, now).minutes, 0) / orders.length) : 0;
@@ -192,6 +221,12 @@ export default function KitchenIndex({ orders, readyOrders }: KitchenProps) {
                         <strong>{avgWait}m</strong>
                         <span>Rata-rata</span>
                     </div>
+                    {lateCount > 0 && (
+                        <div className="kds-stat is-late" title={`Target SLA ${slaMinutes} menit`}>
+                            <strong>{lateCount}</strong>
+                            <span>Lewat SLA</span>
+                        </div>
+                    )}
                 </div>
 
                 <div className="kds-tools">
@@ -222,31 +257,44 @@ export default function KitchenIndex({ orders, readyOrders }: KitchenProps) {
 
             <div className="kds-body">
                 <section className="kds-queue">
-                    <FilterChips
-                        className="kds-filter"
-                        value={filter}
-                        onChange={setFilter}
-                        options={[
-                            { value: 'all', label: 'Semua', count: orders.length },
-                            { value: 'dine_in', label: 'Dine In', count: orders.filter((o) => o.order_type === 'dine_in').length },
-                            { value: 'takeaway', label: 'Take Away', count: orders.filter((o) => o.order_type === 'takeaway').length },
-                            { value: 'delivery', label: 'Delivery', count: orders.filter((o) => o.order_type === 'delivery').length },
-                        ]}
-                    />
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <FilterChips
+                            className="kds-filter"
+                            value={filter}
+                            onChange={setFilter}
+                            options={[
+                                { value: 'all', label: 'Semua', count: orders.length },
+                                { value: 'dine_in', label: 'Dine In', count: orders.filter((o) => o.order_type === 'dine_in').length },
+                                { value: 'takeaway', label: 'Take Away', count: orders.filter((o) => o.order_type === 'takeaway').length },
+                                { value: 'delivery', label: 'Delivery', count: orders.filter((o) => o.order_type === 'delivery').length },
+                            ]}
+                        />
+                        <FilterChips
+                            className="kds-filter"
+                            value={station}
+                            onChange={(v) => setStation(v as 'all' | 'kitchen' | 'bar' | 'pastry')}
+                            options={[
+                                { value: 'all', label: 'Semua stasiun' },
+                                { value: 'kitchen', label: 'Dapur' },
+                                { value: 'bar', label: 'Bar' },
+                                { value: 'pastry', label: 'Pastry' },
+                            ]}
+                        />
+                    </div>
 
                     {visible.length === 0 ? (
                         <div className="kds-empty">
-                            <div className="kds-empty-icon anim-float">
-                                <ChefHat size={56} />
+                            <div className="kds-empty-icon">
+                                <ChefHat size={48} />
                             </div>
-                            <h2>Dapur santai 🎉</h2>
+                            <h2>Belum ada pesanan masuk</h2>
                             <p>Order baru akan muncul di sini otomatis.</p>
                         </div>
                     ) : (
                         <div className="kds-grid">
                             {visible.map((order, i) => {
                                 const t = elapsed(order.created_at, now);
-                                const level = urgency(t.minutes);
+                                const level = getUrgency(t.minutes, slaMinutes);
                                 const done = order.items.filter((it) => it.kitchen_status === 'done').length;
                                 const isNew = fresh.has(order.id);
                                 return (
@@ -291,7 +339,12 @@ export default function KitchenIndex({ orders, readyOrders }: KitchenProps) {
                                                     >
                                                         <span className="kds-qty">{item.quantity}</span>
                                                         <span className="kds-item-main">
-                                                            <strong>{item.name}</strong>
+                                                            <strong>
+                                                                {item.name}
+                                                                {station === 'all' && item.kitchen_station && item.kitchen_station !== 'kitchen' && (
+                                                                    <small className="ml-1.5 px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10">{stationLabel[item.kitchen_station] ?? item.kitchen_station}</small>
+                                                                )}
+                                                            </strong>
                                                             {item.modifiers && item.modifiers.length > 0 && (
                                                                 <small>{item.modifiers.map((m) => m.name.split(': ')[1] ?? m.name).join(' • ')}</small>
                                                             )}

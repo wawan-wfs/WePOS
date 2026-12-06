@@ -30,16 +30,39 @@ class SelfOrderController extends Controller
         $categories = $store->categories()->orderBy('position')->orderBy('name')->get(['id', 'name']);
         $products = Product::where('store_id', $store->id)
             ->where('is_active', true)
+            ->with([
+                'variants' => fn ($q) => $q->where('is_active', true)->orderBy('id'),
+                'modifiers' => fn ($q) => $q->where('is_active', true),
+                'modifiers.options' => fn ($q) => $q->where('is_active', true)->orderBy('position'),
+            ])
             ->orderBy('name')
-            ->get(['id', 'name', 'price', 'category_id', 'image', 'description', 'stock_quantity', 'track_stock'])
+            ->get()
             ->map(fn (Product $p) => [
                 'id' => $p->id,
                 'name' => $p->name,
                 'price' => (float) $p->price,
                 'category_id' => $p->category_id,
-                'image' => $p->image,
                 'description' => $p->description,
                 'sold_out' => $p->track_stock && $p->stock_quantity < 1,
+                'variants' => $p->variants->map(fn ($v) => [
+                    'id' => $v->id,
+                    'name' => $v->name,
+                    'price' => (float) $v->price,
+                    'sold_out' => $p->track_stock && $v->stock_quantity < 1,
+                ])->values(),
+                'modifiers' => $p->modifiers->map(fn ($m) => [
+                    'id' => $m->id,
+                    'name' => $m->name,
+                    'is_required' => (bool) $m->is_required,
+                    'min_selections' => (int) $m->min_selections,
+                    'max_selections' => (int) $m->max_selections,
+                    'options' => $m->options->map(fn ($o) => [
+                        'id' => $o->id,
+                        'name' => $o->name,
+                        'price' => (float) $o->price,
+                        'is_default' => (bool) $o->is_default,
+                    ])->values(),
+                ])->values(),
             ]);
 
         return Inertia::render('SelfOrder/Index', [
@@ -58,8 +81,11 @@ class SelfOrderController extends Controller
         $validated = $request->validate([
             'items' => ['required', 'array', 'min:1', 'max:30'],
             'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
+            'items.*.variant_id' => ['nullable', 'integer', 'min:1'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:20'],
             'items.*.notes' => ['nullable', 'string', 'max:200'],
+            'items.*.modifiers' => ['nullable', 'array', 'max:20'],
+            'items.*.modifiers.*.modifier_option_id' => ['required', 'integer', 'min:1'],
             'customer_name' => ['nullable', 'string', 'max:60'],
             'idempotency_key' => ['nullable', 'string', 'max:64'],
         ]);
@@ -80,8 +106,12 @@ class SelfOrderController extends Controller
         $items = collect($validated['items'])
             ->map(fn (array $line) => [
                 'product_id' => (int) $line['product_id'],
+                'variant_id' => !empty($line['variant_id']) ? (int) $line['variant_id'] : null,
                 'quantity' => (int) $line['quantity'],
                 'notes' => $line['notes'] ?? null,
+                'modifiers' => collect($line['modifiers'] ?? [])
+                    ->map(fn (array $m) => ['modifier_option_id' => (int) $m['modifier_option_id']])
+                    ->all(),
             ])
             ->all();
 

@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, usePage } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { PageHeader, cn } from '@/Components/ui';
-import { Bell, Database, History, Palette, Percent, Receipt, Settings, Shield, Store, Users } from 'lucide-react';
+import { Bell, Database, History, Palette, Percent, Receipt, Settings, Store } from 'lucide-react';
 import { can } from '@/lib/navigation';
 import type { PageProps } from '@/types';
 
@@ -31,10 +31,8 @@ const groups: Array<{ title: string; items: NavEntry[] }> = [
         ],
     },
     {
-        title: 'Akses & data',
+        title: 'Sistem',
         items: [
-            { name: 'Karyawan', description: 'Akun pengguna', href: '/employees', icon: <Users size={18} />, permission: 'manage_users' },
-            { name: 'Peran & izin', description: 'Hak akses per peran', href: '/roles', icon: <Shield size={18} />, permission: 'manage_roles' },
             { name: 'Backup', description: 'Cadangan database', href: '/backup', icon: <Database size={18} />, permission: 'manage_settings' },
             { name: 'Log aktivitas', description: 'Jejak audit', href: '/activity-log', icon: <History size={18} />, permission: 'manage_settings' },
         ],

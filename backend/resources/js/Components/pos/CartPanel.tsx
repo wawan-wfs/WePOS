@@ -5,14 +5,32 @@ import { ProductImage } from '@/Components/ProductImage';
 import { formatCurrency } from '@/lib/format';
 import { lineTotal, modifiersPerUnit, type Totals } from '@/lib/pricing';
 import type { CartLine } from '@/hooks/usePosCart';
-import type { DiscountOption, OrderType, PosCustomer } from './types';
+import type { DiscountOption, HeldOrder, OrderType, PosCustomer, SalesChannel } from './types';
+
+interface DeliveryChannelMeta {
+    enabled?: boolean;
+    markup_pct?: number;
+    commission_pct?: number;
+}
+
+const channelLabels: Record<SalesChannel, string> = {
+    gofood: 'GoFood',
+    grabfood: 'GrabFood',
+    shopeefood: 'ShopeeFood',
+};
 
 interface CartPanelProps {
     lines: CartLine[];
     leaving: string[];
     totals: Totals;
+    appendOrder?: HeldOrder | null;
+    onCancelAppend?: () => void;
+    onAppendSubmit?: () => void;
     orderType: OrderType;
     onOrderType: (t: OrderType) => void;
+    salesChannel?: SalesChannel | null;
+    onSalesChannel?: (ch: SalesChannel | null) => void;
+    deliveryChannels?: Record<string, DeliveryChannelMeta>;
     customer: PosCustomer | null;
     onPickCustomer: () => void;
     loyaltyPoints: number;
@@ -48,8 +66,14 @@ export const CartPanel: React.FC<CartPanelProps> = ({
     lines,
     leaving,
     totals,
+    appendOrder,
+    onCancelAppend,
+    onAppendSubmit,
     orderType,
     onOrderType,
+    salesChannel = null,
+    onSalesChannel,
+    deliveryChannels,
     customer,
     onPickCustomer,
     loyaltyPoints,
@@ -96,21 +120,61 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                         <span ref={cartIconRef} className="pos-cart-icon">
                             <ShoppingCart size={20} />
                         </span>
-                        Keranjang
+                        {appendOrder ? `Tambah ke ${appendOrder.order_number}` : 'Keranjang'}
                         {totals.itemsCount > 0 && (
                             <Badge key={totals.itemsCount} variant="primary" className="anim-bump">
                                 {totals.itemsCount}
                             </Badge>
                         )}
                     </h2>
-                    {!empty && (
+                    {appendOrder && onCancelAppend ? (
+                        <button type="button" className="pos-clear" onClick={onCancelAppend}>
+                            <X size={14} /> Batal tambah
+                        </button>
+                    ) : !empty ? (
                         <button type="button" className="pos-clear" onClick={onClear}>
                             <Trash2 size={14} /> Kosongkan
                         </button>
-                    )}
+                    ) : null}
                 </div>
 
-                <Segmented options={typeOptions} value={orderType} onChange={onOrderType} size="sm" className="pos-type" />
+                {appendOrder ? (
+                    <div className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: 'var(--color-primary-500)', background: 'var(--bg-subtle)' }}>
+                        <strong>Mode Open Bill:</strong> item baru akan ditambahkan ke <strong>{appendOrder.order_number}</strong>
+                        {appendOrder.table_number ? ` (${appendOrder.table_number})` : ''}.
+                    </div>
+                ) : (
+                    <>
+                        <Segmented options={typeOptions} value={orderType} onChange={onOrderType} size="sm" className="pos-type" />
+
+                        {orderType === 'delivery' && onSalesChannel && (
+                            <div className="pos-channel-pills">
+                                <button
+                                    type="button"
+                                    onClick={() => onSalesChannel(null)}
+                                    className={cn('pos-channel-pill', !salesChannel && 'is-active')}
+                                >
+                                    Reguler
+                                </button>
+                                {(['gofood', 'grabfood', 'shopeefood'] as SalesChannel[]).map((ch) => {
+                                    const cfg = deliveryChannels?.[ch];
+                                    if (cfg && cfg.enabled === false) return null;
+                                    const markup = Number(cfg?.markup_pct ?? 0);
+                                    const active = salesChannel === ch;
+                                    return (
+                                        <button
+                                            key={ch}
+                                            type="button"
+                                            onClick={() => onSalesChannel(ch)}
+                                            className={cn('pos-channel-pill', active && 'is-active')}
+                                        >
+                                            {channelLabels[ch]}
+                                            {markup > 0 ? ` +${markup}%` : ''}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
 
                 <div className="pos-pickers">
                     <button type="button" className={cn('pos-picker', customer && 'is-set')} onClick={onPickCustomer}>
@@ -148,13 +212,15 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                         </span>
                     </div>
                 )}
+                    </>
+                )}
             </div>
 
             {/* Lines */}
             <div className="pos-cart-lines">
                 {empty ? (
                     <div className="pos-cart-empty">
-                        <div className="pos-cart-empty-icon anim-float">
+                        <div className="pos-cart-empty-icon">
                             <ShoppingCart size={34} />
                         </div>
                         <p className="pos-cart-empty-title">Keranjang kosong</p>
@@ -172,7 +238,10 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                                             <ProductImage src={line.product.image} name={line.product.name} size="sm" />
                                         </div>
                                         <div className="pos-line-info">
-                                            <h4>{line.product.name}</h4>
+                                            <h4>
+                                                {line.product.name}
+                                                {line.variant ? <span className="ml-1 text-xs font-normal text-muted">({line.variant.name})</span> : null}
+                                            </h4>
                                             <p>
                                                 {formatCurrency(unit)} <span>× {line.quantity}</span>
                                             </p>
@@ -257,6 +326,8 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                                 <div className="pos-voucher-input">
                                     <Ticket size={15} />
                                     <input
+                                        id="pos-voucher-code"
+                                        name="voucher_code"
                                         value={code}
                                         placeholder="Kode voucher"
                                         onChange={(e) => {
@@ -299,13 +370,29 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                 )}
 
                 <div className="pos-summary">
+                    {orderType === 'delivery' && salesChannel && (
+                        <div className="pos-summary-row is-info">
+                            <span>Channel {channelLabels[salesChannel]}</span>
+                            <span>
+                                {Number(deliveryChannels?.[salesChannel]?.markup_pct ?? 0) > 0
+                                    ? `Markup +${deliveryChannels?.[salesChannel]?.markup_pct}%`
+                                    : 'Harga Channel'}
+                            </span>
+                        </div>
+                    )}
                     <div className="pos-summary-row">
                         <span>Subtotal</span>
                         <span>{formatCurrency(totals.subtotal)}</span>
                     </div>
                     {totals.discountAmount > 0 && (
                         <div className="pos-summary-row is-discount anim-fade-down">
-                            <span>Diskon{voucher ? ` (${voucher.code})` : ''}</span>
+                            <span>
+                                {voucher
+                                    ? `Diskon (${voucher.code})`
+                                    : totals.appliedPromo?.name
+                                      ? `Promo otomatis (${totals.appliedPromo.name})`
+                                      : 'Diskon'}
+                            </span>
                             <span>−{formatCurrency(totals.discountAmount)}</span>
                         </div>
                     )}
@@ -333,14 +420,25 @@ export const CartPanel: React.FC<CartPanelProps> = ({
                     </div>
                 </div>
 
-                <div className="pos-actions">
-                    <Button variant="secondary" size="lg" onClick={onHold} disabled={empty || !shiftOpen || busy} title="Simpan order tanpa bayar (F8)">
-                        <PauseCircle size={18} /> Simpan
-                    </Button>
-                    <Button size="lg" className="pos-pay-btn" onClick={onPay} disabled={empty || !shiftOpen || busy} title="Bayar (F9)">
-                        <CreditCard size={18} /> Bayar <Kbd className="pos-kbd">F9</Kbd>
-                    </Button>
-                </div>
+                {appendOrder ? (
+                    <div className="pos-actions">
+                        <Button variant="secondary" size="lg" onClick={onCancelAppend} disabled={busy}>
+                            Batal
+                        </Button>
+                        <Button size="lg" className="pos-pay-btn" onClick={onAppendSubmit} disabled={empty || !shiftOpen || busy} isLoading={busy}>
+                            <Plus size={18} /> Simpan ke Bill
+                        </Button>
+                    </div>
+                ) : (
+                    <div className="pos-actions">
+                        <Button variant="secondary" size="lg" onClick={onHold} disabled={empty || !shiftOpen || busy} title="Simpan order tanpa bayar (F8)">
+                            <PauseCircle size={18} /> Simpan
+                        </Button>
+                        <Button size="lg" className="pos-pay-btn" onClick={onPay} disabled={empty || !shiftOpen || busy} title="Bayar (F9)">
+                            <CreditCard size={18} /> Bayar <Kbd className="pos-kbd">F9</Kbd>
+                        </Button>
+                    </div>
+                )}
                 {!shiftOpen && (
                     <p className="pos-shift-warning">
                         <Store size={13} /> Buka shift terlebih dahulu untuk bertransaksi

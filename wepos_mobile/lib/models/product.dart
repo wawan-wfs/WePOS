@@ -2,6 +2,7 @@ class Product {
   final int id;
   final String name;
   final String? sku;
+  final String? barcode;
   final double price;
   final String? imageUrl;
   final int categoryId;
@@ -17,6 +18,7 @@ class Product {
     required this.id,
     required this.name,
     this.sku,
+    this.barcode,
     required this.price,
     this.imageUrl,
     required this.categoryId,
@@ -55,6 +57,7 @@ class Product {
       id: parseInt(json['id']),
       name: json['name'] ?? '',
       sku: json['sku'],
+      barcode: json['barcode']?.toString(),
       price: parsePrice(json['price']),
       imageUrl: json['image'],
       categoryId: parseInt(json['category_id']),
@@ -76,12 +79,14 @@ class Product {
     'id': id,
     'name': name,
     'sku': sku,
+    'barcode': barcode,
     'price': price,
     'image': imageUrl,
     'category_id': categoryId,
     'stock': stock,
     'track_stock': trackStock,
     'has_modifiers': hasModifiers,
+    'has_variants': hasVariants,
   };
 }
 

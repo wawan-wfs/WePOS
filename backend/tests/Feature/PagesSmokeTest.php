@@ -56,10 +56,10 @@ class PagesSmokeTest extends TestCase
             '/dashboard', '/pos', '/orders', '/orders?status=active', '/orders?search=ORD&payment_status=paid',
             '/tables', '/reservations', '/kitchen',
             '/products', '/products/create', '/categories', '/modifiers', '/discounts',
-            '/inventory', '/stock-opname', '/suppliers', '/purchase-orders',
+            '/inventory', '/ingredients', '/stock-opname', '/suppliers', '/purchase-orders', '/stock-transfers',
             '/customers', '/customers?tier=bronze&sort=total_spent&dir=desc', '/shifts', '/expenses',
-            '/reports', '/reports?period=month', '/reports?period=year', '/reports?from=2024-01-01&to=2024-02-01', '/analytics',
-            '/employees', '/roles',
+            '/reports', '/reports?period=month', '/reports?period=year', '/reports?from=2024-01-01&to=2024-02-01', '/reports/consolidated', '/analytics',
+            '/attendance', '/attendance/kiosk', '/employees', '/roles',
             '/storesetting', '/settings/receipt', '/settings/tax', '/settings/notifications', '/settings/appearance',
             '/activity-log', '/backup', '/notifications',
         ]);

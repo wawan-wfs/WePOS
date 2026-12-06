@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, router, usePage } from '@inertiajs/react';
-import { Menu, X, LogOut, ChevronDown, Sun, Moon, Bell, Search, Settings, ChevronsLeft, Command } from 'lucide-react';
-import { cn, Avatar, Dropdown, Kbd, PageTransition, Tooltip } from '@/Components/ui';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
+import { Menu, X, LogOut, ChevronDown, Sun, Moon, Bell, Search, Settings, ChevronsLeft, Command, Building2, Check, Plus, FileBarChart } from 'lucide-react';
+import { cn, Avatar, Button, Dropdown, Input, Kbd, Modal, PageTransition, Tooltip } from '@/Components/ui';
 import { CommandPalette } from '@/Components/CommandPalette';
 import { applyDefaultTheme, useTheme } from '@/hooks/useTheme';
 import { applyAccent } from '@/lib/appearance';
@@ -24,8 +24,8 @@ interface SidebarProps {
 
 const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, collapsed, onToggleCollapsed }) => {
     const { url, props } = usePage<SharedProps>();
-    const permissions = props.auth?.user?.permissions ?? [];
-    const sections: NavSection[] = React.useMemo(() => visibleNavigation(permissions), [permissions]);
+    const rawPermissions = props.auth?.user?.permissions;
+    const sections: NavSection[] = React.useMemo(() => visibleNavigation(rawPermissions ?? []), [rawPermissions]);
     const online = useOnlineStatus();
     const navRef = useRef<HTMLElement>(null);
 
@@ -128,6 +128,24 @@ const Header: React.FC<HeaderProps> = ({ title, onMenuClick, onOpenPalette }) =>
     }, [unread]);
 
     const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+    const stores = props.stores ?? [];
+    const currentStoreId = props.store?.id;
+    const isOwner = user?.roles?.some((r) => r.name === 'owner') ?? false;
+    const [newStoreOpen, setNewStoreOpen] = useState(false);
+    const storeForm = useForm({ name: '', address: '', phone: '' });
+
+    const submitNewStore = (e: React.FormEvent) => {
+        e.preventDefault();
+        storeForm.post('/stores', {
+            preserveScroll: true,
+            onSuccess: () => {
+                setNewStoreOpen(false);
+                storeForm.reset();
+            },
+        });
+    };
+
+    const showStoreSwitcher = stores.length > 1 || isOwner;
 
     return (
         <header className="header">
@@ -135,10 +153,56 @@ const Header: React.FC<HeaderProps> = ({ title, onMenuClick, onOpenPalette }) =>
                 <button className="icon-btn header-menu-btn" onClick={onMenuClick} aria-label="Buka menu">
                     <Menu size={22} />
                 </button>
-                <h1 className="header-title">{title}</h1>
+                <span className="header-title">{title}</span>
             </div>
 
             <div className="header-actions">
+                {showStoreSwitcher && (
+                    <Dropdown
+                        trigger={
+                            <div
+                                className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium hover:bg-tertiary transition cursor-pointer"
+                                style={{ borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
+                                aria-label="Pindah outlet"
+                            >
+                                <Building2 size={15} className="text-muted" />
+                                <span className="max-w-[140px] truncate">{props.store?.name ?? 'Pilih Outlet'}</span>
+                                <ChevronDown size={14} className="text-muted" />
+                            </div>
+                        }
+                        items={[
+                            ...stores.map((s) => ({
+                                label: s.name,
+                                onClick: () => {
+                                    if (s.id !== currentStoreId) {
+                                        router.post('/stores/switch', { store_id: s.id });
+                                    }
+                                },
+                                icon: s.id === currentStoreId ? <Check size={15} /> : <Building2 size={15} />,
+                            })),
+                            ...(can(permissions, 'view_reports')
+                                ? [
+                                      {
+                                          label: 'Laporan Konsolidasi',
+                                          onClick: () => router.visit('/reports/consolidated'),
+                                          icon: <FileBarChart size={15} />,
+                                          divider: true,
+                                      },
+                                  ]
+                                : []),
+                            ...(isOwner
+                                ? [
+                                      {
+                                          label: 'Tambah Outlet Baru',
+                                          onClick: () => setNewStoreOpen(true),
+                                          icon: <Plus size={15} />,
+                                          divider: !can(permissions, 'view_reports'),
+                                      },
+                                  ]
+                                : []),
+                        ]}
+                    />
+                )}
                 <button type="button" className="header-search" onClick={onOpenPalette} aria-label="Cari halaman atau aksi">
                     <Search size={16} />
                     <span className="header-search-label">Cari…</span>
@@ -184,6 +248,30 @@ const Header: React.FC<HeaderProps> = ({ title, onMenuClick, onOpenPalette }) =>
                     ]}
                 />
             </div>
+
+            <Modal
+                isOpen={newStoreOpen}
+                onClose={() => !storeForm.processing && setNewStoreOpen(false)}
+                title="Tambah Outlet Baru"
+                size="sm"
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setNewStoreOpen(false)} disabled={storeForm.processing}>
+                            Batal
+                        </Button>
+                        <Button onClick={submitNewStore} isLoading={storeForm.processing} disabled={!storeForm.data.name.trim()}>
+                            Simpan Outlet
+                        </Button>
+                    </>
+                }
+            >
+                <form onSubmit={submitNewStore} className="space-y-3">
+                    <Input label="Nama outlet" value={storeForm.data.name} onChange={(e) => storeForm.setData('name', e.target.value)} error={storeForm.errors.name} placeholder="Mis. Cabang Kemang" autoFocus />
+                    <Input label="Telepon" value={storeForm.data.phone} onChange={(e) => storeForm.setData('phone', e.target.value)} error={storeForm.errors.phone} placeholder="08xx xxxx xxxx" />
+                    <Input label="Alamat" value={storeForm.data.address} onChange={(e) => storeForm.setData('address', e.target.value)} error={storeForm.errors.address} placeholder="Alamat cabang" />
+                    <button type="submit" hidden />
+                </form>
+            </Modal>
         </header>
     );
 };

@@ -25,8 +25,8 @@ class Period
         $key = (string) $request->get('period', $default);
 
         if ($request->filled('from') || $request->filled('to')) {
-            $start = Carbon::parse($request->get('from', now()->startOfMonth()->toDateString()))->startOfDay();
-            $end = Carbon::parse($request->get('to', now()->toDateString()))->endOfDay();
+            $start = self::parseDate($request->get('from'), now()->startOfMonth())->startOfDay();
+            $end = self::parseDate($request->get('to'), now())->endOfDay();
             if ($end->lt($start)) {
                 [$start, $end] = [$end->copy()->startOfDay(), $start->copy()->endOfDay()];
             }
@@ -49,6 +49,19 @@ class Period
         }
 
         return self::build($key, $start->copy()->startOfDay(), $end);
+    }
+
+    private static function parseDate(mixed $value, Carbon $fallback): Carbon
+    {
+        if (!is_string($value) || trim($value) === '') {
+            return $fallback->copy();
+        }
+
+        try {
+            return Carbon::parse(trim($value));
+        } catch (\Throwable) {
+            return $fallback->copy();
+        }
     }
 
     private static function build(string $key, Carbon $start, Carbon $end): self

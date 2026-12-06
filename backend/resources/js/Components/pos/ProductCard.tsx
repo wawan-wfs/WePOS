@@ -18,7 +18,7 @@ export const ProductCard = React.memo(function ProductCard({ product, qty, index
     const out = tracked && stock <= 0;
     const remaining = tracked ? stock - qty : Number.POSITIVE_INFINITY;
     const low = tracked && stock > 0 && stock <= (product.low_stock_threshold ?? 10);
-    const hasModifiers = (product.modifiers?.length ?? 0) > 0;
+    const hasOptions = (product.modifiers?.length ?? 0) > 0 || (product.variants?.filter((v) => v.is_active !== false).length ?? 0) > 0;
 
     return (
         <button
@@ -41,8 +41,8 @@ export const ProductCard = React.memo(function ProductCard({ product, qty, index
                         {qty}
                     </span>
                 )}
-                {hasModifiers && !out && (
-                    <span className="pos-card-mod" title="Punya opsi tambahan">
+                {hasOptions && !out && (
+                    <span className="pos-card-mod" title="Punya varian / opsi tambahan">
                         <SlidersHorizontal size={12} />
                     </span>
                 )}

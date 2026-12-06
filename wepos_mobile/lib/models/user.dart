@@ -20,15 +20,25 @@ class User {
   });
 
   factory User.fromJson(Map<String, dynamic> json) {
+    final store = json['store'];
+    final rawStoreId =
+        json['store_id'] ?? (store is Map ? store['id'] : null);
+    final parsedStoreId = rawStoreId is num
+        ? rawStoreId.toInt()
+        : int.tryParse('${rawStoreId ?? ''}');
+    if (parsedStoreId == null || parsedStoreId <= 0) {
+      throw const FormatException('store_id pengguna tidak valid.');
+    }
+
     return User(
-      id: json['id'],
-      name: json['name'],
-      email: json['email'],
-      role: json['role'],
+      id: (json['id'] as num).toInt(),
+      name: json['name'] as String,
+      email: json['email'] as String,
+      role: json['role'] as String?,
       isOwner: json['is_owner'] ?? json['role'] == 'owner',
       canRefund: json['can_refund'] == true,
-      storeId: json['store_id'] ?? 1,
-      storeName: json['store']?['name'] ?? json['store_name'],
+      storeId: parsedStoreId,
+      storeName: (store is Map ? store['name'] : null) ?? json['store_name'],
     );
   }
 

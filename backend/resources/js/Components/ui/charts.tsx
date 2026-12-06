@@ -114,7 +114,7 @@ interface AreaChartProps {
 export const AreaChart: React.FC<AreaChartProps> = ({
     data,
     height = 240,
-    color = '#6366f1',
+    color = 'var(--color-primary-500)',
     formatValue = (n) => formatNumber(n),
     formatTick = (n) => formatCompact(n),
     className,
@@ -147,12 +147,32 @@ export const AreaChart: React.FC<AreaChartProps> = ({
     const ticks = [0, 0.25, 0.5, 0.75, 1];
     const labelEvery = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(innerW / 64))));
 
-    const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    const pickByClientX = (svg: SVGSVGElement, clientX: number) => {
         if (n === 0) return;
-        const rect = e.currentTarget.getBoundingClientRect();
-        const x = e.clientX - rect.left;
+        const rect = svg.getBoundingClientRect();
+        const x = clientX - rect.left;
         const idx = n === 1 ? 0 : Math.round(((x - pad.left) / innerW) * (n - 1));
         setHover(Math.min(n - 1, Math.max(0, idx)));
+    };
+
+    const onMove = (e: React.MouseEvent<SVGSVGElement>) => pickByClientX(e.currentTarget, e.clientX);
+
+    const onTouch = (e: React.TouchEvent<SVGSVGElement>) => {
+        const touch = e.touches[0];
+        if (touch) pickByClientX(e.currentTarget, touch.clientX);
+    };
+
+    const onKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+        if (n === 0) return;
+        if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            setHover((prev) => (prev === null ? 0 : Math.min(n - 1, prev + 1)));
+        } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            setHover((prev) => (prev === null ? n - 1 : Math.max(0, prev - 1)));
+        } else if (e.key === 'Escape') {
+            setHover(null);
+        }
     };
 
     const hoverPoint = hover !== null ? pts[hover] : null;
@@ -164,7 +184,19 @@ export const AreaChart: React.FC<AreaChartProps> = ({
                 <div className="chart-empty">{emptyLabel}</div>
             ) : (
                 <>
-                    <svg width={width} height={height} onMouseMove={onMove} onMouseLeave={() => setHover(null)} role="img" aria-label="Grafik area">
+                    <svg
+                        width={width}
+                        height={height}
+                        tabIndex={0}
+                        onMouseMove={onMove}
+                        onMouseLeave={() => setHover(null)}
+                        onTouchStart={onTouch}
+                        onTouchMove={onTouch}
+                        onKeyDown={onKeyDown}
+                        onBlur={() => setHover(null)}
+                        role="img"
+                        aria-label="Grafik area. Gunakan tombol panah kiri dan kanan untuk menelusuri nilai."
+                    >
                         <defs>
                             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
                                 <stop offset="0%" stopColor={color} stopOpacity="0.38" />
@@ -256,7 +288,7 @@ interface BarChartProps {
 export const BarChart: React.FC<BarChartProps> = ({
     data,
     height = 220,
-    color = '#6366f1',
+    color = 'var(--color-primary-500)',
     formatValue = (n) => formatNumber(n),
     showValues = false,
     className,
@@ -279,17 +311,21 @@ export const BarChart: React.FC<BarChartProps> = ({
                 {data.map((d, i) => {
                     const pct = top > 0 ? (d.value / top) * 100 : 0;
                     const isMax = highlightMax && i === maxIdx;
+                    const tip = `${d.label}: ${formatValue(d.value)}${d.sub ? ` • ${d.sub}` : ''}`;
                     return (
                         <div key={`${d.label}-${i}`} className="bar-chart-col">
                             <div className="bar-chart-track">
                                 <div
                                     className={cn('bar-chart-bar', isMax && 'is-max')}
+                                    tabIndex={0}
+                                    role="img"
+                                    aria-label={tip}
                                     style={{
                                         height: `${Math.max(pct, d.value > 0 ? 2 : 0)}%`,
-                                        background: d.color ?? `linear-gradient(180deg, ${color}, color-mix(in srgb, ${color} 55%, transparent))`,
+                                        background: d.color ?? color,
                                         animationDelay: `${i * 35}ms`,
                                     }}
-                                    data-tip={`${d.label}: ${formatValue(d.value)}${d.sub ? ` • ${d.sub}` : ''}`}
+                                    data-tip={tip}
                                     data-edge={data.length > 4 ? (i < 2 ? 'left' : i >= data.length - 2 ? 'right' : undefined) : undefined}
                                 >
                                     {showValues && d.value > 0 && <span className="bar-chart-value">{formatCompact(d.value)}</span>}
@@ -356,6 +392,12 @@ export const DonutChart: React.FC<DonutChartProps> = ({ data, size = 180, thickn
                                 strokeDashoffset={dashOffset}
                                 transform={`rotate(-90 ${size / 2} ${size / 2})`}
                                 style={{ transition: `stroke-dasharray 900ms var(--ease-out-expo) ${i * 120}ms, stroke-width 160ms ease`, cursor: 'pointer' }}
+                                tabIndex={0}
+                                role="button"
+                                aria-label={`${d.label}: ${total > 0 ? Math.round((d.value / total) * 100) : 0}%`}
+                                onClick={() => setActive((prev) => (prev === i ? null : i))}
+                                onFocus={() => setActive(i)}
+                                onBlur={() => setActive((prev) => (prev === i ? null : prev))}
                                 onMouseEnter={() => setActive(i)}
                                 onMouseLeave={() => setActive(null)}
                             />

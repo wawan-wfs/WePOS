@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#f6efe6" />
+      <stop offset="100%" stop-color="#e5d7c6" />
+    </radialGradient>
+    <radialGradient id="plateShadow" cx="50%" cy="55%" r="50%">
+      <stop offset="0%" stop-color="#5c4632" stop-opacity="0.28" />
+      <stop offset="70%" stop-color="#5c4632" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#5c4632" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="plate" x1="20%" y1="15%" x2="80%" y2="85%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="65%" stop-color="#f5f1ea" />
+      <stop offset="100%" stop-color="#e4ddd2" />
+    </linearGradient>
+    <linearGradient id="batterA" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#f5bc56" />
+      <stop offset="55%" stop-color="#d88625" />
+      <stop offset="100%" stop-color="#9e5312" />
+    </linearGradient>
+    <linearGradient id="batterB" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#f8ca68" />
+      <stop offset="50%" stop-color="#e1932d" />
+      <stop offset="100%" stop-color="#a85b14" />
+    </linearGradient>
+    <linearGradient id="bananaCore" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffefc1" />
+      <stop offset="100%" stop-color="#f3ca78" />
+    </linearGradient>
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#523012" flood-opacity="0.25" />
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#bg)" />
+  <ellipse cx="256" cy="316" rx="205" ry="128" fill="url(#plateShadow)" />
+
+  <!-- Off-white ceramic plate -->
+  <ellipse cx="256" cy="284" rx="188" ry="118" fill="url(#plate)" stroke="#dfd6ca" stroke-width="3" />
+  <ellipse cx="256" cy="286" rx="142" ry="86" fill="none" stroke="#ebe4da" stroke-width="2" />
+
+  <!-- Fritter 1 (back left) -->
+  <g transform="translate(205 245) rotate(-18)" filter="url(#softShadow)">
+    <path d="M-86,10 C-72,-28 24,-34 84,-10 C98,-4 96,18 82,24 C22,38 -58,34 -86,10 Z" fill="url(#batterA)" />
+    <path d="M-66,2 C-24,-14 26,-16 66,-4" fill="none" stroke="#fce09c" stroke-width="5" stroke-linecap="round" opacity="0.55" />
+    <circle cx="-38" cy="6" r="3" fill="#ffe7ad" opacity="0.7" />
+    <circle cx="14" cy="-3" r="3.5" fill="#7c3a0a" opacity="0.45" />
+    <circle cx="42" cy="8" r="2.5" fill="#ffe7ad" opacity="0.65" />
+  </g>
+
+  <!-- Fritter 2 (back right) -->
+  <g transform="translate(298 252) rotate(16)" filter="url(#softShadow)">
+    <path d="M-84,8 C-62,-26 28,-28 84,-4 C96,2 92,22 76,26 C18,36 -54,30 -84,8 Z" fill="url(#batterB)" />
+    <path d="M-56,0 C-14,-12 30,-10 64,2" fill="none" stroke="#fce2a2" stroke-width="5" stroke-linecap="round" opacity="0.55" />
+    <circle cx="-18" cy="10" r="3" fill="#7c3a0a" opacity="0.45" />
+    <circle cx="24" cy="-4" r="3" fill="#ffe7ad" opacity="0.7" />
+  </g>
+
+  <!-- Fritter 3 (front center) -->
+  <g transform="translate(252 296) rotate(-4)" filter="url(#softShadow)">
+    <path d="M-92,12 C-74,-30 28,-36 90,-10 C104,-3 102,20 84,26 C20,42 -62,36 -92,12 Z" fill="url(#batterB)" />
+    <ellipse cx="78" cy="6" rx="14" ry="10" fill="url(#bananaCore)" opacity="0.9" />
+    <path d="M-68,2 C-22,-16 32,-16 70,-4" fill="none" stroke="#fde4a6" stroke-width="6" stroke-linecap="round" opacity="0.6" />
+    <circle cx="-44" cy="12" r="3.5" fill="#ffe7ad" opacity="0.7" />
+    <circle cx="-6" cy="-6" r="3" fill="#7c3a0a" opacity="0.4" />
+    <circle cx="26" cy="12" r="3.5" fill="#ffe7ad" opacity="0.7" />
+    <circle cx="52" cy="4" r="2.5" fill="#7c3a0a" opacity="0.35" />
+  </g>
+
+  <!-- Subtle chocolate / palm sugar drizzle -->
+  <path d="M180,264 Q212,248 232,272 T284,266 T326,282" fill="none" stroke="#5a2c0c" stroke-width="5" stroke-linecap="round" opacity="0.82" />
+  <path d="M192,292 Q226,278 248,298 T302,292" fill="none" stroke="#5a2c0c" stroke-width="4.5" stroke-linecap="round" opacity="0.78" />
+</svg>

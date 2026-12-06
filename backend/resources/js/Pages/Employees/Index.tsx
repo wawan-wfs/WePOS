@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import SettingsLayout from '@/Layouts/SettingsLayout';
 import { Avatar, Badge, Button, Card, CardBody, Dropdown, FilterChips, Input, Modal, Pagination, SearchInput, Select, Stagger, StatCard, Switch, Table, useConfirm } from '@/Components/ui';
-import { Edit, Eye, EyeOff, KeyRound, MoreVertical, Plus, ShieldCheck, Trash2, UserCheck, UserX, Users } from 'lucide-react';
+import { Edit, Eye, EyeOff, KeyRound, Lock, MoreVertical, Plus, ShieldCheck, Trash2, UserCheck, UserX, Users } from 'lucide-react';
 import { useFilters } from '@/hooks/useUtility';
 import { formatDate } from '@/lib/format';
 import type { PageProps, PaginatedData, User } from '@/types';
@@ -35,8 +35,11 @@ export default function EmployeesIndex({ employees, roles, stats, filters: initi
     const [modalOpen, setModalOpen] = useState(false);
     const [editing, setEditing] = useState<Employee | null>(null);
     const [showPw, setShowPw] = useState(false);
+    const [pinTarget, setPinTarget] = useState<Employee | null>(null);
+    const [pinValue, setPinValue] = useState('');
+    const [pinBusy, setPinBusy] = useState(false);
 
-    const form = useForm({ name: '', email: '', phone: '', role: 'cashier', password: '', is_active: true });
+    const form = useForm({ name: '', email: '', phone: '', role: 'cashier', password: '', commission_rate: '0', is_active: true });
     const assignable = roles.filter((r) => canAssignOwner || r.name !== 'owner');
 
     const openCreate = () => {
@@ -51,7 +54,15 @@ export default function EmployeesIndex({ employees, roles, stats, filters: initi
         setEditing(e);
         form.clearErrors();
         setShowPw(false);
-        form.setData({ name: e.name, email: e.email, phone: e.phone ?? '', role: e.roles?.[0]?.name ?? 'cashier', password: '', is_active: e.is_active !== false });
+        form.setData({
+            name: e.name,
+            email: e.email,
+            phone: e.phone ?? '',
+            role: e.roles?.[0]?.name ?? 'cashier',
+            password: '',
+            commission_rate: String(e.commission_rate ?? 0),
+            is_active: e.is_active !== false,
+        });
         setModalOpen(true);
     };
 
@@ -86,6 +97,26 @@ export default function EmployeesIndex({ employees, roles, stats, filters: initi
         if (ok) router.delete(`/employees/${e.id}`, { preserveScroll: true });
     };
 
+    const openPinModal = (e: Employee) => {
+        setPinTarget(e);
+        setPinValue('');
+    };
+
+    const submitPin = (ev: React.FormEvent) => {
+        ev.preventDefault();
+        if (!pinTarget) return;
+        setPinBusy(true);
+        router.post(
+            `/employees/${pinTarget.id}/pin`,
+            { pin: pinValue.trim() ? pinValue.trim() : null },
+            {
+                preserveScroll: true,
+                onSuccess: () => setPinTarget(null),
+                onFinish: () => setPinBusy(false),
+            }
+        );
+    };
+
     const hasFilters = !!(filters.search || filters.role || filters.is_active);
 
     const columns = [
@@ -110,9 +141,19 @@ export default function EmployeesIndex({ employees, roles, stats, filters: initi
             render: (e: Employee) => {
                 const r = e.roles?.[0]?.name ?? '—';
                 return (
-                    <Badge variant={roleTone[r] ?? 'neutral'}>
-                        <ShieldCheck size={12} /> {labelOf(r)}
-                    </Badge>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                        <Badge variant={roleTone[r] ?? 'neutral'}>
+                            <ShieldCheck size={12} /> {labelOf(r)}
+                        </Badge>
+                        {e.has_pin && (
+                            <Badge variant="info">
+                                <Lock size={11} /> PIN
+                            </Badge>
+                        )}
+                        {Number(e.commission_rate ?? 0) > 0 && (
+                            <Badge variant="success">Komisi {Number(e.commission_rate)}%</Badge>
+                        )}
+                    </div>
                 );
             },
         },
@@ -141,6 +182,7 @@ export default function EmployeesIndex({ employees, roles, stats, filters: initi
                         }
                         items={[
                             { label: 'Ubah', icon: <Edit size={16} />, onClick: () => openEdit(e) },
+                            { label: e.has_pin ? 'Ubah PIN' : 'Atur PIN', icon: <Lock size={16} />, onClick: () => openPinModal(e) },
                             { label: 'Hapus', icon: <Trash2 size={16} />, onClick: () => remove(e), variant: 'danger' as const, divider: true, disabled: e.id === meId },
                         ]}
                     />
@@ -220,7 +262,20 @@ export default function EmployeesIndex({ employees, roles, stats, filters: initi
                         <Input label="Email (untuk login)" type="email" autoComplete="off" value={form.data.email} onChange={(e) => form.setData('email', e.target.value)} error={form.errors.email} />
                         <Input label="Telepon" type="tel" inputMode="tel" value={form.data.phone} onChange={(e) => form.setData('phone', e.target.value)} error={form.errors.phone} />
                     </div>
-                    <Select label="Peran" value={form.data.role} onChange={(e) => form.setData('role', e.target.value)} error={form.errors.role} options={assignable.map((r) => ({ value: r.name, label: labelOf(r.name) }))} />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <Select label="Peran" value={form.data.role} onChange={(e) => form.setData('role', e.target.value)} error={form.errors.role} options={assignable.map((r) => ({ value: r.name, label: labelOf(r.name) }))} />
+                        <Input
+                            label="Komisi penjualan (%)"
+                            type="number"
+                            min={0}
+                            max={100}
+                            step="0.5"
+                            value={form.data.commission_rate}
+                            onChange={(e) => form.setData('commission_rate', e.target.value)}
+                            error={form.errors.commission_rate}
+                            rightAddon={<span className="text-xs text-muted">%</span>}
+                        />
+                    </div>
                     <Input
                         label={editing ? 'Password baru (kosongkan jika tidak diubah)' : 'Password'}
                         type={showPw ? 'text' : 'password'}
@@ -236,6 +291,41 @@ export default function EmployeesIndex({ employees, roles, stats, filters: initi
                         }
                     />
                     <Switch checked={form.data.is_active} onChange={(v) => form.setData('is_active', v)} label="Akun aktif" description="Akun nonaktif tidak bisa login." />
+                    <button type="submit" hidden />
+                </form>
+            </Modal>
+
+            <Modal
+                isOpen={!!pinTarget}
+                onClose={() => !pinBusy && setPinTarget(null)}
+                title={`PIN Supervisor · ${pinTarget?.name ?? ''}`}
+                size="sm"
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setPinTarget(null)} disabled={pinBusy}>
+                            Batal
+                        </Button>
+                        <Button onClick={submitPin} isLoading={pinBusy} disabled={pinValue.length > 0 && pinValue.length !== 6}>
+                            {pinValue.length === 0 && pinTarget?.has_pin ? 'Hapus PIN' : 'Simpan PIN'}
+                        </Button>
+                    </>
+                }
+            >
+                <form onSubmit={submitPin} className="space-y-3">
+                    <p className="text-xs text-muted">
+                        Masukkan 6 digit angka PIN untuk otorisasi void/refund cepat di kasir. Kosongkan jika ingin menghapus PIN yang sudah tersimpan.
+                    </p>
+                    <Input
+                        label="PIN 6 digit"
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        placeholder="••••••"
+                        value={pinValue}
+                        onChange={(e) => setPinValue(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        leftAddon={<Lock size={15} />}
+                        autoFocus
+                    />
                     <button type="submit" hidden />
                 </form>
             </Modal>

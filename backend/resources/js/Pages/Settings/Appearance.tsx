@@ -5,6 +5,7 @@ import { SaveBar } from '@/Components/SaveBar';
 import { Button, Card, CardBody, CardHeader, CardTitle, Switch, cn } from '@/Components/ui';
 import { Check, Monitor, Moon, Palette, PanelLeftClose, Sun } from 'lucide-react';
 import { ACCENT_PRESETS, DEFAULT_ACCENT, applyAccent, isHex } from '@/lib/appearance';
+import { applyDefaultTheme, clearUserThemeOverride, useTheme } from '@/hooks/useTheme';
 import type { Store } from '@/types';
 
 interface AppearanceProps {
@@ -26,6 +27,17 @@ export default function Appearance({ settings }: AppearanceProps) {
         sidebar_compact: a.sidebar_compact ?? false,
     });
     const { data, setData } = form;
+    const { setTheme } = useTheme();
+
+    const previewTheme = (pref: 'dark' | 'light' | 'auto') => {
+        setData('theme', pref);
+        if (pref === 'auto') {
+            clearUserThemeOverride();
+            applyDefaultTheme('auto');
+        } else {
+            setTheme(pref);
+        }
+    };
 
     // Preview the accent live; restore the saved one if the user leaves without saving
     useEffect(() => {
@@ -33,7 +45,18 @@ export default function Appearance({ settings }: AppearanceProps) {
     }, [data.primary_color]);
     useEffect(() => () => applyAccent(a.primary_color), [a.primary_color]);
 
-    const save = () => form.put('/settings/appearance', { preserveScroll: true });
+    const save = () =>
+        form.put('/settings/appearance', {
+            preserveScroll: true,
+            onSuccess: () => {
+                if (data.theme === 'auto') {
+                    clearUserThemeOverride();
+                    applyDefaultTheme('auto');
+                } else {
+                    setTheme(data.theme);
+                }
+            },
+        });
 
     return (
         <SettingsLayout title="Tampilan" subtitle="Warna aksen dan tema bawaan toko" icon={<Palette size={24} />}>
@@ -49,7 +72,7 @@ export default function Appearance({ settings }: AppearanceProps) {
                             const Icon = t.icon;
                             const active = data.theme === t.value;
                             return (
-                                <button key={t.value} type="button" className={cn('theme-choice', active && 'is-active')} onClick={() => setData('theme', t.value)} aria-pressed={active}>
+                                <button key={t.value} type="button" className={cn('theme-choice', active && 'is-active')} onClick={() => previewTheme(t.value)} aria-pressed={active}>
                                     <span className={cn('theme-swatch', `is-${t.value}`)}>
                                         <i />
                                         <i />

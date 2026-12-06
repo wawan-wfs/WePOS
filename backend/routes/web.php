@@ -4,6 +4,7 @@ use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\AnalyticsController;
+use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\BackupController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\CustomerController;
@@ -12,6 +13,7 @@ use App\Http\Controllers\DiscountController;
 use App\Http\Controllers\EmployeeController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\ExportController;
+use App\Http\Controllers\IngredientController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\KitchenController;
 use App\Http\Controllers\ModifierController;
@@ -28,6 +30,8 @@ use App\Http\Controllers\RoleController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\ShiftController;
 use App\Http\Controllers\StockOpnameController;
+use App\Http\Controllers\StockTransferController;
+use App\Http\Controllers\StoreSwitcherController;
 use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\TableController;
 use Illuminate\Support\Facades\Route;
@@ -67,13 +71,17 @@ Route::middleware('auth')->group(function () {
 
     // Dashboard - accessible by all authenticated users
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::post('/stores/switch', [StoreSwitcherController::class, 'switch'])->name('stores.switch');
+    Route::post('/stores', [StoreSwitcherController::class, 'store'])->middleware('role:owner')->name('stores.store');
 
-    // Notifications - accessible by all
+    // Notifications - read for all, delete restricted to settings managers
     Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
     Route::post('/notifications/{notification}/read', [NotificationController::class, 'markRead'])->name('notifications.read');
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead'])->name('notifications.read-all');
-    Route::delete('/notifications/read', [NotificationController::class, 'clearRead'])->name('notifications.clear-read');
-    Route::delete('/notifications/{notification}', [NotificationController::class, 'destroy'])->name('notifications.destroy');
+    Route::middleware('permission:manage_settings')->group(function () {
+        Route::delete('/notifications/read', [NotificationController::class, 'clearRead'])->name('notifications.clear-read');
+        Route::delete('/notifications/{notification}', [NotificationController::class, 'destroy'])->name('notifications.destroy');
+    });
 
     // ===================
     // POS - Kasir Access
@@ -83,21 +91,17 @@ Route::middleware('auth')->group(function () {
             Route::get('/', [POSController::class, 'index'])->name('index');
             Route::post('/orders', [POSController::class, 'createOrder'])->name('orders.store');
             Route::get('/orders/{order}', [POSController::class, 'getOrder'])->name('orders.show');
+            Route::patch('/orders/{order}', [POSController::class, 'appendOrderItems'])->name('orders.append');
             Route::post('/orders/{order}/pay', [POSController::class, 'processPayment'])->name('orders.pay');
+            Route::post('/orders/{order}/qris', [POSController::class, 'generateQris'])->name('orders.qris');
+            Route::get('/orders/{order}/qris/status', [POSController::class, 'qrisStatus'])->name('orders.qris.status');
+            Route::post('/orders/{order}/move-table', [POSController::class, 'moveTable'])->name('orders.move-table');
+            Route::post('/orders/{order}/split', [POSController::class, 'splitOrder'])->name('orders.split');
             Route::post('/orders/{order}/cancel', [POSController::class, 'cancelOrder'])->name('orders.cancel');
+            Route::post('/verify-pin', [POSController::class, 'verifyPin'])->name('verify-pin');
             Route::get('/search/products', [POSController::class, 'searchProducts'])->name('search.products');
             Route::get('/search/customers', [POSController::class, 'searchCustomers'])->name('search.customers');
             Route::post('/customers', [POSController::class, 'createCustomer'])->name('customers.store');
-        });
-
-        // Shifts
-        Route::prefix('shifts')->name('shifts.')->group(function () {
-            Route::get('/', [ShiftController::class, 'index'])->name('index');
-            Route::get('/current', [ShiftController::class, 'current'])->name('current');
-            Route::post('/open', [ShiftController::class, 'open'])->name('open');
-            Route::post('/close', [ShiftController::class, 'close'])->name('close');
-            Route::post('/cash-log', [ShiftController::class, 'addCashLog'])->name('cash-log');
-            Route::get('/{shift}', [ShiftController::class, 'show'])->name('show');
         });
 
         // Receipts
@@ -120,6 +124,31 @@ Route::middleware('auth')->group(function () {
         Route::delete('/reservations/{reservation}', [ReservationController::class, 'cancel'])->name('reservations.cancel');
     });
 
+    // Staff Attendance & Commissions
+    Route::middleware('permission:access_pos|manage_users')->group(function () {
+        Route::get('/attendance', [AttendanceController::class, 'index'])->name('attendance.index');
+        Route::get('/attendance/kiosk', [AttendanceController::class, 'kiosk'])->name('attendance.kiosk');
+        Route::post('/attendance/clock', [AttendanceController::class, 'clock'])->name('attendance.clock');
+        Route::post('/attendance/enroll-face', [AttendanceController::class, 'enrollFace'])->name('attendance.enroll-face');
+        Route::post('/attendance/face', [AttendanceController::class, 'clockFace'])->name('attendance.face');
+    });
+
+    // Shifts (cashier/POS manage their own shifts; finance/manager/owner can view all shifts)
+    Route::prefix('shifts')->name('shifts.')->group(function () {
+        Route::get('/current', [ShiftController::class, 'current'])
+            ->middleware('permission:access_pos|manage_shifts')->name('current');
+        Route::middleware('permission:manage_shifts')->group(function () {
+            Route::post('/open', [ShiftController::class, 'open'])->name('open');
+            Route::post('/close', [ShiftController::class, 'close'])->name('close');
+            Route::post('/cash-log', [ShiftController::class, 'addCashLog'])->name('cash-log');
+        });
+        Route::middleware('permission:manage_shifts|view_all_shifts')->group(function () {
+            Route::get('/', [ShiftController::class, 'index'])->name('index');
+            Route::get('/{shift}/report', [ShiftController::class, 'report'])->name('report');
+            Route::get('/{shift}', [ShiftController::class, 'show'])->name('show');
+        });
+    });
+
     // ===================
     // Orders Management
     // ===================
@@ -128,7 +157,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
     });
 
-    Route::middleware('permission:refund_orders')->group(function () {
+    Route::middleware('permission:access_pos|refund_orders')->group(function () {
         Route::post('/pos/orders/{order}/refund', [POSController::class, 'refundOrder'])->name('pos.orders.refund');
     });
 
@@ -149,6 +178,7 @@ Route::middleware('auth')->group(function () {
     Route::middleware('permission:edit_products')->group(function () {
         Route::get('/products/{product}/edit', [ProductController::class, 'edit'])->name('products.edit');
         Route::put('/products/{product}', [ProductController::class, 'update'])->name('products.update');
+        Route::put('/products/{product}/recipes', [ProductController::class, 'syncRecipes'])->name('products.recipes');
         Route::post('/products/{product}/adjust-stock', [ProductController::class, 'adjustStock'])->name('products.adjust-stock');
         Route::post('/products/{product}/toggle', [ProductController::class, 'toggle'])->name('products.toggle');
     });
@@ -160,7 +190,7 @@ Route::middleware('auth')->group(function () {
     Route::middleware('permission:manage_categories')->group(function () {
         Route::post('/categories/reorder', [CategoryController::class, 'reorder'])->name('categories.reorder');
         Route::post('/categories/{category}/toggle', [CategoryController::class, 'toggle'])->name('categories.toggle');
-        Route::resource('categories', CategoryController::class);
+        Route::resource('categories', CategoryController::class)->except(['show']);
     });
 
     Route::middleware('permission:edit_products')->group(function () {
@@ -172,6 +202,7 @@ Route::middleware('auth')->group(function () {
     // ===================
     Route::middleware('permission:view_inventory')->group(function () {
         Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
+        Route::get('/ingredients', [IngredientController::class, 'index'])->name('ingredients.index');
     });
 
     Route::middleware('permission:stock_opname')->group(function () {
@@ -180,6 +211,11 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::middleware('permission:manage_inventory')->group(function () {
+        Route::post('/ingredients', [IngredientController::class, 'store'])->name('ingredients.store');
+        Route::put('/ingredients/{ingredient}', [IngredientController::class, 'update'])->name('ingredients.update');
+        Route::delete('/ingredients/{ingredient}', [IngredientController::class, 'destroy'])->name('ingredients.destroy');
+        Route::post('/ingredients/{ingredient}/adjust', [IngredientController::class, 'adjust'])->name('ingredients.adjust');
+
         Route::get('/suppliers', [SupplierController::class, 'index'])->name('suppliers.index');
         Route::post('/suppliers', [SupplierController::class, 'store'])->name('suppliers.store');
         Route::put('/suppliers/{supplier}', [SupplierController::class, 'update'])->name('suppliers.update');
@@ -190,18 +226,18 @@ Route::middleware('auth')->group(function () {
         Route::post('/purchase-orders/{po}/status', [PurchaseOrderController::class, 'updateStatus'])->name('purchase-orders.status');
         Route::post('/purchase-orders/{po}/receive', [PurchaseOrderController::class, 'receive'])->name('purchase-orders.receive');
 
+        Route::get('/stock-transfers', [StockTransferController::class, 'index'])->name('stock-transfers.index');
+        Route::post('/stock-transfers', [StockTransferController::class, 'store'])->name('stock-transfers.store');
+        Route::post('/stock-transfers/{transfer}/receive', [StockTransferController::class, 'receive'])->name('stock-transfers.receive');
+
         Route::post('/tables', [TableController::class, 'store'])->name('tables.store');
+        Route::post('/tables/positions', [TableController::class, 'savePositions'])->name('tables.positions');
         Route::delete('/tables/{table}', [TableController::class, 'destroy'])->name('tables.destroy');
     });
 
     // ===================
     // Customers
     // ===================
-    Route::middleware('permission:view_customers')->group(function () {
-        Route::get('/customers', [CustomerController::class, 'index'])->name('customers.index');
-        Route::get('/customers/{customer}', [CustomerController::class, 'show'])->name('customers.show');
-    });
-
     Route::middleware('permission:manage_customers')->group(function () {
         Route::get('/customers/create', [CustomerController::class, 'create'])->name('customers.create');
         Route::post('/customers', [CustomerController::class, 'store'])->name('customers.store');
@@ -212,11 +248,17 @@ Route::middleware('auth')->group(function () {
         Route::post('/customers/{customer}/redeem-points', [CustomerController::class, 'redeemPoints'])->name('customers.redeem-points');
     });
 
+    Route::middleware('permission:view_customers')->group(function () {
+        Route::get('/customers', [CustomerController::class, 'index'])->name('customers.index');
+        Route::get('/customers/{customer}', [CustomerController::class, 'show'])->name('customers.show');
+    });
+
     // ===================
     // Reports & Analytics
     // ===================
     Route::middleware('permission:view_reports')->group(function () {
         Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+        Route::get('/reports/consolidated', [ReportController::class, 'consolidated'])->name('reports.consolidated');
         Route::get('/analytics', [AnalyticsController::class, 'index'])->name('analytics.index');
     });
 
@@ -225,6 +267,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/export/expenses', [ExportController::class, 'expensesCsv'])->name('export.expenses');
         Route::get('/export/inventory', [ExportController::class, 'inventoryCsv'])->name('export.inventory');
         Route::get('/export/shifts', [ExportController::class, 'shiftsCsv'])->name('export.shifts');
+        Route::get('/export/pnl', [ExportController::class, 'pnlCsv'])->name('export.pnl');
     });
 
     // ===================
@@ -235,24 +278,28 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::middleware('permission:apply_discount')->group(function () {
+        Route::post('/discounts/validate', [DiscountController::class, 'validate'])->name('discounts.validate');
+    });
+
+    Route::middleware('permission:manage_discounts')->group(function () {
         Route::get('/discounts', [DiscountController::class, 'index'])->name('discounts.index');
         Route::post('/discounts', [DiscountController::class, 'store'])->name('discounts.store');
         Route::put('/discounts/{discount}', [DiscountController::class, 'update'])->name('discounts.update');
         Route::delete('/discounts/{discount}', [DiscountController::class, 'destroy'])->name('discounts.destroy');
         Route::post('/discounts/{discount}/toggle', [DiscountController::class, 'toggleStatus'])->name('discounts.toggle');
-        Route::post('/discounts/validate', [DiscountController::class, 'validate'])->name('discounts.validate');
     });
 
     // ===================
     // User Management
     // ===================
     Route::middleware('permission:manage_users')->group(function () {
-        Route::resource('employees', EmployeeController::class);
+        Route::resource('employees', EmployeeController::class)->except(['show']);
         Route::post('/employees/{employee}/toggle-status', [EmployeeController::class, 'toggleStatus'])->name('employees.toggle-status');
+        Route::post('/employees/{employee}/pin', [EmployeeController::class, 'setPin'])->name('employees.pin');
     });
 
     Route::middleware('permission:manage_roles')->group(function () {
-        Route::resource('roles', RoleController::class);
+        Route::resource('roles', RoleController::class)->except(['show']);
     });
 
     // ===================
@@ -275,10 +322,12 @@ Route::middleware('auth')->group(function () {
 
         Route::get('/activity-log', [ActivityLogController::class, 'index'])->name('activity-log.index');
 
-        Route::get('/backup', [BackupController::class, 'index'])->name('backup.index');
-        Route::post('/backup/create', [BackupController::class, 'create'])->name('backup.create');
-        Route::get('/backup/{backup}/download', [BackupController::class, 'download'])->name('backup.download');
-        Route::post('/backup/{backup}/restore', [BackupController::class, 'restore'])->name('backup.restore');
-        Route::delete('/backup/{backup}', [BackupController::class, 'destroy'])->name('backup.destroy');
+        Route::middleware('role:owner')->group(function () {
+            Route::get('/backup', [BackupController::class, 'index'])->name('backup.index');
+            Route::post('/backup/create', [BackupController::class, 'create'])->name('backup.create');
+            Route::get('/backup/{backup}/download', [BackupController::class, 'download'])->name('backup.download');
+            Route::post('/backup/{backup}/restore', [BackupController::class, 'restore'])->name('backup.restore');
+            Route::delete('/backup/{backup}', [BackupController::class, 'destroy'])->name('backup.destroy');
+        });
     });
 });

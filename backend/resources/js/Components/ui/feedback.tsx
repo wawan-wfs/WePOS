@@ -31,7 +31,6 @@ function emit(type: ToastType, message: string, options?: ToastOptions) {
     if (!message) return;
     if (listeners.size === 0) {
         // Provider not mounted yet (very early call) — fall back to console
-        // eslint-disable-next-line no-console
         console.log(`[${type}] ${message}`);
         return;
     }

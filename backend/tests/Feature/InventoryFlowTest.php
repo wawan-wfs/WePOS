@@ -88,6 +88,8 @@ class InventoryFlowTest extends TestCase
         $supplier = $this->supplier();
         $teh = $this->product('Es Teh Manis');
         $before = $teh->stock_quantity;
+        $oldCost = (float) $teh->cost_price;
+        $expectedCost = round((($before * $oldCost) + (50 * 2500)) / ($before + 50), 2);
 
         $this->actingAs($this->owner)->post('/purchase-orders', [
             'supplier_id' => $supplier->id,
@@ -109,7 +111,7 @@ class InventoryFlowTest extends TestCase
         $this->assertSame('received', $po->status);
         $this->assertNotNull($po->received_date);
         $this->assertSame($before + 50, $teh->fresh()->stock_quantity);
-        $this->assertEquals(2500, $teh->fresh()->cost_price);
+        $this->assertEquals($expectedCost, (float) $teh->fresh()->cost_price);
         $this->assertSame(1, StockLedger::where('product_id', $teh->id)->where('type', 'in')->where('reference_type', 'purchase_order')->count());
 
         // Receiving twice is rejected and does not double-book
@@ -127,6 +129,8 @@ class InventoryFlowTest extends TestCase
         $supplier = $this->supplier();
         $teh = $this->product('Es Teh Manis');
         $before = $teh->stock_quantity;
+        $oldCost = (float) $teh->cost_price;
+        $expectedCost = round((($before * $oldCost) + (50 * 2500)) / ($before + 50), 2);
 
         $this->actingAs($this->owner)->post('/purchase-orders', [
             'supplier_id' => $supplier->id,

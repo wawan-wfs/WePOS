@@ -37,7 +37,7 @@ backend/
   app/Support/                helper
   app/Console/Commands/       perintah artisan (monitor checkpoint, backup, prune)
   routes/web.php (279 ln)     136 deklarasi Route:: (termasuk grup & resource)
-  routes/api.php (32 ln)      14 deklarasi Route:: mobile v1
+  routes/api.php (32 ln)      14 deklarasi Route:: mobile v1 — kontraknya di docs/openapi.json
   resources/js/Pages/         40 halaman Inertia
   resources/js/Components/    ui/* (core, data, feedback, overlay, motion, charts), pos/*
   resources/css/app.css       2.996 ln — design token + komponen glassmorphism, dark-first
@@ -111,5 +111,6 @@ PWA: `public/manifest.webmanifest`, `public/sw.js` (hanya cache aset build + `of
 - Semua model ber-`store_id` memakai trait `App\Models\Concerns\BelongsToStore`: scope global memfilter `store_id` dari user yang sedang login. Query di console/queue/seeder sengaja tidak terfilter (tanpa user). Tetap tulis filter eksplisit untuk query lintas-toko yang disengaja (`withoutGlobalScope('store')`).
 - `OrderService` adalah batas transaksi; jangan menulis order dari controller.
 - Idempotency mobile bergantung pada `checkout_requests` + unique key; jangan ubah payload key tanpa migrasi.
+- Kontrak REST mobile ada di `docs/openapi.json`; `backend/tests/Feature/OpenApiContractTest.php` gagal kalau route `api/v1` dan spec tidak lagi sama, jadi ubah keduanya bersamaan.
 - UI memakai token di `app.css`; jangan menambah hex/ukuran font lepas.
 - Ada file debug di root backend (`check_cashier_menu.php`, `check_roles.php`) dan log nyasar di `wepos_mobile/` (`anly.txt`, `analyze_output.txt`, `build_log.txt`, `verbose_log.txt`).

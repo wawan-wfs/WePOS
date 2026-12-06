@@ -49,6 +49,7 @@ class TableController extends Controller
 
         $tables = Table::where('store_id', $user->store_id)
             ->active()
+            ->orderByRaw('COALESCE(position_y, 999999), COALESCE(position_x, 999999)')
             ->orderBy('name')
             ->get()
             ->map(function (Table $t) use ($activeOrders, $upcoming) {
@@ -127,6 +128,35 @@ class TableController extends Controller
         $table->update(['status' => $validated['status']]);
 
         return back()->with('success', "Status {$table->name} diperbarui.");
+    }
+
+    /**
+     * Save floor-plan coordinates for tables in the current store.
+     */
+    public function savePositions(Request $request)
+    {
+        $user = $request->user();
+        $validated = $request->validate([
+            'tables' => ['required', 'array', 'min:1', 'max:200'],
+            'tables.*.id' => ['required', 'integer'],
+            'tables.*.position_x' => ['required', 'integer', 'min:0', 'max:2000'],
+            'tables.*.position_y' => ['required', 'integer', 'min:0', 'max:2000'],
+        ]);
+
+        foreach ($validated['tables'] as $row) {
+            Table::where('store_id', $user->store_id)
+                ->whereKey($row['id'])
+                ->update([
+                    'position_x' => $row['position_x'],
+                    'position_y' => $row['position_y'],
+                ]);
+        }
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => 'Posisi meja disimpan.']);
+        }
+
+        return back()->with('success', 'Posisi denah meja berhasil disimpan.');
     }
 
     /**

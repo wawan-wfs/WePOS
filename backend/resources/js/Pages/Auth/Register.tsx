@@ -34,26 +34,26 @@ export default function Register() {
                 >
                     <div
                         style={{
-                            width: '64px',
-                            height: '64px',
-                            background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                            borderRadius: '16px',
+                            width: '56px',
+                            height: '56px',
+                            background: 'var(--color-primary-600)',
+                            borderRadius: '14px',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             margin: '0 auto 1rem auto',
                         }}
                     >
-                        <span style={{ fontSize: '1.5rem', fontWeight: 'bold', color: 'white' }}>W</span>
+                        <span style={{ fontSize: '1.5rem', fontWeight: 600, color: 'var(--color-on-primary, #fff)' }}>W</span>
                     </div>
-                    <h1 style={{ fontSize: '1.5rem', fontWeight: 'bold', color: 'white' }}>WePOS Solo</h1>
+                    <h1 style={{ fontSize: '1.5rem', fontWeight: 600, color: 'var(--text-primary)' }}>WePOS Solo</h1>
                 </div>
 
                 <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
-                    <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold', marginBottom: '0.5rem', color: 'white' }}>
+                    <h2 style={{ fontSize: '1.5rem', fontWeight: 600, marginBottom: '0.5rem', color: 'var(--text-primary)' }}>
                         Buat Akun Baru
                     </h2>
-                    <p style={{ color: '#9ca3af' }}>Daftar untuk mulai menggunakan WePOS</p>
+                    <p style={{ color: 'var(--text-muted)' }}>Daftar untuk mulai menggunakan WePOS</p>
                 </div>
 
                 <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -143,9 +143,9 @@ export default function Register() {
                 </form>
 
                 <div style={{ marginTop: '2rem', textAlign: 'center' }}>
-                    <p style={{ fontSize: '0.875rem', color: '#9ca3af' }}>
+                    <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
                         Sudah punya akun?{' '}
-                        <Link href="/login" style={{ color: '#818cf8', fontWeight: '500' }}>
+                        <Link href="/login" style={{ color: 'var(--color-primary-500)', fontWeight: 500 }}>
                             Masuk
                         </Link>
                     </p>

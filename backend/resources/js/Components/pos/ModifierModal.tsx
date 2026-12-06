@@ -4,24 +4,35 @@ import { Modal, Button, AnimatedNumber, cn } from '@/Components/ui';
 import { ProductImage } from '@/Components/ProductImage';
 import { formatCurrency } from '@/lib/format';
 import type { PricedModifier } from '@/lib/pricing';
-import type { PosProduct } from './types';
+import type { PosProduct, PosVariant } from './types';
 
 interface ModifierModalProps {
     product: PosProduct | null;
     onClose: () => void;
-    onConfirm: (product: PosProduct, modifiers: PricedModifier[], quantity: number, notes?: string) => void;
+    onConfirm: (product: PosProduct, modifiers: PricedModifier[], quantity: number, notes?: string, variant?: PosVariant | null) => void;
 }
 
-/** Choose options for a product (required/min/max enforced) + quantity + note. */
+/** Choose variant & options for a product (required/min/max enforced) + quantity + note. */
 export const ModifierModal: React.FC<ModifierModalProps> = ({ product, onClose, onConfirm }) => {
+    const [selectedVariantId, setSelectedVariantId] = useState<number | null>(null);
     const [selected, setSelected] = useState<Record<number, number[]>>({});
     const [quantity, setQuantity] = useState(1);
     const [notes, setNotes] = useState('');
     const [touched, setTouched] = useState(false);
 
+    const variants = useMemo(() => (product?.variants ?? []).filter((v) => v.is_active !== false), [product]);
+    const activeVariant = useMemo(
+        () => variants.find((v) => v.id === selectedVariantId) ?? null,
+        [variants, selectedVariantId]
+    );
+
     // Reset (and pre-select defaults) whenever a different product opens
     useEffect(() => {
         if (!product) return;
+        const activeVars = (product.variants ?? []).filter((v) => v.is_active !== false);
+        const firstAvailable = activeVars.find((v) => !product.track_stock || Number(v.stock_quantity) > 0) ?? activeVars[0] ?? null;
+        setSelectedVariantId(firstAvailable?.id ?? null);
+
         const defaults: Record<number, number[]> = {};
         (product.modifiers ?? []).forEach((m) => {
             const picks = (m.options ?? []).filter((o) => o.is_default).map((o) => o.id);
@@ -33,7 +44,7 @@ export const ModifierModal: React.FC<ModifierModalProps> = ({ product, onClose, 
         setTouched(false);
     }, [product]);
 
-    const modifiers = product?.modifiers ?? [];
+    const modifiers = useMemo(() => product?.modifiers ?? [], [product]);
 
     const toggle = (modifierId: number, optionId: number, max: number) => {
         setSelected((prev) => {
@@ -66,8 +77,10 @@ export const ModifierModal: React.FC<ModifierModalProps> = ({ product, onClose, 
         [modifiers, selected]
     );
 
-    const unit = (Number(product?.price) || 0) + picked.reduce((s, m) => s + m.price, 0);
-    const hasProblems = Object.keys(problems).length > 0;
+    const basePrice = activeVariant ? Number(activeVariant.price) : (Number(product?.price) || 0);
+    const unit = basePrice + picked.reduce((s, m) => s + m.price, 0);
+    const missingVariant = variants.length > 0 && !activeVariant;
+    const hasProblems = Object.keys(problems).length > 0 || missingVariant;
 
     const submit = () => {
         if (!product) return;
@@ -75,7 +88,7 @@ export const ModifierModal: React.FC<ModifierModalProps> = ({ product, onClose, 
             setTouched(true);
             return;
         }
-        onConfirm(product, picked, quantity, notes.trim() || undefined);
+        onConfirm(product, picked, quantity, notes.trim() || undefined, activeVariant);
     };
 
     return (
@@ -109,10 +122,51 @@ export const ModifierModal: React.FC<ModifierModalProps> = ({ product, onClose, 
                         </div>
                         <div style={{ minWidth: 0 }}>
                             <h4 className="font-semibold" style={{ color: 'var(--text-primary)' }}>{product.name}</h4>
-                            <p className="text-sm" style={{ color: 'var(--color-primary-400)', fontWeight: 600 }}>{formatCurrency(product.price)}</p>
+                            <p className="text-sm" style={{ color: 'var(--color-primary-400)', fontWeight: 600 }}>{formatCurrency(basePrice)}</p>
                             {product.description && <p className="text-xs text-muted line-clamp-2">{product.description}</p>}
                         </div>
                     </div>
+
+                    {variants.length > 0 && (
+                        <div className={cn('pos-mod-group', touched && missingVariant && 'has-error')}>
+                            <div className="pos-mod-head">
+                                <h5>Varian</h5>
+                                <div className="flex items-center gap-2">
+                                    <span className="pos-mod-required">Wajib</span>
+                                    <span className="text-xs text-muted">Pilih 1</span>
+                                </div>
+                            </div>
+                            {touched && missingVariant && <p className="form-error">Pilih salah satu varian</p>}
+                            <div className="pos-mod-options">
+                                {variants.map((v) => {
+                                    const isSelected = activeVariant?.id === v.id;
+                                    const out = product.track_stock && Number(v.stock_quantity) <= 0;
+                                    return (
+                                        <button
+                                            key={v.id}
+                                            type="button"
+                                            disabled={out}
+                                            className={cn('pos-mod-option', isSelected && 'is-selected', out && 'opacity-50')}
+                                            onClick={() => setSelectedVariantId(v.id)}
+                                        >
+                                            <span className="pos-mod-check">
+                                                {isSelected && <Check size={12} strokeWidth={3} />}
+                                            </span>
+                                            <span className="pos-mod-option-name">
+                                                {v.name}
+                                                {product.track_stock && (
+                                                    <small className="ml-1.5 text-muted">({out ? 'Habis' : `Stok ${v.stock_quantity}`})</small>
+                                                )}
+                                            </span>
+                                            <span className="pos-mod-option-price has-price">
+                                                {formatCurrency(v.price)}
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
 
                     {modifiers.map((modifier) => {
                         const max = modifier.max_selections || 1;

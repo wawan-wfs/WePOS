@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -11,8 +12,11 @@ class OutboxEntry {
   final String origin;
   final String fingerprint;
   final Map<String, dynamic> payload;
+  final List<Map<String, dynamic>>? displayItems;
+  final List<Map<String, dynamic>>? receiptItems;
   final OutboxStatus status;
   final int attempts;
+  final int serverAttempts;
   final String? lastError;
   final int? orderId;
   final String? orderNumber;
@@ -27,8 +31,11 @@ class OutboxEntry {
     required this.origin,
     required this.fingerprint,
     required this.payload,
+    this.displayItems,
+    this.receiptItems,
     required this.status,
     this.attempts = 0,
+    this.serverAttempts = 0,
     this.lastError,
     this.orderId,
     this.orderNumber,
@@ -46,12 +53,14 @@ class OutboxEntry {
   OutboxEntry copyWith({
     OutboxStatus? status,
     int? attempts,
+    int? serverAttempts,
     String? lastError,
     bool clearError = false,
     int? orderId,
     String? orderNumber,
     double? total,
     double? change,
+    List<Map<String, dynamic>>? receiptItems,
     DateTime? updatedAt,
   }) {
     return OutboxEntry(
@@ -60,8 +69,11 @@ class OutboxEntry {
       origin: origin,
       fingerprint: fingerprint,
       payload: payload,
+      displayItems: displayItems,
+      receiptItems: receiptItems ?? this.receiptItems,
       status: status ?? this.status,
       attempts: attempts ?? this.attempts,
+      serverAttempts: serverAttempts ?? this.serverAttempts,
       lastError: clearError ? null : (lastError ?? this.lastError),
       orderId: orderId ?? this.orderId,
       orderNumber: orderNumber ?? this.orderNumber,
@@ -78,8 +90,11 @@ class OutboxEntry {
     'origin': origin,
     'fingerprint': fingerprint,
     'payload': payload,
+    if (displayItems != null) 'display_items': displayItems,
+    if (receiptItems != null) 'receipt_items': receiptItems,
     'status': status.name,
     'attempts': attempts,
+    'server_attempts': serverAttempts,
     'last_error': lastError,
     'order_id': orderId,
     'order_number': orderNumber,
@@ -90,17 +105,28 @@ class OutboxEntry {
   };
 
   factory OutboxEntry.fromJson(Map<String, dynamic> json) {
+    List<Map<String, dynamic>>? parseItemList(dynamic raw) {
+      if (raw is! List) return null;
+      return raw
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+    }
+
     return OutboxEntry(
       localId: (json['local_id'] as num).toInt(),
       idempotencyKey: json['idempotency_key'] as String,
       origin: json['origin'] as String,
       fingerprint: json['fingerprint'] as String? ?? '',
       payload: Map<String, dynamic>.from(json['payload'] as Map),
+      displayItems: parseItemList(json['display_items']),
+      receiptItems: parseItemList(json['receipt_items']),
       status: OutboxStatus.values.firstWhere(
         (value) => value.name == json['status'],
         orElse: () => OutboxStatus.pending,
       ),
       attempts: (json['attempts'] as num?)?.toInt() ?? 0,
+      serverAttempts: (json['server_attempts'] as num?)?.toInt() ?? 0,
       lastError: json['last_error'] as String?,
       orderId: (json['order_id'] as num?)?.toInt(),
       orderNumber: json['order_number'] as String?,
@@ -187,8 +213,21 @@ class CheckoutOutbox {
   final Duration confirmedRetention;
 
   bool _syncing = false;
+  Future<void> _storageChain = Future<void>.value();
 
   bool get isSyncing => _syncing;
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _storageChain = _storageChain.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (error, stack) {
+        completer.completeError(error, stack);
+      }
+    });
+    return completer.future;
+  }
 
   static String _randomKey() {
     final random = Random.secure();
@@ -207,7 +246,7 @@ class CheckoutOutbox {
           .map((item) => OutboxEntry.fromJson(Map<String, dynamic>.from(item)))
           .toList()
         ..sort((a, b) => a.localId.compareTo(b.localId));
-    } on FormatException {
+    } catch (_) {
       return [];
     }
   }
@@ -215,184 +254,230 @@ class CheckoutOutbox {
   Future<OutboxEntry> enqueue({
     required Map<String, dynamic> payload,
     required String origin,
-  }) async {
-    final list = await entries();
-    final nextId = list.isEmpty
-        ? 1
-        : list.map((entry) => entry.localId).reduce(max) + 1;
-    final now = _clock();
-    final entry = OutboxEntry(
-      localId: nextId,
-      idempotencyKey: _keyFactory(),
-      origin: origin,
-      fingerprint: canonicalPayload(payload),
-      payload: payload,
-      status: OutboxStatus.pending,
-      createdAt: now,
-      updatedAt: now,
-    );
-    list.add(entry);
-    await _save(list);
-    return entry;
+    List<Map<String, dynamic>>? displayItems,
+  }) {
+    return _serialized(() async {
+      final list = await entries();
+      final nextId = list.isEmpty
+          ? 1
+          : list.map((entry) => entry.localId).reduce(max) + 1;
+      final now = _clock();
+      final entry = OutboxEntry(
+        localId: nextId,
+        idempotencyKey: _keyFactory(),
+        origin: origin,
+        fingerprint: canonicalPayload(payload),
+        payload: payload,
+        displayItems: displayItems,
+        status: OutboxStatus.pending,
+        createdAt: now,
+        updatedAt: now,
+      );
+      list.add(entry);
+      await _save(list);
+      return entry;
+    });
   }
 
   Future<SyncReport> sync({required String currentOrigin}) async {
     if (_syncing) {
       final list = await entries();
-      return SyncReport(pending: list.where((e) => e.isOpen).length);
+      return SyncReport(
+        pending: list.where((e) => e.isOpen).length,
+        needsAttention: list
+            .where((e) => e.status == OutboxStatus.needsAttention)
+            .length,
+      );
     }
     _syncing = true;
     try {
-      var list = await entries();
-      final cutoff = _clock().subtract(confirmedRetention);
-      final kept = list.length;
-      list = list
-          .where(
-            (entry) =>
-                !(entry.isConfirmed && entry.updatedAt.isBefore(cutoff)),
-          )
-          .toList();
-      if (list.length != kept) await _save(list);
+      final candidateIds = await _serialized(() async {
+        var list = await entries();
+        final cutoff = _clock().subtract(confirmedRetention);
+        final kept = list.length;
+        list = list
+            .where(
+              (entry) =>
+                  !(entry.isConfirmed && entry.updatedAt.isBefore(cutoff)),
+            )
+            .toList();
+        if (list.length != kept) await _save(list);
+        return list
+            .where((entry) => entry.isOpen)
+            .map((entry) => entry.localId)
+            .toList();
+      });
 
       var sent = 0;
       var authRequired = false;
       var offline = false;
 
-      for (var index = 0; index < list.length; index++) {
-        var entry = list[index];
-        if (!entry.isOpen) continue;
+      for (final localId in candidateIds) {
+        final prepared = await _serialized<OutboxEntry?>(() async {
+          final list = await entries();
+          final index = list.indexWhere((e) => e.localId == localId);
+          if (index == -1) return null;
+          final entry = list[index];
+          if (!entry.isOpen) return null;
 
-        if (entry.origin != currentOrigin) {
-          list[index] = entry.copyWith(
-            status: OutboxStatus.needsAttention,
-            lastError: 'Antrean milik akun atau toko lain.',
+          if (entry.origin != currentOrigin) {
+            list[index] = entry.copyWith(
+              status: OutboxStatus.needsAttention,
+              lastError: 'Antrean milik akun atau toko lain.',
+              updatedAt: _clock(),
+            );
+            await _save(list);
+            return null;
+          }
+
+          if (entry.serverAttempts >= maxAttempts) {
+            list[index] = entry.copyWith(
+              status: OutboxStatus.needsAttention,
+              lastError: 'Terlalu sering gagal. Periksa lalu kirim ulang manual.',
+              updatedAt: _clock(),
+            );
+            await _save(list);
+            return null;
+          }
+
+          final sendingEntry = entry.copyWith(
+            status: OutboxStatus.sending,
+            attempts: entry.attempts + 1,
+            clearError: true,
             updatedAt: _clock(),
           );
+          list[index] = sendingEntry;
           await _save(list);
-          continue;
-        }
+          return sendingEntry;
+        });
 
-        if (entry.attempts >= maxAttempts) {
-          list[index] = entry.copyWith(
-            status: OutboxStatus.needsAttention,
-            lastError: 'Terlalu sering gagal. Periksa lalu kirim ulang manual.',
-            updatedAt: _clock(),
-          );
-          await _save(list);
-          continue;
-        }
-
-        entry = entry.copyWith(
-          status: OutboxStatus.sending,
-          attempts: entry.attempts + 1,
-          clearError: true,
-          updatedAt: _clock(),
-        );
-        list[index] = entry;
-        await _save(list);
+        if (prepared == null) continue;
 
         SendOutcome outcome;
         try {
-          outcome = await sender(entry);
+          outcome = await sender(prepared);
         } catch (error) {
           outcome = SendOutcome.network(error.toString());
         }
 
-        if (outcome.networkError != null || outcome.statusCode == null) {
-          list[index] = entry.copyWith(
-            status: OutboxStatus.pending,
-            lastError: 'Menunggu koneksi. Akan dicoba lagi.',
-            updatedAt: _clock(),
-          );
-          await _save(list);
-          offline = true;
-          break;
-        }
+        final shouldStop = await _serialized<bool>(() async {
+          final list = await entries();
+          final index = list.indexWhere((e) => e.localId == localId);
+          if (index == -1) return false;
+          final latest = list[index];
 
-        final code = outcome.statusCode!;
-        final body = outcome.body;
-
-        if (code == 200 || code == 201) {
-          final data = body?['data'];
-          final id = data is Map ? data['id'] : null;
-          final number = data is Map ? data['order_number'] : null;
-
-          if (id is! num || number is! String || number.isEmpty) {
-            list[index] = entry.copyWith(
+          if (outcome.networkError != null || outcome.statusCode == null) {
+            list[index] = latest.copyWith(
               status: OutboxStatus.pending,
-              lastError: 'Respons server tidak lengkap. Menunggu percobaan ulang.',
+              lastError: 'Menunggu koneksi. Akan dicoba lagi.',
               updatedAt: _clock(),
             );
             await _save(list);
             offline = true;
-            break;
+            return true;
           }
 
-          list[index] = entry.copyWith(
-            status: OutboxStatus.confirmed,
-            orderId: id.toInt(),
-            orderNumber: number,
-            total: (data['total'] as num?)?.toDouble(),
-            change: (data['change_amount'] as num?)?.toDouble(),
-            clearError: true,
+          final code = outcome.statusCode!;
+          final body = outcome.body;
+
+          if (code == 200 || code == 201) {
+            final data = body?['data'];
+            final id = data is Map ? data['id'] : null;
+            final number = data is Map ? data['order_number'] : null;
+
+            if (id is! num || number is! String || number.isEmpty) {
+              list[index] = latest.copyWith(
+                status: OutboxStatus.pending,
+                serverAttempts: latest.serverAttempts + 1,
+                lastError:
+                    'Respons server tidak lengkap. Menunggu percobaan ulang.',
+                updatedAt: _clock(),
+              );
+              await _save(list);
+              offline = true;
+              return true;
+            }
+
+            final rawItems = data['items'];
+            final receiptItems = rawItems is List
+                ? rawItems
+                      .whereType<Map>()
+                      .map((item) => Map<String, dynamic>.from(item))
+                      .toList()
+                : null;
+
+            list[index] = latest.copyWith(
+              status: OutboxStatus.confirmed,
+              orderId: id.toInt(),
+              orderNumber: number,
+              total: (data['total'] as num?)?.toDouble(),
+              change: (data['change_amount'] as num?)?.toDouble(),
+              receiptItems: receiptItems,
+              clearError: true,
+              updatedAt: _clock(),
+            );
+            await _save(list);
+            sent++;
+            return false;
+          }
+
+          if (code == 401) {
+            list[index] = latest.copyWith(
+              status: OutboxStatus.pending,
+              lastError: 'Sesi berakhir. Masuk lagi untuk mengirim.',
+              updatedAt: _clock(),
+            );
+            await _save(list);
+            authRequired = true;
+            return true;
+          }
+
+          if (code == 408 || code == 429 || code >= 500) {
+            list[index] = latest.copyWith(
+              status: OutboxStatus.pending,
+              serverAttempts: latest.serverAttempts + 1,
+              lastError: 'Server sedang sibuk. Akan dicoba lagi.',
+              updatedAt: _clock(),
+            );
+            await _save(list);
+            return true;
+          }
+
+          final errorCode = body?['code'];
+          if (code == 409 && errorCode == 'checkout_in_progress') {
+            list[index] = latest.copyWith(
+              status: OutboxStatus.pending,
+              lastError: 'Checkout masih diproses server. Akan dicoba lagi.',
+              updatedAt: _clock(),
+            );
+            await _save(list);
+            return true;
+          }
+
+          if (code == 409 && errorCode == 'checkout_retry') {
+            list[index] = latest.copyWith(
+              status: OutboxStatus.pending,
+              clearError: true,
+              updatedAt: _clock(),
+            );
+            await _save(list);
+            return false;
+          }
+
+          list[index] = latest.copyWith(
+            status: OutboxStatus.needsAttention,
+            serverAttempts: latest.serverAttempts + 1,
+            lastError: _message(body) ?? 'Checkout ditolak server ($code).',
             updatedAt: _clock(),
           );
           await _save(list);
-          sent++;
-          continue;
-        }
+          return false;
+        });
 
-        if (code == 401) {
-          list[index] = entry.copyWith(
-            status: OutboxStatus.pending,
-            lastError: 'Sesi berakhir. Masuk lagi untuk mengirim.',
-            updatedAt: _clock(),
-          );
-          await _save(list);
-          authRequired = true;
-          break;
-        }
-
-        if (code == 408 || code == 429 || code >= 500) {
-          list[index] = entry.copyWith(
-            status: OutboxStatus.pending,
-            lastError: 'Server sedang sibuk. Akan dicoba lagi.',
-            updatedAt: _clock(),
-          );
-          await _save(list);
-          break;
-        }
-
-        final errorCode = body?['code'];
-        if (code == 409 && errorCode == 'checkout_in_progress') {
-          list[index] = entry.copyWith(
-            status: OutboxStatus.pending,
-            lastError: 'Checkout masih diproses server. Akan dicoba lagi.',
-            updatedAt: _clock(),
-          );
-          await _save(list);
-          break;
-        }
-
-        if (code == 409 && errorCode == 'checkout_retry') {
-          list[index] = entry.copyWith(
-            status: OutboxStatus.pending,
-            clearError: true,
-            updatedAt: _clock(),
-          );
-          await _save(list);
-          continue;
-        }
-
-        list[index] = entry.copyWith(
-          status: OutboxStatus.needsAttention,
-          lastError: _message(body) ?? 'Checkout ditolak server ($code).',
-          updatedAt: _clock(),
-        );
-        await _save(list);
+        if (shouldStop) break;
       }
 
-      final finalList = await entries();
+      final finalList = await _serialized(entries);
       return SyncReport(
         sent: sent,
         pending: finalList
@@ -409,23 +494,28 @@ class CheckoutOutbox {
     }
   }
 
-  Future<void> retry(int localId) async {
-    final list = await entries();
-    final index = list.indexWhere((entry) => entry.localId == localId);
-    if (index == -1 || list[index].isConfirmed) return;
-    list[index] = list[index].copyWith(
-      status: OutboxStatus.pending,
-      attempts: 0,
-      clearError: true,
-      updatedAt: _clock(),
-    );
-    await _save(list);
+  Future<void> retry(int localId) {
+    return _serialized(() async {
+      final list = await entries();
+      final index = list.indexWhere((entry) => entry.localId == localId);
+      if (index == -1 || list[index].isConfirmed) return;
+      list[index] = list[index].copyWith(
+        status: OutboxStatus.pending,
+        attempts: 0,
+        serverAttempts: 0,
+        clearError: true,
+        updatedAt: _clock(),
+      );
+      await _save(list);
+    });
   }
 
-  Future<void> discard(int localId) async {
-    final list = await entries();
-    list.removeWhere((entry) => entry.localId == localId);
-    await _save(list);
+  Future<void> discard(int localId) {
+    return _serialized(() async {
+      final list = await entries();
+      list.removeWhere((entry) => entry.localId == localId);
+      await _save(list);
+    });
   }
 
   Future<void> _save(List<OutboxEntry> list) async {

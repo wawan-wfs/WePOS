@@ -1,5 +1,10 @@
 <?php
 
+if (PHP_VERSION_ID >= 80600) {
+    error_reporting(error_reporting() & ~E_DEPRECATED & ~E_USER_DEPRECATED);
+    ini_set('display_errors', '0');
+}
+
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
 

@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,7 +16,7 @@ void main() {
     await tester.pumpWidget(MyApp(api: api));
     await tester.pumpAndSettle();
     expect(find.text('WePOS Mobile'), findsOneWidget);
-    expect(find.text('LOGIN'), findsOneWidget);
+    expect(find.text('Masuk'), findsOneWidget);
     expect(find.text('BUKA KIOSK PRESENSI'), findsNothing);
 
     await tester.ensureVisible(find.text('Atur alamat server'));

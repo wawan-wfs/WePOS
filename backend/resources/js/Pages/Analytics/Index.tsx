@@ -23,7 +23,7 @@ interface AnalyticsIndexProps {
     employeePerformance: Array<{ name: string; orders: number; revenue: number }>;
 }
 
-const palette = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6', '#f97316', '#94a3b8'];
+const palette = ['#0d9488', '#3b82f6', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6', '#f97316', '#94a3b8'];
 const days = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
 const change = (current: number, previous: number) => {
@@ -174,7 +174,7 @@ export default function AnalyticsIndex({ revenueTrend, topProducts, salesByHour,
                                         max={maxSold}
                                         sub={`${formatNumber(p.sold)} terjual`}
                                         right={formatCurrency(p.revenue)}
-                                        color={palette[i % palette.length]}
+                                        color={i === 0 ? 'var(--color-primary-500)' : 'var(--color-slate-500)'}
                                     />
                                 ))}
                             </div>
@@ -263,7 +263,7 @@ export default function AnalyticsIndex({ revenueTrend, topProducts, salesByHour,
                                         max={maxEmp}
                                         sub={`${formatNumber(e.orders)} order`}
                                         right={formatCurrency(e.revenue)}
-                                        color={palette[i % palette.length]}
+                                        color={i === 0 ? 'var(--color-primary-500)' : 'var(--color-slate-500)'}
                                     />
                                 ))}
                             </div>

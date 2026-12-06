@@ -35,6 +35,7 @@ class Product extends Model
         'is_featured',
         'has_variants',
         'has_modifiers',
+        'kitchen_station',
     ];
 
     protected $casts = [
@@ -106,6 +107,54 @@ class Product extends Model
     }
 
     /**
+     * Per-channel pricing overrides (GoFood / GrabFood / ShopeeFood).
+     */
+    public function channelPrices(): HasMany
+    {
+        return $this->hasMany(ProductChannelPrice::class);
+    }
+
+    /**
+     * BOM / ingredient recipes relationship
+     */
+    public function recipes(): HasMany
+    {
+        return $this->hasMany(ProductRecipe::class);
+    }
+
+    /**
+     * Compute HPP/COGS from active BOM recipes when configured (preferring variant-specific lines).
+     */
+    public function bomCost(?int $variantId = null): ?float
+    {
+        $rows = $this->recipes()->with('ingredient')->get();
+        if ($rows->isEmpty()) {
+            return null;
+        }
+
+        $selected = $variantId
+            ? $rows->where('variant_id', $variantId)
+            : collect();
+
+        if ($selected->isEmpty()) {
+            $selected = $rows->whereNull('variant_id');
+        }
+
+        if ($selected->isEmpty()) {
+            return null;
+        }
+
+        $total = 0.0;
+        foreach ($selected as $line) {
+            if ($line->ingredient) {
+                $total += (float) $line->quantity * (float) $line->ingredient->cost_per_unit;
+            }
+        }
+
+        return round($total, 2);
+    }
+
+    /**
      * Modifiers relationship
      */
     public function modifiers(): BelongsToMany
@@ -142,7 +191,7 @@ class Product extends Model
      */
     public function getFormattedPriceAttribute(): string
     {
-        return 'Rp ' . number_format($this->price, 0, ',', '.');
+        return 'Rp ' . number_format((float) $this->price, 0, ',', '.');
     }
 
     /**

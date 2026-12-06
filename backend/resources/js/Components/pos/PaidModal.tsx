@@ -1,13 +1,40 @@
-import React from 'react';
-import { Printer, Plus } from 'lucide-react';
-import { Modal, Button, SuccessCheck, Confetti, AnimatedNumber } from '@/Components/ui';
+import React, { useEffect, useState } from 'react';
+import { Printer, Plus, MessageCircle } from 'lucide-react';
+import { Modal, Button, Input, SuccessCheck, AnimatedNumber } from '@/Components/ui';
 import { formatCurrency, paymentMethodLabel } from '@/lib/format';
+import { buildWhatsAppReceiptUrl } from '@/lib/whatsapp';
 import type { PaidSummary } from './types';
 
-/** Success screen after a payment: check animation, confetti, change due, receipt actions. */
-export const PaidModal: React.FC<{ summary: PaidSummary | null; onNew: () => void; onPrint: (orderId: number) => void }> = ({ summary, onNew, onPrint }) => (
-    <>
-        <Confetti active={!!summary} pieces={summary && summary.change > 0 ? 80 : 50} />
+/** Success screen after a payment: check animation, change due, receipt and WhatsApp actions. */
+export const PaidModal: React.FC<{
+    summary: PaidSummary | null;
+    storeName: string;
+    onNew: () => void;
+    onPrint: (orderId: number) => void;
+}> = ({ summary, storeName, onNew, onPrint }) => {
+    const [waPhone, setWaPhone] = useState('');
+
+    useEffect(() => {
+        setWaPhone(summary?.customerPhone ?? '');
+    }, [summary?.orderId, summary?.customerPhone]);
+
+    const waHref = summary
+        ? buildWhatsAppReceiptUrl(
+              {
+                  storeName,
+                  orderNumber: summary.orderNumber,
+                  tableNumber: summary.tableNumber,
+                  items: summary.items,
+                  total: summary.total,
+                  paidAmount: summary.tendered,
+                  changeAmount: summary.change,
+                  paymentMethods: summary.methods,
+              },
+              waPhone
+          )
+        : '#';
+
+    return (
         <Modal isOpen={!!summary} onClose={onNew} size="sm" hideClose closeOnBackdrop={false}>
             {summary && (
                 <div className="paid-modal">
@@ -35,16 +62,32 @@ export const PaidModal: React.FC<{ summary: PaidSummary | null; onNew: () => voi
                         </div>
                     )}
 
-                    <div className="flex gap-3" style={{ marginTop: 20 }}>
-                        <Button variant="secondary" className="flex-1" leftIcon={<Printer size={18} />} onClick={() => onPrint(summary.orderId)}>
-                            Cetak struk
+                    <div className="mt-4 text-left">
+                        <Input
+                            label="WhatsApp pelanggan (opsional)"
+                            type="tel"
+                            inputMode="tel"
+                            placeholder="08xx xxxx xxxx"
+                            value={waPhone}
+                            onChange={(e) => setWaPhone(e.target.value)}
+                        />
+                    </div>
+
+                    <div className="flex flex-wrap gap-2" style={{ marginTop: 12 }}>
+                        <Button variant="secondary" className="flex-1" leftIcon={<Printer size={17} />} onClick={() => onPrint(summary.orderId)}>
+                            Struk
                         </Button>
-                        <Button className="flex-1" leftIcon={<Plus size={18} />} onClick={onNew} autoFocus>
+                        <a href={waHref} target="_blank" rel="noopener noreferrer" className="flex-1">
+                            <Button type="button" variant="secondary" className="w-full" leftIcon={<MessageCircle size={17} />}>
+                                WhatsApp
+                            </Button>
+                        </a>
+                        <Button className="w-full" leftIcon={<Plus size={18} />} onClick={onNew} autoFocus>
                             Order baru
                         </Button>
                     </div>
                 </div>
             )}
         </Modal>
-    </>
-);
+    );
+};

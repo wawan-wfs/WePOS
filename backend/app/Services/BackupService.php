@@ -135,7 +135,12 @@ class BackupService
             // Extract entry by entry and refuse anything that would land outside the temp folder
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $name = $zip->getNameIndex($i);
-                if (str_contains($name, '..') || str_starts_with($name, '/')) {
+                if (
+                    str_contains($name, '..') ||
+                    str_starts_with($name, '/') ||
+                    str_starts_with($name, '\\') ||
+                    preg_match('/^[A-Za-z]:/', $name) === 1
+                ) {
                     continue;
                 }
                 $zip->extractTo($tmp, $name);

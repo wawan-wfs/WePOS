@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
@@ -23,7 +25,7 @@ class EmployeeController extends Controller
             ->with('roles');
 
         // Search
-        if ($search = $request->get('search')) {
+        if ($search = $request->input('search')) {
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
                     ->orWhere('email', 'like', "%{$search}%");
@@ -31,17 +33,22 @@ class EmployeeController extends Controller
         }
 
         // Filter by role
-        if ($role = $request->get('role')) {
+        if ($role = $request->input('role')) {
             $query->whereHas('roles', fn($q) => $q->where('name', $role));
         }
 
         // Filter by status
-        if (in_array($request->get('is_active'), ['true', 'false'], true)) {
-            $query->where('is_active', $request->get('is_active') === 'true');
+        if (in_array($request->input('is_active'), ['true', 'false'], true)) {
+            $query->where('is_active', $request->input('is_active') === 'true');
         }
 
         $employees = $query->orderBy('name')
             ->paginate(20)
+            ->through(function (User $emp) {
+                $arr = $emp->toArray();
+                $arr['has_pin'] = $emp->hasPin();
+                return $arr;
+            })
             ->withQueryString();
 
         $roles = Role::where('guard_name', 'web')->get(['id', 'name']);
@@ -62,9 +69,9 @@ class EmployeeController extends Controller
             'editId' => $request->integer('edit') ?: null,
             'canAssignOwner' => $user->hasRole('owner'),
             'filters' => [
-                'search' => $request->get('search', ''),
-                'role' => $request->get('role', ''),
-                'is_active' => $request->get('is_active', ''),
+                'search' => $request->input('search', ''),
+                'role' => $request->input('role', ''),
+                'is_active' => $request->input('is_active', ''),
             ],
         ]);
     }
@@ -88,6 +95,7 @@ class EmployeeController extends Controller
             'password' => ['required', Password::defaults()],
             'role' => ['required', 'string', 'exists:roles,name'],
             'phone' => ['nullable', 'string', 'max:20'],
+            'commission_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'is_active' => ['boolean'],
         ]);
 
@@ -103,6 +111,7 @@ class EmployeeController extends Controller
             'email' => $validated['email'],
             'password' => Hash::make($validated['password']),
             'phone' => $validated['phone'] ?? null,
+            'commission_rate' => $validated['commission_rate'] ?? 0,
             'is_active' => $validated['is_active'] ?? true,
         ]);
 
@@ -139,6 +148,7 @@ class EmployeeController extends Controller
             'password' => ['nullable', Password::defaults()],
             'role' => ['required', 'string', 'exists:roles,name'],
             'phone' => ['nullable', 'string', 'max:20'],
+            'commission_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'is_active' => ['boolean'],
         ]);
 
@@ -150,6 +160,7 @@ class EmployeeController extends Controller
             'name' => $validated['name'],
             'email' => $validated['email'],
             'phone' => $validated['phone'] ?? null,
+            'commission_rate' => $validated['commission_rate'] ?? $employee->commission_rate ?? 0,
             'is_active' => $validated['is_active'] ?? true,
         ]);
 
@@ -187,7 +198,11 @@ class EmployeeController extends Controller
             return back()->with('error', 'Tidak bisa menghapus pemilik terakhir yang aktif.');
         }
 
-        $employee->delete();
+        DB::transaction(function () use ($employee) {
+            $employee->update(['is_active' => false]);
+            DB::table('mobile_tokens')->where('user_id', $employee->id)->delete();
+            $employee->delete();
+        });
 
         return redirect()->route('employees.index')
             ->with('success', 'Karyawan berhasil dihapus.');
@@ -219,7 +234,37 @@ class EmployeeController extends Controller
 
         $employee->update(['is_active' => !$employee->is_active]);
 
+        if (!$employee->is_active) {
+            DB::table('mobile_tokens')->where('user_id', $employee->id)->delete();
+        }
+
         return back()->with('success', $employee->is_active ? 'Karyawan diaktifkan.' : 'Karyawan dinonaktifkan.');
+    }
+
+    /**
+     * Set or clear a 6-digit supervisor PIN for an employee.
+     */
+    public function setPin(Request $request, User $employee)
+    {
+        $user = $request->user();
+        abort_unless($employee->store_id === $user->store_id, 403);
+
+        if ($employee->hasRole('owner') && !$user->hasRole('owner')) {
+            return back()->with('error', 'Hanya pemilik yang dapat mengubah PIN akun pemilik.');
+        }
+
+        $validated = $request->validate([
+            'pin' => ['nullable', 'digits:6'],
+        ]);
+
+        $pin = $validated['pin'] ?? null;
+        $employee->update([
+            'pin_hash' => $pin ? Hash::make($pin) : null,
+        ]);
+
+        ActivityLogger::log('employee', 'pin_updated', $pin ? "Mengatur PIN supervisor {$employee->name}" : "Menghapus PIN supervisor {$employee->name}", $employee, [], $user);
+
+        return back()->with('success', $pin ? "PIN supervisor {$employee->name} berhasil disimpan." : "PIN supervisor {$employee->name} dihapus.");
     }
 
     /**

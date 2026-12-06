@@ -21,20 +21,28 @@ export default function TaxSettings({ store, taxes = [] }: TaxSettingsProps) {
         tax_enabled: !!settings.tax_enabled,
         tax_rate: String(Number(store.tax_rate ?? 0)),
         tax_inclusive: !!settings.tax_inclusive,
+        tax_on_service_charge: !!settings.tax_on_service_charge,
         service_charge_enabled: !!settings.service_charge_enabled,
         service_charge: String(Number(store.service_charge ?? settings.service_charge_percentage ?? 0)),
+        cash_rounding: String(Number(settings.cash_rounding ?? 0)),
     });
     const { data, setData, errors } = form;
 
-    const save = () => form.put('/storesetting', { preserveScroll: true });
+    const save = () => {
+        form.transform((d) => ({ ...d, cash_rounding: Number(d.cash_rounding) || 0 }));
+        form.put('/storesetting', { preserveScroll: true });
+    };
 
-    // Live example on a 100.000 sale (service on the amount, tax inclusive extracted / exclusive added)
+    // Live example on a 100.000 sale (service on the amount, PB1 option, and cash rounding)
     const base = 100000;
     const svcRate = data.service_charge_enabled ? Number(data.service_charge) || 0 : 0;
     const taxRate = data.tax_enabled ? Number(data.tax_rate) || 0 : 0;
     const service = Math.round(base * (svcRate / 100));
-    const tax = Math.round(data.tax_inclusive ? base - base / (1 + taxRate / 100) : base * (taxRate / 100));
-    const total = Math.round(base + service + (data.tax_inclusive ? 0 : tax));
+    const taxBase = data.tax_on_service_charge ? base + service : base;
+    const tax = Math.round(data.tax_inclusive ? taxBase - taxBase / (1 + taxRate / 100) : taxBase * (taxRate / 100));
+    const rawTotal = Math.round(base + service + (data.tax_inclusive ? 0 : tax));
+    const rounding = Number(data.cash_rounding) || 0;
+    const total = rounding === 100 || rounding === 500 ? Math.round(rawTotal / rounding) * rounding : rawTotal;
 
     // ---- presets ----
     const [modalOpen, setModalOpen] = useState(false);
@@ -110,10 +118,38 @@ export default function TaxSettings({ store, taxes = [] }: TaxSettingsProps) {
                 <CardBody>
                     <Switch checked={data.service_charge_enabled} onChange={(v) => setData('service_charge_enabled', v)} label="Tambahkan service charge" description="Dihitung dari nilai setelah diskon, sebelum pajak." />
                     {data.service_charge_enabled && (
-                        <div className="settings-reveal">
+                        <div className="settings-reveal space-y-4">
                             <Input label="Persentase (%)" type="number" min={0} max={100} step="0.01" value={data.service_charge} onChange={(e) => setData('service_charge', e.target.value)} error={errors.service_charge} rightAddon={<span className="text-sm">%</span>} />
+                            {data.tax_enabled && (
+                                <Switch
+                                    checked={data.tax_on_service_charge}
+                                    onChange={(v) => setData('tax_on_service_charge', v)}
+                                    label="Pajak dihitung setelah service charge (PB1)"
+                                    description="Standar restoran Indonesia: PB1 dihitung dari subtotal + service charge."
+                                />
+                            )}
                         </div>
                     )}
+                </CardBody>
+            </Card>
+
+            <Card>
+                <CardHeader>
+                    <CardTitle>Pembulatan total kasir</CardTitle>
+                </CardHeader>
+                <CardBody>
+                    <Segmented
+                        value={data.cash_rounding}
+                        onChange={(v) => setData('cash_rounding', v)}
+                        options={[
+                            { value: '0', label: 'Tanpa pembulatan' },
+                            { value: '100', label: 'Kelipatan Rp 100' },
+                            { value: '500', label: 'Kelipatan Rp 500' },
+                        ]}
+                    />
+                    <p className="text-xs text-muted" style={{ marginTop: 8 }}>
+                        Membulatkan grand total secara otomatis agar uang kembalian lebih praktis.
+                    </p>
                 </CardBody>
             </Card>
 

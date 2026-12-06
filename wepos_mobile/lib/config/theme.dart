@@ -1,26 +1,31 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 class AppTheme {
-  // Dark Theme Colors
-  static const Color primaryColor = Color(0xFF6366F1);
-  static const Color secondaryColor = Color(0xFF8B5CF6);
+  // Primary Accent (Emerald)
+  static const Color primaryColor = Color(0xFF0D9488);
+  static const Color primaryLight = Color(0xFF14B8A6);
+  static const Color primaryDark = Color(0xFF0F766E);
+  static const Color secondaryColor = Color(0xFF10B981);
   static const Color accentColor = Color(0xFF10B981);
 
-  // Dark mode colors
-  static const Color bgDark = Color(0xFF0F172A);
-  static const Color bgCard = Color(0xFF1E293B);
-  static const Color bgCardLight = Color(0xFF334155);
-  static const Color textPrimary = Color(0xFFFFFFFF);
-  static const Color textSecondary = Color(0xFF94A3B8);
-  static const Color textMuted = Color(0xFF64748B);
+  // Graphite Dark mode colors
+  static const Color bgDark = Color(0xFF111315);
+  static const Color bgCard = Color(0xFF181A1D);
+  static const Color bgCardLight = Color(0xFF202327);
+  static const Color borderDark = Color(0xFF2A2E33);
+  static const Color textPrimary = Color(0xFFF3F4F6);
+  static const Color textSecondary = Color(0xFFC4C8CE);
+  static const Color textMuted = Color(0xFF9CA3AF);
 
-  // Light mode colors
-  static const Color bgDarkLight = Color(0xFFF8FAFC);
+  // Paper / Stone Light mode colors (WCAG AA >= 4.5:1)
+  static const Color bgDarkLight = Color(0xFFF7F7F5);
   static const Color bgCardLightMode = Color(0xFFFFFFFF);
-  static const Color bgCardLightModeAlt = Color(0xFFF1F5F9);
-  static const Color textPrimaryLight = Color(0xFF0F172A);
-  static const Color textSecondaryLight = Color(0xFF475569);
-  static const Color textMutedLight = Color(0xFF94A3B8);
+  static const Color bgCardLightModeAlt = Color(0xFFEFECE6);
+  static const Color borderLight = Color(0xFFE2DFD8);
+  static const Color textPrimaryLight = Color(0xFF141517);
+  static const Color textSecondaryLight = Color(0xFF4B5563);
+  static const Color textMutedLight = Color(0xFF59606B);
 
   // Status colors
   static const Color success = Color(0xFF10B981);
@@ -28,44 +33,35 @@ class AppTheme {
   static const Color danger = Color(0xFFEF4444);
   static const Color info = Color(0xFF3B82F6);
 
-  // Gradients
-  static const LinearGradient primaryGradient = LinearGradient(
-    colors: [primaryColor, secondaryColor],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-  );
-
-  static const LinearGradient successGradient = LinearGradient(
-    colors: [Color(0xFF10B981), Color(0xFF059669)],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-  );
-
-  static const LinearGradient dangerGradient = LinearGradient(
-    colors: [Color(0xFFEF4444), Color(0xFFDC2626)],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-  );
-
   // Dark Theme Data
   static ThemeData get darkTheme {
+    const colorScheme = ColorScheme.dark(
+      primary: primaryLight,
+      onPrimary: Color(0xFF071B18),
+      secondary: secondaryColor,
+      onSecondary: Color(0xFF071B18),
+      surface: bgCard,
+      onSurface: textPrimary,
+      onSurfaceVariant: textMuted,
+      surfaceContainerHighest: bgCardLight,
+      outline: borderDark,
+      error: danger,
+      onError: Colors.white,
+    );
+
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       primaryColor: primaryColor,
       scaffoldBackgroundColor: bgDark,
-
-      colorScheme: ColorScheme.dark(
-        primary: primaryColor,
-        secondary: secondaryColor,
-        surface: bgCard,
-        error: danger,
-      ),
-
+      colorScheme: colorScheme,
+      dividerTheme: const DividerThemeData(color: borderDark, thickness: 1),
       appBarTheme: const AppBarTheme(
-        backgroundColor: bgDark,
+        backgroundColor: bgCard,
+        foregroundColor: textPrimary,
         elevation: 0,
-        centerTitle: true,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
         titleTextStyle: TextStyle(
           color: textPrimary,
           fontSize: 18,
@@ -73,18 +69,41 @@ class AppTheme {
         ),
         iconTheme: IconThemeData(color: textPrimary),
       ),
-
       cardTheme: CardThemeData(
         color: bgCard,
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: borderDark),
+        ),
       ),
-
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: primaryColor,
+          foregroundColor: Colors.white,
+          minimumSize: const Size(0, 48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: textPrimary,
+          side: const BorderSide(color: borderDark),
+          minimumSize: const Size(0, 44),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: primaryColor,
           foregroundColor: Colors.white,
           elevation: 0,
+          minimumSize: const Size(0, 48),
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -92,21 +111,26 @@ class AppTheme {
           textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
       ),
-
+      chipTheme: ChipThemeData(
+        backgroundColor: bgCardLight,
+        selectedColor: primaryColor.withValues(alpha: 0.22),
+        side: const BorderSide(color: borderDark),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: bgCardLight,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
+          borderSide: const BorderSide(color: borderDark),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
+          borderSide: const BorderSide(color: borderDark),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: primaryColor, width: 2),
+          borderSide: const BorderSide(color: primaryLight, width: 2),
         ),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 16,
@@ -114,25 +138,22 @@ class AppTheme {
         ),
         hintStyle: const TextStyle(color: textMuted),
       ),
-
-      bottomNavigationBarTheme: const BottomNavigationBarThemeData(
-        backgroundColor: bgCard,
-        selectedItemColor: primaryColor,
-        unselectedItemColor: textMuted,
-        type: BottomNavigationBarType.fixed,
-        elevation: 0,
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: bgCardLight,
+        contentTextStyle: const TextStyle(color: textPrimary),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
-
       textTheme: const TextTheme(
         headlineLarge: TextStyle(
           color: textPrimary,
           fontSize: 28,
-          fontWeight: FontWeight.bold,
+          fontWeight: FontWeight.w600,
         ),
         headlineMedium: TextStyle(
           color: textPrimary,
           fontSize: 24,
-          fontWeight: FontWeight.bold,
+          fontWeight: FontWeight.w600,
         ),
         titleLarge: TextStyle(
           color: textPrimary,
@@ -153,23 +174,33 @@ class AppTheme {
 
   // Light Theme Data
   static ThemeData get lightTheme {
+    const colorScheme = ColorScheme.light(
+      primary: primaryColor,
+      onPrimary: Colors.white,
+      secondary: secondaryColor,
+      onSecondary: Colors.white,
+      surface: bgCardLightMode,
+      onSurface: textPrimaryLight,
+      onSurfaceVariant: textMutedLight,
+      surfaceContainerHighest: bgCardLightModeAlt,
+      outline: borderLight,
+      error: danger,
+      onError: Colors.white,
+    );
+
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
       primaryColor: primaryColor,
       scaffoldBackgroundColor: bgDarkLight,
-
-      colorScheme: ColorScheme.light(
-        primary: primaryColor,
-        secondary: secondaryColor,
-        surface: bgCardLightMode,
-        error: danger,
-      ),
-
+      colorScheme: colorScheme,
+      dividerTheme: const DividerThemeData(color: borderLight, thickness: 1),
       appBarTheme: const AppBarTheme(
         backgroundColor: bgCardLightMode,
+        foregroundColor: textPrimaryLight,
         elevation: 0,
-        centerTitle: true,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
         titleTextStyle: TextStyle(
           color: textPrimaryLight,
           fontSize: 18,
@@ -177,19 +208,41 @@ class AppTheme {
         ),
         iconTheme: IconThemeData(color: textPrimaryLight),
       ),
-
       cardTheme: CardThemeData(
         color: bgCardLightMode,
-        elevation: 1,
-        shadowColor: Colors.black.withOpacity(0.05),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: borderLight),
+        ),
       ),
-
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: primaryColor,
+          foregroundColor: Colors.white,
+          minimumSize: const Size(0, 48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: textPrimaryLight,
+          side: const BorderSide(color: borderLight),
+          minimumSize: const Size(0, 44),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: primaryColor,
           foregroundColor: Colors.white,
           elevation: 0,
+          minimumSize: const Size(0, 48),
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -197,17 +250,22 @@ class AppTheme {
           textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
       ),
-
+      chipTheme: ChipThemeData(
+        backgroundColor: bgCardLightModeAlt,
+        selectedColor: primaryColor.withValues(alpha: 0.14),
+        side: const BorderSide(color: borderLight),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: bgCardLightModeAlt,
+        fillColor: bgCardLightMode,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
+          borderSide: const BorderSide(color: borderLight),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: Colors.grey.shade300),
+          borderSide: const BorderSide(color: borderLight),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
@@ -219,25 +277,22 @@ class AppTheme {
         ),
         hintStyle: const TextStyle(color: textMutedLight),
       ),
-
-      bottomNavigationBarTheme: const BottomNavigationBarThemeData(
-        backgroundColor: bgCardLightMode,
-        selectedItemColor: primaryColor,
-        unselectedItemColor: textMutedLight,
-        type: BottomNavigationBarType.fixed,
-        elevation: 8,
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: textPrimaryLight,
+        contentTextStyle: const TextStyle(color: Colors.white),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
-
       textTheme: const TextTheme(
         headlineLarge: TextStyle(
           color: textPrimaryLight,
           fontSize: 28,
-          fontWeight: FontWeight.bold,
+          fontWeight: FontWeight.w600,
         ),
         headlineMedium: TextStyle(
           color: textPrimaryLight,
           fontSize: 24,
-          fontWeight: FontWeight.bold,
+          fontWeight: FontWeight.w600,
         ),
         titleLarge: TextStyle(
           color: textPrimaryLight,
@@ -255,58 +310,4 @@ class AppTheme {
       ),
     );
   }
-
-  // Helper methods to get colors based on theme mode
-  static Color getBackgroundColor(BuildContext context) {
-    return Theme.of(context).brightness == Brightness.dark
-        ? bgDark
-        : bgDarkLight;
-  }
-
-  static Color getCardColor(BuildContext context) {
-    return Theme.of(context).brightness == Brightness.dark
-        ? bgCard
-        : bgCardLightMode;
-  }
-
-  static Color getCardAltColor(BuildContext context) {
-    return Theme.of(context).brightness == Brightness.dark
-        ? bgCardLight
-        : bgCardLightModeAlt;
-  }
-
-  static Color getTextPrimaryColor(BuildContext context) {
-    return Theme.of(context).brightness == Brightness.dark
-        ? textPrimary
-        : textPrimaryLight;
-  }
-
-  static Color getTextSecondaryColor(BuildContext context) {
-    return Theme.of(context).brightness == Brightness.dark
-        ? textSecondary
-        : textSecondaryLight;
-  }
-
-  static Color getTextMutedColor(BuildContext context) {
-    return Theme.of(context).brightness == Brightness.dark
-        ? textMuted
-        : textMutedLight;
-  }
-}
-
-// Extension for easy access to theme colors
-extension ThemeColors on BuildContext {
-  bool get isDarkMode => Theme.of(this).brightness == Brightness.dark;
-
-  Color get bgColor => isDarkMode ? AppTheme.bgDark : AppTheme.bgDarkLight;
-  Color get cardColor =>
-      isDarkMode ? AppTheme.bgCard : AppTheme.bgCardLightMode;
-  Color get cardAltColor =>
-      isDarkMode ? AppTheme.bgCardLight : AppTheme.bgCardLightModeAlt;
-  Color get textColor =>
-      isDarkMode ? AppTheme.textPrimary : AppTheme.textPrimaryLight;
-  Color get textSecColor =>
-      isDarkMode ? AppTheme.textSecondary : AppTheme.textSecondaryLight;
-  Color get textMutedColor =>
-      isDarkMode ? AppTheme.textMuted : AppTheme.textMutedLight;
 }

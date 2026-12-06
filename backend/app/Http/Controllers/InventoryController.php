@@ -22,6 +22,7 @@ class InventoryController extends Controller
         $sold7 = DB::table('order_items')
             ->join('orders', 'order_items.order_id', '=', 'orders.id')
             ->where('orders.store_id', $storeId)
+            ->whereNull('orders.deleted_at')
             ->where('orders.payment_status', 'paid')
             ->where('orders.status', '!=', 'cancelled')
             ->where('orders.created_at', '>=', today()->subDays(6))

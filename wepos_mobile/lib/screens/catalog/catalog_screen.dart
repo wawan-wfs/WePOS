@@ -1,11 +1,12 @@
 import 'package:dio/dio.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../models/product.dart';
 import '../../models/store_settings.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
+import '../../utils/money.dart';
 
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen({super.key, required this.api});
@@ -83,9 +84,6 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
-    final currency = NumberFormat.simpleCurrency(
-      name: _settings?.currency ?? 'IDR', locale: 'id_ID',
-    );
     return Scaffold(
       appBar: AppBar(
         title: Text(_settings?.name ?? auth.user?.storeName ?? 'WePOS'),
@@ -108,7 +106,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
             const ListTile(
               leading: Icon(Icons.inventory_2_outlined),
               title: Text('Katalog toko'),
-              subtitle: Text('Mode baca-saja. Penjualan mobile belum aktif.'),
+              subtitle: Text('Tampilan katalog produk (baca-saja).'),
             ),
             if (_categories.isNotEmpty)
               Padding(
@@ -138,22 +136,28 @@ class _CatalogScreenState extends State<CatalogScreen> {
             Expanded(
               child: _products.isEmpty && !_busy && _error == null
                 ? const Center(child: Text('Tidak ada produk aktif.'))
-                : ListView.separated(
-                    itemCount: _products.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, index) {
-                      final product = _products[index];
-                      return ListTile(
-                        title: Text(product.name),
-                        subtitle: Text(product.categoryName ?? 'Tanpa kategori'),
-                        trailing: Text(
-                          product.trackStock
-                            ? [currency.format(product.price), 'Stok '+product.stock.toString()].join('\n')
-                            : currency.format(product.price),
-                          textAlign: TextAlign.end,
-                        ),
-                      );
-                    },
+                : RefreshIndicator(
+                    onRefresh: () => _load(_page),
+                    child: ListView.separated(
+                      itemCount: _products.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final product = _products[index];
+                        return ListTile(
+                          title: Text(product.name),
+                          subtitle: Text(product.categoryName ?? 'Tanpa kategori'),
+                          trailing: Text(
+                            product.trackStock
+                              ? [formatMoney(product.price), 'Stok ${product.stock}'].join('\n')
+                              : formatMoney(product.price),
+                            textAlign: TextAlign.end,
+                            style: const TextStyle(
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   ),
             ),
             if (_lastPage > 1)

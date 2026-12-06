@@ -18,17 +18,17 @@ import {
     PackageSearch,
     ScanBarcode,
 } from 'lucide-react';
-import { Button, Drawer, Dropdown, Kbd, AnimatedNumber, Tooltip, cn, toast, useConfirm } from '@/Components/ui';
+import { Modal, Button, Drawer, Dropdown, Kbd, AnimatedNumber, Tooltip, cn, toast, useConfirm } from '@/Components/ui';
 import { ProductCard } from '@/Components/pos/ProductCard';
 import { CartPanel } from '@/Components/pos/CartPanel';
 import { ModifierModal } from '@/Components/pos/ModifierModal';
-import { PaymentModal, type PaymentSubmit } from '@/Components/pos/PaymentModal';
+import { PaymentModal, type DynamicQrisData, type PaymentSubmit } from '@/Components/pos/PaymentModal';
 import { CustomerModal } from '@/Components/pos/CustomerModal';
 import { TableModal } from '@/Components/pos/TableModal';
 import { OpenShiftModal, CloseShiftModal, ShiftClosedModal, CashLogModal, type ClosedSummary } from '@/Components/pos/ShiftModals';
 import { HeldOrdersDrawer } from '@/Components/pos/HeldOrdersDrawer';
 import { PaidModal } from '@/Components/pos/PaidModal';
-import type { DiscountOption, HeldOrder, OrderType, PaidSummary, PosCustomer, PosProduct, TableOption } from '@/Components/pos/types';
+import type { DiscountOption, HeldOrder, OrderType, PaidSummary, PosCustomer, PosProduct, PosVariant, SalesChannel, TableOption } from '@/Components/pos/types';
 import { usePosCart } from '@/hooks/usePosCart';
 import { useTheme } from '@/hooks/useTheme';
 import { useNow, usePrefersReducedMotion } from '@/hooks/useMotion';
@@ -47,6 +47,8 @@ interface POSProps {
     store: Store;
     tables: TableOption[];
     discounts: DiscountOption[];
+    blindShiftClose?: boolean;
+    qrisProvider?: string;
 }
 
 const uuid = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -71,7 +73,7 @@ function beep(freq = 880, ms = 70) {
     }
 }
 
-export default function POSIndex({ categories = [], products = [], customers = [], openOrders = [], currentShift, store, tables = [], discounts = [] }: POSProps) {
+export default function POSIndex({ categories = [], products = [], customers = [], openOrders = [], currentShift, store, tables = [], discounts = [], blindShiftClose = false, qrisProvider = 'manual' }: POSProps) {
     const cart = usePosCart(products);
     const confirm = useConfirm();
     const { toggleTheme, isDark } = useTheme();
@@ -84,6 +86,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
     // /pos?table=Meja%203 (from the Tables page) pre-selects a dine-in table
     const presetTable = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('table') ?? '' : '';
     const [orderType, setOrderType] = useState<OrderType>('dine_in');
+    const [salesChannel, setSalesChannel] = useState<SalesChannel | null>(null);
     const [tableName, setTableName] = useState(presetTable);
     const [customer, setCustomer] = useState<PosCustomer | null>(null);
     const [loyaltyPoints, setLoyaltyPoints] = useState(0);
@@ -105,6 +108,12 @@ export default function POSIndex({ categories = [], products = [], customers = [
     const [tableOpen, setTableOpen] = useState(false);
     const [heldOpen, setHeldOpen] = useState(false);
     const [heldBusy, setHeldBusy] = useState<number | null>(null);
+    const [appendTarget, setAppendTarget] = useState<HeldOrder | null>(null);
+    const [moveTarget, setMoveTarget] = useState<HeldOrder | null>(null);
+    const [moveBusy, setMoveBusy] = useState(false);
+    const [splitTarget, setSplitTarget] = useState<HeldOrder | null>(null);
+    const [splitQty, setSplitQty] = useState<Record<number, number>>({});
+    const [splitBusy, setSplitBusy] = useState(false);
     const [cartSheet, setCartSheet] = useState(false);
     const [openShiftModal, setOpenShiftModal] = useState(!currentShift);
     const [closeShiftModal, setCloseShiftModal] = useState(false);
@@ -132,9 +141,33 @@ export default function POSIndex({ categories = [], products = [], customers = [
         setLoyaltyPoints(0);
     }, [customer?.id]);
 
+    const effectiveLines = useMemo(() => {
+        if (orderType !== 'delivery' || !salesChannel) return cart.lines;
+        const markupPct = Number(store?.settings?.delivery_channels?.[salesChannel]?.markup_pct ?? 0);
+        return cart.lines.map((l) => {
+            const base = Number(l.unit_price);
+            const override = !l.variant ? l.product.channel_prices?.find((cp) => cp.channel === salesChannel) : undefined;
+            const next = override ? Number(override.price) : markupPct > 0 ? Math.round(base * (1 + markupPct / 100)) : base;
+            return next === base ? l : { ...l, unit_price: next };
+        });
+    }, [cart.lines, orderType, salesChannel, store?.settings?.delivery_channels]);
+
     const totals = useMemo(
-        () => computeTotals(cart.lines, voucher, store, customer && loyaltyPoints > 0 ? { points: loyaltyPoints, pointValue: loyaltyPointValue } : null),
-        [cart.lines, voucher, store, customer, loyaltyPoints, loyaltyPointValue],
+        () =>
+            computeTotals(
+                effectiveLines.map((l) => ({
+                    product_id: l.product.id,
+                    category_id: l.product.category_id,
+                    unit_price: l.unit_price,
+                    quantity: l.quantity,
+                    modifiers: l.modifiers,
+                })),
+                voucher,
+                store,
+                customer && loyaltyPoints > 0 ? { points: loyaltyPoints, pointValue: loyaltyPointValue } : null,
+                discounts.filter((d) => d.auto_apply)
+            ),
+        [effectiveLines, voucher, store, customer, loyaltyPoints, loyaltyPointValue, discounts]
     );
 
     /* ---------- catalogue ---------- */
@@ -150,7 +183,10 @@ export default function POSIndex({ categories = [], products = [], customers = [
             if (!p.is_active) return false;
             if (category && p.category_id !== category) return false;
             if (!q) return true;
-            return p.name.toLowerCase().includes(q) || (p.sku ?? '').toLowerCase().includes(q) || (p.barcode ?? '').toLowerCase().includes(q);
+            const variantMatch = (p.variants ?? []).some(
+                (v) => v.is_active !== false && ((v.name ?? '').toLowerCase().includes(q) || (v.sku ?? '').toLowerCase().includes(q) || (v.barcode ?? '').toLowerCase().includes(q))
+            );
+            return p.name.toLowerCase().includes(q) || (p.sku ?? '').toLowerCase().includes(q) || (p.barcode ?? '').toLowerCase().includes(q) || variantMatch;
         });
     }, [products, category, query]);
 
@@ -191,8 +227,8 @@ export default function POSIndex({ categories = [], products = [], customers = [
 
     /* ---------- cart actions ---------- */
     const addProduct = useCallback(
-        (product: PosProduct, origin: HTMLElement | null, modifiers: PricedModifier[] = [], quantity = 1, notes?: string) => {
-            const result = cart.add(product, modifiers, quantity, notes);
+        (product: PosProduct, origin: HTMLElement | null, modifiers: PricedModifier[] = [], quantity = 1, notes?: string, variant?: PosVariant | null) => {
+            const result = cart.add(product, modifiers, quantity, notes, variant);
             if (!result.ok) {
                 toast.warning(result.reason);
                 tick(220);
@@ -205,9 +241,12 @@ export default function POSIndex({ categories = [], products = [], customers = [
         [cart, flyToCart, tick]
     );
 
+    const hasOptionsOrVariants = (p: PosProduct) =>
+        (p.modifiers?.length ?? 0) > 0 || (p.variants?.filter((v) => v.is_active !== false).length ?? 0) > 0;
+
     const handleSelect = useCallback(
         (product: PosProduct, origin: HTMLElement) => {
-            if ((product.modifiers?.length ?? 0) > 0) {
+            if (hasOptionsOrVariants(product)) {
                 setModifierProduct(product);
                 return;
             }
@@ -216,16 +255,95 @@ export default function POSIndex({ categories = [], products = [], customers = [
         [addProduct]
     );
 
+    const matchBarcodeOrSku = useCallback(
+        (rawCode: string): { product: PosProduct; variant?: PosVariant } | null => {
+            const q = rawCode.trim().toLowerCase();
+            if (!q) return null;
+            for (const p of products) {
+                if (!p.is_active) continue;
+                for (const v of p.variants ?? []) {
+                    if (v.is_active !== false && ((v.barcode ?? '').toLowerCase() === q || (v.sku ?? '').toLowerCase() === q)) {
+                        return { product: p, variant: v };
+                    }
+                }
+                if ((p.barcode ?? '').toLowerCase() === q || (p.sku ?? '').toLowerCase() === q) {
+                    return { product: p };
+                }
+            }
+            return null;
+        },
+        [products]
+    );
+
     const onSearchEnter = () => {
         const q = query.trim().toLowerCase();
         if (!q) return;
-        const exact = products.find((p) => p.is_active && ((p.barcode ?? '').toLowerCase() === q || (p.sku ?? '').toLowerCase() === q));
-        const target = exact ?? (filtered.length === 1 ? filtered[0] : undefined);
+        const exact = matchBarcodeOrSku(q);
+        if (exact) {
+            if (exact.variant || !hasOptionsOrVariants(exact.product)) {
+                addProduct(exact.product, searchRef.current, [], 1, undefined, exact.variant ?? null);
+            } else {
+                setModifierProduct(exact.product);
+            }
+            setQuery('');
+            return;
+        }
+        const target = filtered.length === 1 ? filtered[0] : undefined;
         if (!target) return;
-        if ((target.modifiers?.length ?? 0) > 0) setModifierProduct(target);
+        if (hasOptionsOrVariants(target)) setModifierProduct(target);
         else addProduct(target, searchRef.current);
         setQuery('');
     };
+
+    // Global HID barcode wedge scanner listener (fast consecutive keystrokes ending with Enter outside text inputs)
+    useEffect(() => {
+        let buffer = '';
+        let lastKeyAt = 0;
+
+        const onKeyDown = (e: KeyboardEvent) => {
+            const tag = (e.target as HTMLElement | null)?.tagName ?? '';
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable) {
+                return;
+            }
+            if (modifierProduct || payOpen || openShiftModal || closeShiftModal || !!moveTarget || !!splitTarget) {
+                return;
+            }
+
+            const nowMs = Date.now();
+            if (nowMs - lastKeyAt > 75) {
+                buffer = '';
+            }
+            lastKeyAt = nowMs;
+
+            if (e.key === 'Enter') {
+                if (buffer.length >= 4) {
+                    const matched = matchBarcodeOrSku(buffer);
+                    buffer = '';
+                    if (matched) {
+                        e.preventDefault();
+                        if (matched.variant || !hasOptionsOrVariants(matched.product)) {
+                            addProduct(matched.product, null, [], 1, undefined, matched.variant ?? null);
+                        } else {
+                            setModifierProduct(matched.product);
+                        }
+                    } else {
+                        toast.warning('Barcode tidak ditemukan di katalog aktif');
+                        tick(220);
+                    }
+                } else {
+                    buffer = '';
+                }
+                return;
+            }
+
+            if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                buffer += e.key;
+            }
+        };
+
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [addProduct, closeShiftModal, matchBarcodeOrSku, modifierProduct, moveTarget, openShiftModal, payOpen, splitTarget, tick]);
 
     const stepLine = (key: string, delta: number) => {
         const line = cart.lines.find((l) => l.key === key);
@@ -255,6 +373,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
         setCustomer(null);
         setLoyaltyPoints(0);
         setTableName('');
+        setSalesChannel(null);
         checkoutKey.current = uuid();
     }, [cart]);
 
@@ -269,18 +388,105 @@ export default function POSIndex({ categories = [], products = [], customers = [
     const orderPayload = () => ({
         items: cart.lines.map((l) => ({
             product_id: l.product.id,
+            variant_id: l.variant?.id ?? null,
             quantity: l.quantity,
             notes: l.notes ?? null,
             modifiers: l.modifiers.map((m) => ({ modifier_option_id: m.modifier_option_id })),
         })),
         customer_id: customer?.id ?? null,
         order_type: orderType,
+        sales_channel: orderType === 'delivery' ? salesChannel : null,
         table_number: orderType === 'dine_in' && tableName ? tableName : null,
         discount_id: voucher && totals.voucherApplies ? voucher.id : null,
         loyalty_points: customer && totals.loyaltyPointsUsed > 0 ? totals.loyaltyPointsUsed : 0,
         notes: orderNotes.trim() || null,
         idempotency_key: checkoutKey.current,
     });
+
+    const startAppendToHeld = (order: HeldOrder) => {
+        setHeldOpen(false);
+        cart.clear();
+        setAppendTarget(order);
+        toast.success(`Pilih item tambahan untuk ${order.order_number}`);
+    };
+
+    const submitAppendToHeld = async () => {
+        if (!appendTarget || cart.lines.length === 0 || !shiftOpen || busy) return;
+        setBusy(true);
+        const res = await apiRequest(`/pos/orders/${appendTarget.id}`, 'PATCH', {
+            items: cart.lines.map((l) => ({
+                product_id: l.product.id,
+                variant_id: l.variant?.id ?? null,
+                quantity: l.quantity,
+                notes: l.notes ?? null,
+                modifiers: l.modifiers.map((m) => ({ modifier_option_id: m.modifier_option_id })),
+            })),
+        });
+        setBusy(false);
+        if (!res.ok) {
+            toast.error(res.error ?? 'Gagal menambahkan item ke bill');
+            return;
+        }
+        toast.success(`Item ditambahkan ke ${appendTarget.order_number}`);
+        setAppendTarget(null);
+        resetOrder();
+        setCartSheet(false);
+        refreshServerData();
+    };
+
+    const openMoveTable = (order: HeldOrder) => {
+        setHeldOpen(false);
+        setMoveTarget(order);
+    };
+
+    const submitMoveTable = async (targetTableName: string) => {
+        if (!moveTarget || moveBusy) return;
+        setMoveBusy(true);
+        const res = await apiRequest(`/pos/orders/${moveTarget.id}/move-table`, 'POST', { table_number: targetTableName });
+        setMoveBusy(false);
+        if (!res.ok) {
+            toast.error(res.error ?? 'Gagal memindahkan meja');
+            return;
+        }
+        toast.success(`${moveTarget.order_number} dipindah ke ${targetTableName}`);
+        setMoveTarget(null);
+        refreshServerData();
+    };
+
+    const openSplitBill = (order: HeldOrder) => {
+        setHeldOpen(false);
+        const init: Record<number, number> = {};
+        order.items.forEach((it) => {
+            init[it.id] = 0;
+        });
+        setSplitQty(init);
+        setSplitTarget(order);
+    };
+
+    const submitSplitBill = async () => {
+        if (!splitTarget || splitBusy) return;
+        const selections = Object.entries(splitQty)
+            .filter(([, q]) => q > 0)
+            .map(([order_item_id, quantity]) => ({ order_item_id: Number(order_item_id), quantity }));
+
+        if (selections.length === 0) {
+            toast.warning('Pilih minimal 1 item untuk di-split');
+            return;
+        }
+
+        setSplitBusy(true);
+        const res = await apiRequest<{ split_order: { order_number: string } }>(`/pos/orders/${splitTarget.id}/split`, 'POST', {
+            items: selections,
+        });
+        setSplitBusy(false);
+        if (!res.ok) {
+            toast.error(res.error ?? 'Gagal split bill');
+            return;
+        }
+        toast.success(`Bill dipisah → ${res.data.split_order.order_number}`);
+        setSplitTarget(null);
+        refreshServerData();
+    };
 
     const createOrder = async () => {
         const res = await apiRequest<{ order: { id: number; order_number: string; total: number | string } }>('/pos/orders', 'POST', orderPayload());
@@ -366,6 +572,16 @@ export default function POSIndex({ categories = [], products = [], customers = [
         }
 
         const wasHeld = !!payTarget;
+        const snapshotItems = wasHeld
+            ? payTarget!.items.map((it) => ({ name: it.name, quantity: Number(it.quantity), subtotal: Number(it.subtotal) }))
+            : cart.lines.map((l) => ({
+                  name: l.variant ? `${l.product.name} (${l.variant.name})` : l.product.name,
+                  quantity: l.quantity,
+                  subtotal: (Number(l.unit_price) + l.modifiers.reduce((s, m) => s + m.price, 0)) * l.quantity,
+              }));
+        const snapshotPhone = wasHeld ? payTarget!.customer?.phone : customer?.phone;
+        const snapshotTable = wasHeld ? payTarget!.table_number : orderType === 'dine_in' ? tableName || null : null;
+
         setPayOpen(false);
         setPayTarget(null);
         setPaid({
@@ -375,11 +591,61 @@ export default function POSIndex({ categories = [], products = [], customers = [
             change: payload.change,
             tendered: payload.tendered,
             methods: [...new Set(payload.payments.map((p) => p.payment_method))],
+            customerPhone: snapshotPhone,
+            tableNumber: snapshotTable,
+            items: snapshotItems,
         });
         if (!wasHeld) resetOrder();
         setCartSheet(false);
         refreshServerData();
 
+        if (store.settings?.auto_print_receipt !== false) openReceipt(orderId);
+    };
+
+    const generateDynamicQris = async (amount: number): Promise<DynamicQrisData | null> => {
+        let targetId = payTarget?.id ?? null;
+        if (!targetId) {
+            const created = await createOrder();
+            if (!created.ok) {
+                setPayError(created.error ?? 'Gagal membuat order untuk QRIS');
+                return null;
+            }
+            targetId = created.data.order.id;
+        }
+        const res = await apiRequest<{ transaction: DynamicQrisData }>(`/pos/orders/${targetId}/qris`, 'POST', { amount });
+        if (!res.ok) {
+            setPayError(res.error ?? 'Gagal membuat QRIS');
+            return null;
+        }
+        return res.data.transaction ?? null;
+    };
+
+    const checkDynamicQrisStatus = async (orderId: number) => {
+        const res = await apiRequest<{ payment_status: string; transaction?: { status: string } | null; order?: Record<string, unknown> | null }>(`/pos/orders/${orderId}/qris/status`);
+        if (!res.ok) return null;
+        return {
+            status: res.data.payment_status === 'paid' ? 'paid' : (res.data.transaction?.status ?? 'pending'),
+            order: res.data.order ?? null,
+        };
+    };
+
+    const handleQrisSettled = (orderId: number, orderData: Record<string, unknown>) => {
+        const wasHeld = !!payTarget;
+        setPayOpen(false);
+        setPayTarget(null);
+        setPaid({
+            orderId,
+            orderNumber: String(orderData.order_number ?? `#${orderId}`),
+            total: Number(orderData.total ?? totals.total),
+            change: 0,
+            tendered: Number(orderData.total ?? totals.total),
+            methods: ['qris'],
+            customerPhone: wasHeld ? payTarget?.customer?.phone : customer?.phone,
+            tableNumber: wasHeld ? payTarget?.table_number : orderType === 'dine_in' ? tableName || null : null,
+        });
+        if (!wasHeld) resetOrder();
+        setCartSheet(false);
+        refreshServerData();
         if (store.settings?.auto_print_receipt !== false) openReceipt(orderId);
     };
 
@@ -420,14 +686,24 @@ export default function POSIndex({ categories = [], products = [], customers = [
 
     const cartPanel = (
         <CartPanel
-            lines={cart.lines}
+            lines={effectiveLines}
             leaving={cart.leaving}
             totals={totals}
+            appendOrder={appendTarget}
+            onCancelAppend={() => {
+                setAppendTarget(null);
+                cart.clear();
+            }}
+            onAppendSubmit={submitAppendToHeld}
             orderType={orderType}
             onOrderType={(t) => {
                 setOrderType(t);
                 if (t !== 'dine_in') setTableName('');
+                if (t !== 'delivery') setSalesChannel(null);
             }}
+            salesChannel={salesChannel}
+            onSalesChannel={setSalesChannel}
+            deliveryChannels={store?.settings?.delivery_channels}
             customer={customer}
             onPickCustomer={() => setCustomerOpen(true)}
             loyaltyPoints={loyaltyPoints}
@@ -477,6 +753,8 @@ export default function POSIndex({ categories = [], products = [], customers = [
                     <div className="pos-search">
                         <Search size={17} />
                         <input
+                            id="pos-search-input"
+                            name="pos_search"
                             ref={searchRef}
                             value={query}
                             placeholder="Cari produk / scan barcode…"
@@ -567,8 +845,8 @@ export default function POSIndex({ categories = [], products = [], customers = [
                         <div className="pos-grid-wrap">
                             {filtered.length === 0 ? (
                                 <div className="pos-no-results">
-                                    <div className="anim-float">
-                                        <PackageSearch size={52} />
+                                    <div>
+                                        <PackageSearch size={48} />
                                     </div>
                                     <p>Produk tidak ditemukan</p>
                                     {(query || category) && (
@@ -585,7 +863,7 @@ export default function POSIndex({ categories = [], products = [], customers = [
                                     )}
                                 </div>
                             ) : (
-                                <div className="pos-grid" key={`${category ?? 'all'}-${query ? 'q' : ''}`}>
+                                <div className="pos-grid">
                                     {filtered.map((product, i) => (
                                         <ProductCard key={product.id} product={product} qty={cart.quantityOf(product.id)} index={i} onSelect={handleSelect} />
                                     ))}
@@ -617,8 +895,8 @@ export default function POSIndex({ categories = [], products = [], customers = [
             <ModifierModal
                 product={modifierProduct}
                 onClose={() => setModifierProduct(null)}
-                onConfirm={(product, mods, qty, notes) => {
-                    if (addProduct(product, null, mods, qty, notes)) {
+                onConfirm={(product, mods, qty, notes, variant) => {
+                    if (addProduct(product, null, mods, qty, notes, variant)) {
                         setModifierProduct(null);
                         // no origin element → pulse the cart icon instead
                         cartIconRef.current?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.4)' }, { transform: 'scale(1)' }], { duration: 350 });
@@ -636,6 +914,10 @@ export default function POSIndex({ categories = [], products = [], customers = [
                 title={payTarget ? `Bayar ${payTarget.order_number}` : 'Pembayaran'}
                 busy={busy}
                 error={payError}
+                qrisProvider={qrisProvider}
+                onGenerateQris={generateDynamicQris}
+                onCheckQrisStatus={checkDynamicQrisStatus}
+                onQrisSettled={handleQrisSettled}
                 onSubmit={submitPayment}
             />
 
@@ -650,7 +932,91 @@ export default function POSIndex({ categories = [], products = [], customers = [
 
             <TableModal isOpen={tableOpen} onClose={() => setTableOpen(false)} tables={tables} selected={tableName} onSelect={setTableName} />
 
-            <HeldOrdersDrawer isOpen={heldOpen} onClose={() => setHeldOpen(false)} orders={openOrders} shiftOpen={shiftOpen} busyId={heldBusy} onPay={startPayHeld} onCancel={cancelHeld} />
+            <HeldOrdersDrawer
+                isOpen={heldOpen}
+                onClose={() => setHeldOpen(false)}
+                orders={openOrders}
+                shiftOpen={shiftOpen}
+                busyId={heldBusy}
+                onPay={startPayHeld}
+                onCancel={cancelHeld}
+                onAddItems={startAppendToHeld}
+                onMoveTable={openMoveTable}
+                onSplitBill={openSplitBill}
+            />
+
+            <Modal isOpen={!!moveTarget} onClose={() => !moveBusy && setMoveTarget(null)} title={`Pindah meja · ${moveTarget?.order_number ?? ''}`} size="sm">
+                <div className="grid grid-cols-2 gap-2">
+                    {tables.map((t) => {
+                        const isSame = moveTarget?.table_number === t.name;
+                        return (
+                            <Button
+                                key={t.id}
+                                variant={isSame ? 'secondary' : t.occupied ? 'ghost' : 'primary'}
+                                disabled={isSame || moveBusy}
+                                onClick={() => submitMoveTable(t.name)}
+                            >
+                                {t.name} {t.occupied ? '(Terisi)' : ''}
+                            </Button>
+                        );
+                    })}
+                </div>
+            </Modal>
+
+            <Modal
+                isOpen={!!splitTarget}
+                onClose={() => !splitBusy && setSplitTarget(null)}
+                title={`Split bill · ${splitTarget?.order_number ?? ''}`}
+                size="md"
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => setSplitTarget(null)} disabled={splitBusy}>
+                            Batal
+                        </Button>
+                        <Button onClick={submitSplitBill} isLoading={splitBusy}>
+                            Buat tagihan terpisah
+                        </Button>
+                    </>
+                }
+            >
+                {splitTarget && (
+                    <div className="space-y-3">
+                        <p className="text-xs text-muted">Pilih jumlah item yang ingin dipindahkan ke tagihan baru (minimal 1 item tetap di tagihan utama).</p>
+                        {splitTarget.items.map((item) => {
+                            const selected = splitQty[item.id] ?? 0;
+                            return (
+                                <div key={item.id} className="flex items-center justify-between gap-3 rounded-lg border p-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
+                                    <div className="min-w-0">
+                                        <p className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>{item.name}</p>
+                                        <p className="text-xs text-muted">
+                                            Tersedia: {item.quantity} × {formatCurrency(item.unit_price)}
+                                        </p>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <Button
+                                            size="sm"
+                                            variant="secondary"
+                                            disabled={selected <= 0}
+                                            onClick={() => setSplitQty((prev) => ({ ...prev, [item.id]: Math.max(0, (prev[item.id] ?? 0) - 1) }))}
+                                        >
+                                            −
+                                        </Button>
+                                        <span className="w-6 text-center text-sm font-semibold tabular-nums">{selected}</span>
+                                        <Button
+                                            size="sm"
+                                            variant="secondary"
+                                            disabled={selected >= Number(item.quantity)}
+                                            onClick={() => setSplitQty((prev) => ({ ...prev, [item.id]: Math.min(Number(item.quantity), (prev[item.id] ?? 0) + 1) }))}
+                                        >
+                                            +
+                                        </Button>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+            </Modal>
 
             <OpenShiftModal
                 isOpen={openShiftModal && !shiftOpen}
@@ -661,11 +1027,27 @@ export default function POSIndex({ categories = [], products = [], customers = [
                     router.reload();
                 }}
             />
-            <CloseShiftModal isOpen={closeShiftModal} onClose={() => setCloseShiftModal(false)} onClosed={(s) => { setCloseShiftModal(false); setClosedSummary(s); }} />
+            <CloseShiftModal
+                isOpen={closeShiftModal}
+                blindClose={blindShiftClose}
+                onClose={() => setCloseShiftModal(false)}
+                onClosed={(s) => {
+                    setCloseShiftModal(false);
+                    setClosedSummary(s);
+                }}
+            />
             <CashLogModal isOpen={cashLogModal} onClose={() => setCashLogModal(false)} onSaved={() => toast.success('Kas tercatat')} />
             <ShiftClosedModal summary={closedSummary} onDone={() => { setClosedSummary(null); router.visit('/dashboard'); }} />
 
-            <PaidModal summary={paid} onNew={() => { setPaid(null); searchRef.current?.focus(); }} onPrint={openReceipt} />
+            <PaidModal
+                summary={paid}
+                storeName={store?.name ?? 'WePOS'}
+                onNew={() => {
+                    setPaid(null);
+                    searchRef.current?.focus();
+                }}
+                onPrint={openReceipt}
+            />
         </>
     );
 }

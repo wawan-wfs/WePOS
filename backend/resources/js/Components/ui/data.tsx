@@ -4,24 +4,43 @@ import { ChevronLeft, ChevronRight, ArrowUpRight, ArrowDownRight, Minus } from '
 import { cn } from './cn';
 import { EmptyState, Skeleton } from './core';
 import { AnimatedNumber } from './motion';
-import { Sparkline } from './charts';
 
 /* ============================================
    PageHeader — consistent title block for pages
    ============================================ */
+export interface BreadcrumbItem {
+    label: string;
+    href?: string;
+}
+
 interface PageHeaderProps {
     title: React.ReactNode;
     subtitle?: React.ReactNode;
     icon?: React.ReactNode;
     actions?: React.ReactNode;
+    breadcrumbs?: BreadcrumbItem[];
     className?: string;
 }
 
-export const PageHeader: React.FC<PageHeaderProps> = ({ title, subtitle, icon, actions, className }) => (
+export const PageHeader: React.FC<PageHeaderProps> = ({ title, subtitle, icon, actions, breadcrumbs, className }) => (
     <div className={cn('page-header-row', className)}>
         <div className="page-header-main">
-            {icon && <div className="page-header-icon anim-pop">{icon}</div>}
+            {icon && <div className="page-header-icon">{icon}</div>}
             <div style={{ minWidth: 0 }}>
+                {breadcrumbs && breadcrumbs.length > 0 && (
+                    <nav className="page-breadcrumbs" aria-label="Breadcrumb">
+                        {breadcrumbs.map((crumb, index) => (
+                            <React.Fragment key={`${crumb.label}-${index}`}>
+                                {index > 0 && <ChevronRight size={13} aria-hidden="true" />}
+                                {crumb.href ? (
+                                    <Link href={crumb.href}>{crumb.label}</Link>
+                                ) : (
+                                    <span aria-current="page">{crumb.label}</span>
+                                )}
+                            </React.Fragment>
+                        ))}
+                    </nav>
+                )}
                 <h1 className="page-title">{title}</h1>
                 {subtitle && <p className="page-subtitle">{subtitle}</p>}
             </div>
@@ -49,7 +68,6 @@ interface StatCardProps {
     } | null;
     icon?: React.ReactNode;
     iconColor?: 'primary' | 'success' | 'warning' | 'danger';
-    sparkline?: number[];
     hint?: React.ReactNode;
     className?: string;
     style?: React.CSSProperties;
@@ -63,7 +81,6 @@ export const StatCard: React.FC<StatCardProps> = ({
     change,
     icon,
     iconColor = 'primary',
-    sparkline,
     hint,
     className,
     style,
@@ -73,12 +90,6 @@ export const StatCard: React.FC<StatCardProps> = ({
         success: 'stat-icon-success',
         warning: 'stat-icon-warning',
         danger: 'stat-icon-danger',
-    };
-    const sparkColors = {
-        primary: 'var(--color-primary-400)',
-        success: 'var(--color-success-500)',
-        warning: 'var(--color-warning-500)',
-        danger: 'var(--color-danger-500)',
     };
 
     const numeric = count === undefined || count === null || count === '' || !Number.isFinite(Number(count)) ? null : Number(count);
@@ -93,7 +104,7 @@ export const StatCard: React.FC<StatCardProps> = ({
                     <p className="stat-value">{numeric !== null ? <AnimatedNumber value={numeric} format={format} /> : value}</p>
                 </div>
             </div>
-            {(change || hint || (sparkline && sparkline.length > 1)) && (
+            {(change || hint) && (
                 <div className="stat-foot">
                     <div className="stat-foot-left">
                         {change && (
@@ -105,7 +116,6 @@ export const StatCard: React.FC<StatCardProps> = ({
                         )}
                         {hint && <p className="stat-hint">{hint}</p>}
                     </div>
-                    {sparkline && sparkline.length > 1 && <Sparkline data={sparkline} color={sparkColors[iconColor]} width={96} height={30} />}
                 </div>
             )}
         </div>
@@ -197,6 +207,18 @@ export function Table<T>({
                         <tr
                             key={keyExtractor(item)}
                             onClick={() => onRowClick?.(item)}
+                            tabIndex={onRowClick ? 0 : undefined}
+                            onKeyDown={
+                                onRowClick
+                                    ? (e) => {
+                                          if (e.target !== e.currentTarget && (e.target as HTMLElement).closest('button, a, input, select, textarea')) return;
+                                          if (e.key === 'Enter' || e.key === ' ') {
+                                              e.preventDefault();
+                                              onRowClick(item);
+                                          }
+                                      }
+                                    : undefined
+                            }
                             className={cn('table-row-enter', onRowClick && 'cursor-pointer')}
                             style={{ ['--i' as string]: Math.min(rowIndex, 14) } as React.CSSProperties}
                         >

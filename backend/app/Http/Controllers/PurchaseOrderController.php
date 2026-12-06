@@ -186,10 +186,35 @@ class PurchaseOrderController extends Controller
             return back()->with('error', 'PO yang dibatalkan tidak bisa diterima.');
         }
 
-        $po->markReceived($request->user()->id);
+        $validated = $request->validate([
+            'items' => ['nullable', 'array'],
+            'items.*.id' => ['required_with:items', 'integer', 'min:1'],
+            'items.*.quantity' => ['required_with:items', 'integer', 'min:0'],
+        ]);
 
-        ActivityLogger::log('purchase', 'received', "Penerimaan PO {$po->po_number}", $po, ['total' => (float) $po->total], $request->user());
+        $map = null;
+        if (!empty($validated['items'])) {
+            $map = [];
+            foreach ($validated['items'] as $row) {
+                $map[(int) $row['id']] = (int) $row['quantity'];
+            }
+            if (array_sum($map) <= 0) {
+                return back()->with('error', 'Masukkan minimal 1 jumlah barang yang diterima.');
+            }
+        }
 
-        return back()->with('success', 'Barang berhasil diterima dan stok diperbarui.');
+        $po->receiveItems($map, $request->user()->id);
+
+        $label = $po->status === 'partial' ? 'Penerimaan sebagian' : 'Penerimaan penuh';
+        ActivityLogger::log('purchase', 'received', "{$label} PO {$po->po_number}", $po, [
+            'status' => $po->status,
+            'total' => (float) $po->total,
+        ], $request->user());
+
+        $msg = $po->status === 'partial'
+            ? "Penerimaan sebagian PO {$po->po_number} berhasil dicatat."
+            : 'Barang berhasil diterima dan stok diperbarui.';
+
+        return back()->with('success', $msg);
     }
 }

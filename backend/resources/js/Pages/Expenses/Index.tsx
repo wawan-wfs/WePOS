@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Head, router, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Badge, BarRow, Button, Card, CardBody, CardHeader, CardTitle, DonutChart, Dropdown, FilterChips, Input, Modal, PageHeader, Pagination, SearchInput, Stagger, StatCard, Table, Textarea, useConfirm } from '@/Components/ui';
+import { BarRow, Button, Card, CardBody, CardHeader, CardTitle, DonutChart, Dropdown, FilterChips, Input, Modal, PageHeader, Pagination, SearchInput, Stagger, StatCard, Table, Textarea, useConfirm } from '@/Components/ui';
 import type { DonutDatum } from '@/Components/ui/charts';
 import { CalendarDays, Download, Edit, FilterX, MoreVertical, Plus, Receipt, Trash2, TrendingDown, Wallet } from 'lucide-react';
 import { useFilters } from '@/hooks/useUtility';
@@ -39,7 +39,7 @@ const colorOf = (cat: string | null) => {
 const dateOnly = (iso: string) => iso.slice(0, 10);
 const today = () => new Date().toISOString().slice(0, 10);
 
-export default function ExpensesIndex({ expenses, stats, breakdown, daily, categories, filters: initial }: ExpensesIndexProps) {
+export default function ExpensesIndex({ expenses, stats, breakdown, categories, filters: initial }: ExpensesIndexProps) {
     const confirm = useConfirm();
     const { filters, setFilter, setFilters } = useFilters('/expenses', initial, { only: ['expenses', 'filters'] });
     const [modalOpen, setModalOpen] = useState(false);
@@ -175,7 +175,7 @@ export default function ExpensesIndex({ expenses, stats, breakdown, daily, categ
             <Head title="Pengeluaran" />
 
             <Stagger className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
-                <StatCard label="Hari ini" count={stats.total_today} format={formatCurrency} icon={<CalendarDays size={22} />} iconColor="warning" sparkline={daily} />
+                <StatCard label="Hari ini" count={stats.total_today} format={formatCurrency} icon={<CalendarDays size={22} />} iconColor="warning" />
                 <StatCard
                     label="Bulan ini"
                     count={stats.total_month}

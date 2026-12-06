@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../config/theme.dart';
@@ -92,46 +93,52 @@ class _LoginScreenState extends State<LoginScreen> {
       children: [
         Row(
           children: [
-            // Left side - Logo and info
+            // Left side - Brand panel
             Expanded(
               flex: 2,
               child: Container(
-                decoration: BoxDecoration(gradient: AppTheme.primaryGradient),
+                decoration: const BoxDecoration(
+                  color: Color(0xFF141619),
+                  border: Border(
+                    right: BorderSide(color: AppTheme.borderDark),
+                  ),
+                ),
                 child: Center(
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Container(
-                        width: 100,
-                        height: 100,
+                        width: 88,
+                        height: 88,
                         decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(24),
+                          color: AppTheme.primaryColor,
+                          borderRadius: BorderRadius.circular(20),
                         ),
                         child: const Center(
                           child: Text(
                             'W',
                             style: TextStyle(
-                              color: AppTheme.primaryColor,
-                              fontSize: 56,
-                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                              fontSize: 48,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
                       ),
                       const SizedBox(height: 24),
-                      Text('WePOS Mobile',
+                      const Text(
+                        'WePOS Mobile',
                         style: TextStyle(
-                          color: Colors.white,
+                          color: AppTheme.textPrimary,
                           fontSize: 28,
-                          fontWeight: FontWeight.bold,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                       const SizedBox(height: 8),
-                      Text(
-                        'Point of Sale & Attendance',
+                      const Text(
+                        'Kasir Mobile Offline-First',
                         style: TextStyle(
-                          color: Colors.white.withOpacity(0.8),
+                          color: AppTheme.textMuted,
                           fontSize: 14,
                         ),
                       ),
@@ -168,19 +175,19 @@ class _LoginScreenState extends State<LoginScreen> {
       child: Column(
         children: [
           Container(
-            width: 80,
-            height: 80,
+            width: 72,
+            height: 72,
             decoration: BoxDecoration(
-              gradient: AppTheme.primaryGradient,
-              borderRadius: BorderRadius.circular(20),
+              color: AppTheme.primaryColor,
+              borderRadius: BorderRadius.circular(18),
             ),
             child: const Center(
               child: Text(
                 'W',
                 style: TextStyle(
                   color: Colors.white,
-                  fontSize: 40,
-                  fontWeight: FontWeight.bold,
+                  fontSize: 36,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
@@ -192,7 +199,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Masuk untuk mengelola POS',
+            'Masuk untuk membuka kasir',
             style: Theme.of(context).textTheme.bodyMedium,
           ),
         ],
@@ -203,92 +210,101 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget _buildLoginForm() {
     return Form(
       key: _formKey,
-      child: Column(
-        children: [
-          // Email
-          TextFormField(
-            controller: _emailController,
-            keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(
-              labelText: 'Email',
-              prefixIcon: Icon(Icons.email_outlined),
-            ),
-            validator: (value) {
-              if (value == null || value.isEmpty) {
-                return 'Email diperlukan';
-              }
-              if (!value.contains('@')) {
-                return 'Email tidak valid';
-              }
-              return null;
-            },
-          ),
-
-          const SizedBox(height: 16),
-
-          // Password
-          TextFormField(
-            controller: _passwordController,
-            obscureText: _obscurePassword,
-            decoration: InputDecoration(
-              labelText: 'Password',
-              prefixIcon: const Icon(Icons.lock_outline),
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscurePassword
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
-                ),
-                onPressed: () {
-                  setState(() => _obscurePassword = !_obscurePassword);
-                },
+      child: AutofillGroup(
+        child: Column(
+          children: [
+            // Email
+            TextFormField(
+              controller: _emailController,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.email],
+              decoration: const InputDecoration(
+                labelText: 'Email',
+                prefixIcon: Icon(Icons.email_outlined),
               ),
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Email diperlukan';
+                }
+                if (!value.contains('@')) {
+                  return 'Email tidak valid';
+                }
+                return null;
+              },
             ),
-            validator: (value) {
-              if (value == null || value.isEmpty) {
-                return 'Password diperlukan';
-              }
-              return null;
-            },
-          ),
 
-          const SizedBox(height: 32),
+            const SizedBox(height: 16),
 
-          // Login Button
-          Consumer<AuthProvider>(
-            builder: (context, auth, _) {
-              return SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  onPressed: auth.isLoading ? null : _login,
-                  child: auth.isLoading
-                      ? const SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : Text('LOGIN',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
+            // Password
+            TextFormField(
+              controller: _passwordController,
+              obscureText: _obscurePassword,
+              textInputAction: TextInputAction.done,
+              autofillHints: const [AutofillHints.password],
+              onFieldSubmitted: (_) => _login(),
+              decoration: InputDecoration(
+                labelText: 'Password',
+                prefixIcon: const Icon(Icons.lock_outline),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscurePassword
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                  ),
+                  onPressed: () {
+                    setState(() => _obscurePassword = !_obscurePassword);
+                  },
                 ),
-              );
-            },
-          ),
-        ],
+              ),
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Password diperlukan';
+                }
+                return null;
+              },
+            ),
+
+            const SizedBox(height: 28),
+
+            // Login Button
+            Consumer<AuthProvider>(
+              builder: (context, auth, _) {
+                return SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: FilledButton(
+                    onPressed: auth.isLoading ? null : _login,
+                    child: auth.isLoading
+                        ? const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text('Masuk'),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildCatalogNote() {
     final auth = context.watch<AuthProvider>();
+    final theme = Theme.of(context);
     return Column(
       children: [
-        const Text('Pratinjau katalog • transaksi dan presensi belum aktif',
-            textAlign: TextAlign.center),
+        Text(
+          'Mode kasir offline-first • transaksi otomatis sinkron saat terhubung',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall,
+        ),
         if (auth.serverOrigin == null)
           TextButton.icon(
             onPressed: _showSettingsDialog,
@@ -296,7 +312,14 @@ class _LoginScreenState extends State<LoginScreen> {
             label: const Text('Atur alamat server'),
           ),
         if (auth.error != null)
-          Text(auth.error!, textAlign: TextAlign.center),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              auth.error!,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ),
       ],
     );
   }
@@ -311,17 +334,15 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Widget _buildSettingsGear() {
-    return GestureDetector(
-      onTap: context.watch<AuthProvider>().isLoading ? null : _showSettingsDialog,
-      child: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: AppTheme.bgCard,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: const Icon(Icons.settings, color: AppTheme.textMuted, size: 20),
+    return IconButton.filledTonal(
+      tooltip: 'Pengaturan server',
+      onPressed: context.watch<AuthProvider>().isLoading
+          ? null
+          : _showSettingsDialog,
+      style: IconButton.styleFrom(
+        minimumSize: const Size(48, 48),
       ),
+      icon: const Icon(Icons.settings_outlined),
     );
   }
 }

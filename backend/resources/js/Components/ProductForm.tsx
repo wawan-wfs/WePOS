@@ -2,9 +2,9 @@ import React, { useRef, useState } from 'react';
 import { Link, useForm } from '@inertiajs/react';
 import { Button, Card, CardBody, CardHeader, CardTitle, Input, Select, Switch, Textarea, cn, toast } from '@/Components/ui';
 import { ProductImage } from '@/Components/ProductImage';
-import { ImagePlus, Layers, Percent, Save, Trash2, TrendingUp, X } from 'lucide-react';
+import { ImagePlus, Layers, Percent, Plus, Save, Tags, Trash2, TrendingUp, X } from 'lucide-react';
 import { formatCurrency } from '@/lib/format';
-import type { Category, Product } from '@/types';
+import type { Category, Product, ProductVariant } from '@/types';
 
 interface ModifierOption {
     id: number;
@@ -19,8 +19,19 @@ export interface ProductFormModifier {
     options: ModifierOption[];
 }
 
+export interface ProductVariantRow {
+    id?: number;
+    name: string;
+    price: string;
+    cost_price: string;
+    stock_quantity: string;
+    sku: string;
+    barcode: string;
+    is_active: boolean;
+}
+
 interface ProductFormProps {
-    product?: Product & { modifiers?: { id: number }[] };
+    product?: Product & { modifiers?: { id: number }[]; variants?: ProductVariant[] };
     categories: Category[];
     modifiers: ProductFormModifier[];
 }
@@ -35,6 +46,13 @@ const units = [
     { value: 'ml', label: 'Mililiter (ml)' },
     { value: 'pack', label: 'Pack' },
     { value: 'box', label: 'Box' },
+];
+
+const stations = [
+    { value: 'kitchen', label: 'Dapur (Makanan)' },
+    { value: 'bar', label: 'Bar (Minuman / Kopi)' },
+    { value: 'pastry', label: 'Pastry / Dessert' },
+    { value: 'all', label: 'Semua Stasiun' },
 ];
 
 /** Shared create / edit form for products (image upload, margin preview, modifier chips). */
@@ -58,7 +76,18 @@ export function ProductForm({ product, categories, modifiers }: ProductFormProps
         low_stock_threshold: product?.low_stock_threshold?.toString() ?? '10',
         is_active: product?.is_active ?? true,
         is_featured: product?.is_featured ?? false,
+        kitchen_station: product?.kitchen_station ?? 'kitchen',
         modifier_ids: (product?.modifiers ?? []).map((m) => m.id) as number[],
+        variants: (product?.variants ?? []).map((v): ProductVariantRow => ({
+            id: v.id,
+            name: v.name ?? '',
+            price: String(Math.round(Number(v.price) || 0)),
+            cost_price: v.cost_price != null && Number(v.cost_price) > 0 ? String(Math.round(Number(v.cost_price))) : '',
+            stock_quantity: String(Number(v.stock_quantity) || 0),
+            sku: v.sku ?? '',
+            barcode: v.barcode ?? '',
+            is_active: v.is_active !== false,
+        })),
         image: null as File | null,
         remove_image: false,
     });
@@ -91,10 +120,55 @@ export function ProductForm({ product, categories, modifiers }: ProductFormProps
             data.modifier_ids.includes(id) ? data.modifier_ids.filter((m) => m !== id) : [...data.modifier_ids, id]
         );
 
+    const addVariant = () =>
+        setData('variants', [
+            ...data.variants,
+            {
+                name: '',
+                price: data.price || '0',
+                cost_price: data.cost_price || '',
+                stock_quantity: '0',
+                sku: '',
+                barcode: '',
+                is_active: true,
+            },
+        ]);
+
+    const updateVariant = (idx: number, patch: Partial<ProductVariantRow>) =>
+        setData(
+            'variants',
+            data.variants.map((v, i) => (i === idx ? { ...v, ...patch } : v))
+        );
+
+    const removeVariant = (idx: number) =>
+        setData(
+            'variants',
+            data.variants.filter((_, i) => i !== idx)
+        );
+
+    const variantStockTotal = data.variants.filter((v) => v.is_active).reduce((s, v) => s + (Number(v.stock_quantity) || 0), 0);
+
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
         form.transform((d) => {
-            const payload: Record<string, unknown> = { ...d, track_stock: d.track_stock ? 1 : 0, is_active: d.is_active ? 1 : 0, is_featured: d.is_featured ? 1 : 0, remove_image: d.remove_image ? 1 : 0 };
+            const payload: Record<string, unknown> = {
+                ...d,
+                track_stock: d.track_stock ? 1 : 0,
+                is_active: d.is_active ? 1 : 0,
+                is_featured: d.is_featured ? 1 : 0,
+                remove_image: d.remove_image ? 1 : 0,
+                variants_submitted: 1,
+                variants: d.variants.map((v) => ({
+                    ...(v.id ? { id: v.id } : {}),
+                    name: v.name,
+                    price: Number(v.price) || 0,
+                    cost_price: v.cost_price !== '' ? Number(v.cost_price) : null,
+                    stock_quantity: Math.max(0, Math.trunc(Number(v.stock_quantity) || 0)),
+                    sku: v.sku || null,
+                    barcode: v.barcode || null,
+                    is_active: v.is_active ? 1 : 0,
+                })),
+            };
             if (!d.image) delete payload.image;
             if (editing) {
                 payload._method = 'put';
@@ -117,7 +191,7 @@ export function ProductForm({ product, categories, modifiers }: ProductFormProps
                         </CardHeader>
                         <CardBody>
                             <Input label="Nama produk" value={data.name} onChange={(e) => setData('name', e.target.value)} error={errors.name} placeholder="mis. Nasi Goreng Spesial" autoFocus={!editing} />
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                                 <Select
                                     label="Kategori"
                                     value={data.category_id}
@@ -127,6 +201,7 @@ export function ProductForm({ product, categories, modifiers }: ProductFormProps
                                     options={categories.map((c) => ({ value: c.id, label: c.name }))}
                                 />
                                 <Select label="Satuan" value={data.unit} onChange={(e) => setData('unit', e.target.value)} error={errors.unit} options={units} />
+                                <Select label="Stasiun KDS" value={data.kitchen_station} onChange={(e) => setData('kitchen_station', e.target.value as 'kitchen' | 'bar' | 'pastry' | 'all')} error={(errors as Record<string, string>).kitchen_station} options={stations} />
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <Input label="SKU" value={data.sku} onChange={(e) => setData('sku', e.target.value)} error={errors.sku} placeholder="Kosongkan untuk otomatis" />
@@ -176,6 +251,53 @@ export function ProductForm({ product, categories, modifiers }: ProductFormProps
                                     {editing && (
                                         <p className="text-sm text-muted" style={{ alignSelf: 'center' }}>
                                             Stok saat ini <strong style={{ color: 'var(--text-primary)' }}>{product!.stock_quantity}</strong>. Ubah lewat “Sesuaikan stok” di halaman detail atau Stock Opname.
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+                        </CardBody>
+                    </Card>
+
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>
+                                <Tags size={18} className="title-icon" /> Varian produk
+                            </CardTitle>
+                            <Button type="button" variant="secondary" size="sm" leftIcon={<Plus size={15} />} onClick={addVariant}>
+                                Tambah varian
+                            </Button>
+                        </CardHeader>
+                        <CardBody>
+                            {data.variants.length === 0 ? (
+                                <p className="text-sm text-muted">Belum ada varian. Gunakan varian bila produk punya ukuran/rasa dengan harga, stok, atau barcode berbeda (mis. Regular / Large).</p>
+                            ) : (
+                                <div className="space-y-4">
+                                    {data.variants.map((v, idx) => (
+                                        <div key={v.id ?? `new-${idx}`} className="rounded-lg border p-3 space-y-3" style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}>
+                                            <div className="flex items-center justify-between gap-3">
+                                                <strong className="text-sm" style={{ color: 'var(--text-primary)' }}>Varian #{idx + 1}</strong>
+                                                <div className="flex items-center gap-3">
+                                                    <Switch checked={v.is_active} onChange={(val) => updateVariant(idx, { is_active: val })} label="Aktif" />
+                                                    <Button type="button" variant="ghost" size="sm" onClick={() => removeVariant(idx)} aria-label="Hapus varian">
+                                                        <Trash2 size={15} />
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                                                <Input label="Nama varian" placeholder="mis. Large / Pedas" value={v.name} onChange={(e) => updateVariant(idx, { name: e.target.value })} error={(errors as Record<string, string>)[`variants.${idx}.name`]} />
+                                                <Input label="Harga jual" type="number" min={0} value={v.price} onChange={(e) => updateVariant(idx, { price: e.target.value })} error={(errors as Record<string, string>)[`variants.${idx}.price`]} leftAddon={<span className="text-xs">Rp</span>} />
+                                                <Input label="Modal (HPP)" type="number" min={0} value={v.cost_price} onChange={(e) => updateVariant(idx, { cost_price: e.target.value })} leftAddon={<span className="text-xs">Rp</span>} />
+                                                <Input label="Stok varian" type="number" min={0} value={v.stock_quantity} onChange={(e) => updateVariant(idx, { stock_quantity: e.target.value })} />
+                                            </div>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                <Input label="SKU varian (opsional)" value={v.sku} onChange={(e) => updateVariant(idx, { sku: e.target.value })} />
+                                                <Input label="Barcode varian (opsional)" value={v.barcode} onChange={(e) => updateVariant(idx, { barcode: e.target.value })} />
+                                            </div>
+                                        </div>
+                                    ))}
+                                    {data.track_stock && (
+                                        <p className="text-xs text-muted">
+                                            Total stok varian aktif: <strong style={{ color: 'var(--text-primary)' }}>{variantStockTotal}</strong> {data.unit} (otomatis disinkronkan ke stok produk saat disimpan).
                                         </p>
                                     )}
                                 </div>

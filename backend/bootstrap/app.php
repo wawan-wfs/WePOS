@@ -4,6 +4,26 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 
+// PHP 8.6 emits an E_WARNING when Laravel's SessionHandlerInterface drivers are first compiled
+// without create_sid()/validateId(). Preloading them before HandleExceptions prevents ErrorException.
+if (PHP_VERSION_ID >= 80600) {
+    set_error_handler(static fn (): bool => true, E_WARNING);
+    try {
+        foreach ([
+            \Illuminate\Session\ArraySessionHandler::class,
+            \Illuminate\Session\CacheBasedSessionHandler::class,
+            \Illuminate\Session\CookieSessionHandler::class,
+            \Illuminate\Session\DatabaseSessionHandler::class,
+            \Illuminate\Session\FileSessionHandler::class,
+            \Illuminate\Session\NullSessionHandler::class,
+        ] as $handler) {
+            class_exists($handler);
+        }
+    } finally {
+        restore_error_handler();
+    }
+}
+
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__ . '/../routes/web.php',
@@ -15,6 +35,11 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(append: [
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
+            \App\Http\Middleware\SecurityHeaders::class,
+        ]);
+
+        $middleware->api(append: [
+            \App\Http\Middleware\SecurityHeaders::class,
         ]);
 
         $middleware->alias([

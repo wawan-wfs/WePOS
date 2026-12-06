@@ -37,7 +37,7 @@ import {
     Plus,
     Receipt,
 } from 'lucide-react';
-import { formatCurrency, formatCurrencyCompact, formatTime, greeting, orderStatusMeta, paymentMethodLabel, percentChange, timeAgo } from '@/lib/format';
+import { formatCurrency, formatCurrencyCompact, formatTime, orderStatusMeta, paymentMethodLabel, percentChange, timeAgo } from '@/lib/format';
 import { can } from '@/lib/navigation';
 import type { PageProps } from '@/types';
 
@@ -69,7 +69,7 @@ interface DashboardProps {
     low_stock_alerts: Array<{ id: number; name: string; stock: number; threshold: number; unit?: string }>;
 }
 
-const payColors = ['#10b981', '#6366f1', '#f59e0b', '#ec4899', '#3b82f6'];
+const payColors = ['#0d9488', '#3b82f6', '#f59e0b', '#ec4899', '#10b981'];
 
 function delta(current: number, previous: number) {
     const pct = percentChange(current, previous);
@@ -82,11 +82,9 @@ export default function Dashboard({ stats, previous, weekly, hourly, live, payme
     const { props } = usePage<PageProps>();
     const user = props.auth.user;
     const permissions = user?.permissions ?? [];
-    const firstName = (user?.name ?? '').split(' ')[0] || 'Tim';
     const [chartTab, setChartTab] = useState('week');
 
     const weekSeries = weekly.map((d) => d.revenue);
-    const orderSeries = weekly.map((d) => d.orders);
     const weekTotal = weekSeries.reduce((a, b) => a + b, 0);
     const maxSold = Math.max(0, ...top_products.map((p) => p.sold));
 
@@ -97,12 +95,8 @@ export default function Dashboard({ stats, previous, weekly, hourly, live, payme
             title="Dashboard"
             header={
                 <PageHeader
-                    title={
-                        <>
-                            {greeting()}, <span className="text-gradient">{firstName}</span>
-                        </>
-                    }
-                    subtitle={`Ringkasan bisnis hari ini — ${today.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}`}
+                    title="Ringkasan toko"
+                    subtitle={`${user?.name ?? 'Tim'} · ${today.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}`}
                     actions={
                         <>
                             {live.shift ? (
@@ -137,7 +131,6 @@ export default function Dashboard({ stats, previous, weekly, hourly, live, payme
                     change={delta(stats.revenue_today, previous.revenue)}
                     icon={<DollarSign size={24} />}
                     iconColor="success"
-                    sparkline={weekSeries}
                 />
                 <StatCard
                     label="Total Transaksi"
@@ -145,7 +138,6 @@ export default function Dashboard({ stats, previous, weekly, hourly, live, payme
                     change={delta(stats.transactions_today, previous.transactions)}
                     icon={<ShoppingCart size={24} />}
                     iconColor="primary"
-                    sparkline={orderSeries}
                 />
                 <StatCard
                     label="Rata-rata Pesanan"
@@ -339,7 +331,7 @@ export default function Dashboard({ stats, previous, weekly, hourly, live, payme
                         <CardBody>
                             {low_stock_alerts.length === 0 ? (
                                 <p className="text-sm text-muted text-center" style={{ padding: '12px 0' }}>
-                                    Semua stok aman 🎉
+                                    Semua stok aman
                                 </p>
                             ) : (
                                 <div className="space-y-4">

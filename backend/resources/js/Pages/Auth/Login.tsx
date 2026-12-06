@@ -49,8 +49,8 @@ export default function Login({ status, demo }: LoginProps) {
 
             <div key={shakeKey} className={cn(shakeKey > 0 && 'anim-shake')}>
                 <div className="auth-heading">
-                    <h2>Selamat datang kembali 👋</h2>
-                    <p>Masuk ke akun Anda untuk melanjutkan</p>
+                    <h2>Masuk ke akun Anda</h2>
+                    <p>Gunakan email dan password untuk mengakses outlet</p>
                 </div>
 
                 {status && <div className="auth-status anim-fade-down">{status}</div>}

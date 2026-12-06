@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\Shift;
 use App\Support\Period;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Response;
 
 class ExportController extends Controller
@@ -31,7 +32,7 @@ class ExportController extends Controller
             ->get();
 
         $csvData = [];
-        $csvData[] = ['No. Order', 'Tanggal', 'Kasir', 'Pelanggan', 'Items', 'Subtotal', 'Diskon', 'Pajak', 'Total', 'Metode Bayar'];
+        $csvData[] = ['No. Order', 'Tanggal', 'Kasir', 'Pelanggan', 'Items', 'Subtotal', 'Diskon', 'Diskon Poin', 'Service Charge', 'Pajak', 'Total', 'Metode Bayar'];
 
         foreach ($orders as $order) {
             $items = $order->items->map(fn($i) => "{$i->name} x{$i->quantity}")->join(', ');
@@ -45,6 +46,8 @@ class ExportController extends Controller
                 $items,
                 $order->subtotal,
                 $order->discount_amount,
+                $order->loyalty_discount,
+                $order->service_charge,
                 $order->tax_amount,
                 $order->total,
                 $paymentMethod,
@@ -62,12 +65,12 @@ class ExportController extends Controller
     public function expensesCsv(Request $request)
     {
         $user = $request->user();
-        $from = $request->get('from', now()->startOfMonth()->format('Y-m-d'));
-        $to = $request->get('to', now()->format('Y-m-d'));
+        $period = Period::fromRequest($request, 'month');
+        $from = $period->start->format('Y-m-d');
+        $to = $period->end->format('Y-m-d');
 
         $expenses = Expense::where('store_id', $user->store_id)
-            ->whereDate('date', '>=', $from)
-            ->whereDate('date', '<=', $to)
+            ->whereRaw('DATE(date) BETWEEN ? AND ?', [$from, $to])
             ->with('user:id,name')
             ->orderBy('date', 'desc')
             ->get();
@@ -131,8 +134,9 @@ class ExportController extends Controller
     public function shiftsCsv(Request $request)
     {
         $user = $request->user();
-        $from = $request->get('from', now()->startOfMonth()->format('Y-m-d'));
-        $to = $request->get('to', now()->format('Y-m-d'));
+        $period = Period::fromRequest($request, 'month');
+        $from = $period->start->format('Y-m-d');
+        $to = $period->end->format('Y-m-d');
 
         $shifts = Shift::where('store_id', $user->store_id)
             ->whereDate('opened_at', '>=', $from)
@@ -164,6 +168,69 @@ class ExportController extends Controller
     }
 
     /**
+     * Export Profit & Loss + Tax summary CSV for accounting reconciliation.
+     */
+    public function pnlCsv(Request $request)
+    {
+        $user = $request->user();
+        $period = Period::fromRequest($request, 'month');
+        $from = $period->start->format('Y-m-d');
+        $to = $period->end->format('Y-m-d');
+
+        $revOrders = Order::where('store_id', $user->store_id)
+            ->revenue()
+            ->whereBetween('created_at', [$period->start, $period->end]);
+
+        $grossSales = (float) (clone $revOrders)->sum('subtotal');
+        $discounts = (float) (clone $revOrders)->sum('discount_amount');
+        $loyaltyDiscounts = (float) (clone $revOrders)->sum('loyalty_discount');
+        $taxCollected = (float) (clone $revOrders)->sum('tax_amount');
+        $serviceCollected = (float) (clone $revOrders)->sum('service_charge');
+        $channelCommissions = (float) (clone $revOrders)->sum('channel_commission');
+        $netSales = (float) (clone $revOrders)->sum('total');
+
+        $cogs = (float) DB::table('order_items')
+            ->join('orders', 'order_items.order_id', '=', 'orders.id')
+            ->where('orders.store_id', $user->store_id)
+            ->whereNull('orders.deleted_at')
+            ->where('orders.payment_status', 'paid')
+            ->where('orders.status', '!=', 'cancelled')
+            ->whereBetween('orders.created_at', [$period->start, $period->end])
+            ->selectRaw('COALESCE(SUM(order_items.cost_price * order_items.quantity), 0) as total_cogs')
+            ->value('total_cogs');
+
+        $expenses = (float) Expense::where('store_id', $user->store_id)
+            ->whereRaw('DATE(date) BETWEEN ? AND ?', [$from, $to])
+            ->sum('amount');
+
+        $refunds = (float) Order::where('store_id', $user->store_id)
+            ->where('payment_status', 'refunded')
+            ->whereBetween('created_at', [$period->start, $period->end])
+            ->sum('total');
+
+        $grossProfit = $netSales - $cogs;
+        $netProfit = $grossProfit - $expenses - $channelCommissions;
+
+        $csvData = [
+            ['Komponen Laporan Laba Rugi (P&L)', "Periode {$from} s/d {$to}"],
+            ['Penjualan Kotor (Gross Sales)', $grossSales],
+            ['Diskon Promo', -$discounts],
+            ['Tukar Poin Loyalitas', -$loyaltyDiscounts],
+            ['Refund (Terpisah dari Penjualan Bersih)', $refunds],
+            ['Penjualan Bersih (Net Sales)', $netSales],
+            ['Pajak Terkumpul (PPN/PB1)', $taxCollected],
+            ['Service Charge Terkumpul', $serviceCollected],
+            ['Komisi Channel Delivery', -$channelCommissions],
+            ['HPP / COGS', $cogs],
+            ['Laba Kotor (Gross Profit)', $grossProfit],
+            ['Biaya Operasional (Expenses)', $expenses],
+            ['Laba Bersih (Net Profit)', $netProfit],
+        ];
+
+        return $this->generateCsv($csvData, "pnl_report_{$from}_to_{$to}.csv");
+    }
+
+    /**
      * Neutralise spreadsheet formula injection (=, +, -, @ at the start of a text cell).
      */
     public static function safeCell(mixed $value): mixed
@@ -192,9 +259,11 @@ class ExportController extends Controller
             fclose($file);
         };
 
+        $safeFilename = preg_replace('/[^A-Za-z0-9._-]/', '_', $filename);
+
         $headers = [
             'Content-Type' => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => "attachment; filename=\"{$filename}\"",
+            'Content-Disposition' => "attachment; filename=\"{$safeFilename}\"",
             'Pragma' => 'no-cache',
             'Cache-Control' => 'must-revalidate, post-check=0, pre-check=0',
             'Expires' => '0',

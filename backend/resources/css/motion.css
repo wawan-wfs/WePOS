@@ -197,19 +197,18 @@
 .anim-bump { animation: wp-bump 320ms var(--ease-out-back) both; }
 .anim-slide-in-right { animation: wp-slide-in-right var(--dur-slow) var(--ease-out-expo) both; }
 .anim-slide-in-left { animation: wp-slide-in-left var(--dur-slow) var(--ease-out-expo) both; }
-.anim-float { animation: wp-float 6s var(--ease-in-out) infinite; }
-.anim-blob { animation: wp-blob 14s var(--ease-in-out) infinite; }
+.anim-float { animation: none; }
+.anim-blob { animation: none; }
 .anim-shake { animation: wp-shake 460ms var(--ease-standard) both; }
 .anim-wiggle { animation: wp-wiggle 700ms var(--ease-standard) both; }
-.anim-pulse-soft { animation: wp-pulse-soft 2.2s var(--ease-in-out) infinite; }
+.anim-pulse-soft { animation: none; }
 .anim-spin { animation: wp-spin 0.9s linear infinite; }
 .anim-highlight { animation: wp-highlight 900ms var(--ease-out-expo) 1; }
 .anim-flash-bg { animation: wp-flash-bg 1400ms var(--ease-standard) 1; }
 .anim-tick-in { animation: wp-tick-in 260ms var(--ease-out-expo) both; }
 
 .anim-gradient {
-    background-size: 220% 220%;
-    animation: wp-gradient-x 9s var(--ease-in-out) infinite;
+    animation: none;
 }
 
 /* Stagger: children get `--i` from <Stagger>; or set style="--i:3" manually */
@@ -248,12 +247,12 @@
 
 /* ---------- Micro-interactions ---------- */
 .hover-lift {
-    transition: transform var(--dur-base) var(--ease-out-expo), box-shadow var(--dur-base) var(--ease-out-expo), border-color var(--dur-fast) ease;
+    transition: box-shadow var(--dur-base) var(--ease-out-expo), border-color var(--dur-fast) ease;
 }
 
 .hover-lift:hover {
-    transform: translateY(-3px);
-    box-shadow: var(--shadow-lg);
+    box-shadow: var(--shadow-md);
+    border-color: var(--border-secondary);
 }
 
 .press {
@@ -261,15 +260,14 @@
 }
 
 .press:active {
-    transform: scale(0.97);
+    transform: scale(0.985);
 }
 
 .hover-glow {
-    transition: box-shadow var(--dur-base) ease, border-color var(--dur-base) ease;
+    transition: border-color var(--dur-base) ease;
 }
 
 .hover-glow:hover {
-    box-shadow: var(--shadow-glow);
     border-color: var(--color-primary-500);
 }
 
@@ -350,13 +348,10 @@ a:focus-visible,
     animation: wp-pulse-ring 1.8s var(--ease-out-expo) infinite;
 }
 
-/* Animated gradient border / text helpers */
+/* Accent text helper */
 .text-gradient {
-    background: linear-gradient(135deg, var(--color-primary-400), var(--color-secondary-400));
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    color: transparent;
+    color: var(--color-primary-400);
+    font-weight: 600;
 }
 
 /* SVG draw helper (set --len on the element, e.g. style="--len:120") */

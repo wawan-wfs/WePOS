@@ -1,5 +1,5 @@
 import React from 'react';
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 import { ArrowLeft, Home, LifeBuoy, Lock, SearchX, ServerCrash, Wrench } from 'lucide-react';
 import { useTheme } from '@/hooks/useTheme';
 import type { PageProps } from '@/types';
@@ -22,9 +22,6 @@ export default function ErrorPage({ status }: { status: number }) {
         <>
             <Head title={`${status} — ${c.title}`} />
             <div className="error-page">
-                <span className="auth-blob anim-blob" style={{ top: '-10%', left: '-8%', width: 420, height: 420, background: '#a78bfa' }} />
-                <span className="auth-blob anim-blob" style={{ bottom: '-14%', right: '-6%', width: 460, height: 460, background: '#38bdf8', animationDelay: '-6s' }} />
-
                 <main className="error-card anim-fade-up">
                     <div className="error-icon anim-pop">{c.icon}</div>
                     <p className="error-code">{status}</p>

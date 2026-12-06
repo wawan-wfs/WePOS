@@ -18,8 +18,12 @@ return new class extends Migration {
         }
 
         if (Schema::hasTable('suppliers') && !Schema::hasColumn('suppliers', 'total_orders')) {
-            Schema::table('suppliers', function (Blueprint $table) {
-                $table->integer('total_orders')->default(0)->after('status');
+            $hasStatus = Schema::hasColumn('suppliers', 'status');
+            Schema::table('suppliers', function (Blueprint $table) use ($hasStatus) {
+                $col = $table->integer('total_orders')->default(0);
+                if ($hasStatus) {
+                    $col->after('status');
+                }
             });
         }
 

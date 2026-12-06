@@ -1,7 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { router } from '@inertiajs/react';
-import { Search, CornerDownLeft, ArrowUp, ArrowDown, Plus, Moon, Sun, LogOut, ShoppingCart, Package } from 'lucide-react';
+import { Search, CornerDownLeft, ArrowUp, ArrowDown, Plus, Moon, Sun, LogOut, ShoppingCart, Package, HardDrive, History } from 'lucide-react';
 import { cn, Kbd } from '@/Components/ui';
 import { visibleNavigation, can } from '@/lib/navigation';
 
@@ -31,9 +31,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, p
     const [closing, setClosing] = React.useState(false);
     const inputRef = React.useRef<HTMLInputElement>(null);
     const listRef = React.useRef<HTMLDivElement>(null);
+    const dialogRef = React.useRef<HTMLDivElement>(null);
+    const restoreFocusRef = React.useRef<HTMLElement | null>(null);
 
     React.useEffect(() => {
         if (open) {
+            restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
             setRender(true);
             setClosing(false);
             setQuery('');
@@ -46,6 +49,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, p
         const id = window.setTimeout(() => {
             setRender(false);
             setClosing(false);
+            restoreFocusRef.current?.focus?.();
         }, 160);
         return () => window.clearTimeout(id);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -81,6 +85,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, p
         }
         if (can(permissions, 'view_products')) {
             actions.push({ id: 'act:lowstock', group: 'Aksi Cepat', label: 'Lihat produk stok menipis', icon: <Package size={18} />, keywords: 'low stock habis', run: go('/products?low_stock=1') });
+        }
+        if (can(permissions, 'manage_settings')) {
+            actions.push({ id: 'act:backup', group: 'Sistem', label: 'Backup database', hint: '/backup', icon: <HardDrive size={18} />, keywords: 'cadangan restore sql', run: go('/backup') });
+            actions.push({ id: 'act:activity', group: 'Sistem', label: 'Log aktivitas', hint: '/activity-log', icon: <History size={18} />, keywords: 'audit riwayat activity', run: go('/activity-log') });
         }
         actions.push({
             id: 'act:theme',
@@ -126,6 +134,22 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, p
     if (!render || typeof document === 'undefined') return null;
 
     const onKeyDown = (e: React.KeyboardEvent) => {
+        if (e.key === 'Tab' && dialogRef.current) {
+            const focusable = Array.from(
+                dialogRef.current.querySelectorAll<HTMLElement>('input, button:not([disabled]), [tabindex]:not([tabindex="-1"])')
+            );
+            if (focusable.length === 0) return;
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (e.shiftKey && document.activeElement === first) {
+                e.preventDefault();
+                last.focus();
+            } else if (!e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first.focus();
+            }
+            return;
+        }
         if (e.key === 'ArrowDown') {
             e.preventDefault();
             setActive((a) => (filtered.length ? (a + 1) % filtered.length : 0));
@@ -150,7 +174,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, p
                 if (e.target === e.currentTarget) onClose();
             }}
         >
-            <div className="cmdk" role="dialog" aria-modal="true" aria-label="Palet perintah" onKeyDown={onKeyDown}>
+            <div ref={dialogRef} className="cmdk" role="dialog" aria-modal="true" aria-label="Palet perintah" onKeyDown={onKeyDown}>
                 <div className="cmdk-input-row">
                     <Search size={20} />
                     <input

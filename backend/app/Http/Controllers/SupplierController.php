@@ -89,7 +89,8 @@ class SupplierController extends Controller
             'status' => ['nullable', 'in:active,inactive'],
         ]);
 
-        $supplier->update(array_filter($validated, fn ($v) => $v !== null));
+        $updates = array_intersect_key($validated, array_flip(array_keys($request->all())));
+        $supplier->update($updates);
 
         return back()->with('success', 'Supplier berhasil diperbarui.');
     }

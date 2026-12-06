@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -251,6 +252,65 @@ void main() {
     expect(entries.single.localId, 2);
   });
 
+  test('concurrent enqueue during in-flight sync never loses the new entry', () async {
+    final store = MemoryOutboxStore();
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final outbox = buildOutbox(store, (entry) async {
+      if (entry.localId == 1 && !started.isCompleted) {
+        started.complete();
+        await release.future;
+      }
+      return SendOutcome.response(201, {
+        'data': {
+          'id': entry.localId,
+          'order_number': 'TRX-${entry.localId}',
+          'total': 25000,
+        },
+      });
+    });
+
+    await outbox.enqueue(payload: paymentMap(), origin: '1:7');
+    final syncFuture = outbox.sync(currentOrigin: '1:7');
+    await started.future;
+
+    // Enqueue a 2nd order while the 1st order HTTP request is still in-flight
+    await outbox.enqueue(payload: paymentMap(), origin: '1:7');
+    release.complete();
+    await syncFuture;
+
+    final entries = await outbox.entries();
+    expect(entries.length, 2);
+    expect(entries.first.status, OutboxStatus.confirmed);
+    expect(entries.last.status, OutboxStatus.pending);
+  });
+
+  test('repeated offline and 401 failures never burn maxAttempts', () async {
+    final store = MemoryOutboxStore();
+    var response = const SendOutcome.network('offline');
+    var counter = 0;
+    final outbox = CheckoutOutbox(
+      store: store,
+      sender: (_) async => response,
+      clock: () => now,
+      keyFactory: () => 'm-offline-${++counter}',
+      maxAttempts: 2,
+    );
+
+    await outbox.enqueue(payload: paymentMap(), origin: '1:7');
+    await outbox.sync(currentOrigin: '1:7');
+    await outbox.sync(currentOrigin: '1:7');
+    await outbox.sync(currentOrigin: '1:7');
+
+    response = const SendOutcome.response(401, {'message': 'Unauthorized'});
+    await outbox.sync(currentOrigin: '1:7');
+    await outbox.sync(currentOrigin: '1:7');
+
+    final entry = (await outbox.entries()).single;
+    expect(entry.status, OutboxStatus.pending);
+    expect(entry.serverAttempts, 0);
+  });
+
   group('CheckoutTotals', () {
     Product product(double price) => Product(
       id: 1,
@@ -301,6 +361,83 @@ void main() {
       );
       expect(totals.total, 11100);
       expect(totals.tax, 1100);
+    });
+
+    test('voucher discount and loyalty points mirror server pricing', () {
+      final customSettings = StoreSettings(
+        id: 1,
+        name: 'Toko',
+        taxRate: 10,
+        taxEnabled: true,
+        loyaltyPointValue: 100,
+        loyaltyIdrPerPoint: 1000,
+      );
+      final totals = CheckoutTotals.forCart(
+        [CartItem(product: product(25000), quantity: 2)],
+        customSettings,
+        discountAmount: 10000,
+        loyaltyPoints: 50,
+      );
+      expect(totals.subtotal, 50000);
+      expect(totals.discount, 10000);
+      expect(totals.loyaltyDiscount, 5000);
+      expect(totals.loyaltyPointsUsed, 50);
+      expect(totals.tax, 3500);
+      expect(totals.total, 38500);
+    });
+
+    test('PB1 tax_on_service_charge and cashRounding mirror server', () {
+      final pb1Settings = StoreSettings(
+        id: 1,
+        name: 'Resto',
+        taxRate: 10,
+        taxEnabled: true,
+        taxOnServiceCharge: true,
+        serviceCharge: 10,
+        serviceChargeEnabled: true,
+        cashRounding: 500,
+      );
+      final totals = CheckoutTotals.forCart(
+        [CartItem(product: product(10100), quantity: 1)],
+        pb1Settings,
+      );
+      // 10,100 + 10% svc (1,010) = 11,110 -> PB1 10% (1,111) -> raw 12,221 -> rounded 500 = 12,000
+      expect(totals.service, 1010);
+      expect(totals.tax, 1111);
+      expect(totals.total, 12000);
+    });
+
+    test('buildPayload attaches customer, discount, loyalty and notes only when present', () {
+      final minimal = CheckoutService.buildPayload(
+        items: [CartItem(product: product(25000))],
+        orderType: 'takeaway',
+        payments: const [
+          {'payment_method': 'cash', 'amount': 25000},
+        ],
+      );
+      expect(minimal.containsKey('customer_id'), isFalse);
+      expect(minimal.containsKey('discount_id'), isFalse);
+      expect(minimal.containsKey('loyalty_points'), isFalse);
+      expect(minimal.containsKey('notes'), isFalse);
+
+      final enriched = CheckoutService.buildPayload(
+        items: [CartItem(product: product(25000))],
+        orderType: 'dine_in',
+        tableNumber: 'Meja 3',
+        customerId: 12,
+        discountId: 4,
+        loyaltyPoints: 25,
+        notes: 'Tanpa es',
+        payments: const [
+          {'payment_method': 'cash', 'amount': 10000},
+          {'payment_method': 'qris', 'amount': 15000},
+        ],
+      );
+      expect(enriched['customer_id'], 12);
+      expect(enriched['discount_id'], 4);
+      expect(enriched['loyalty_points'], 25);
+      expect(enriched['notes'], 'Tanpa es');
+      expect((enriched['payments'] as List).length, 2);
     });
   });
 }

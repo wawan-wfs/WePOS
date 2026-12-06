@@ -13,14 +13,28 @@ Gunakan prefix `/api/v1`, HTTPS di luar pengembangan debug, dan `Accept: applica
 | `POST /orders/checkout` | Bearer + `access_pos`, kunci idempotensi | 201 order baru; 200 replay; lihat bagian checkout |
 | `GET /orders` | Bearer + `access_pos`, `status`, `per_page`, `page` | 200, riwayat order toko, terbaru dulu, maksimal 50 per halaman |
 | `GET /orders/{id}` | Bearer + `access_pos` | 200, struk order milik toko token; 404 untuk order toko lain |
+| `POST /orders/{id}/qris` | Bearer + `access_pos` | 200, buat transaksi & payload `qr_string` QRIS dinamis |
+| `GET /orders/{id}/qris/status` | Bearer + `access_pos` | 200, status transaksi QRIS dinamis & `payment_status` order |
 | `POST /orders/{id}/refund` | Bearer + izin `refund_orders`, kunci idempotensi | 200 order refund + order asal; 409/422 sesuai aturan; lihat bagian refund |
 | `GET /shift/current` | Bearer + `access_pos` | 200, `data.shift` shift milik akun atau `null` |
+| `POST /shift/open` | Bearer + `access_pos`, `opening_cash` | 201, membuka shift baru untuk akun token; 422 bila sudah ada shift aktif |
+| `POST /shift/close` | Bearer + `access_pos`, `closing_cash` | 200, menutup shift aktif beserta `expected_cash` dan `cash_difference` |
+| `POST /shift/cash-log` | Bearer + `access_pos`, `type`, `amount`, `reason` | 201, mencatat kas masuk (`cash_in`) atau kas keluar (`cash_out`) pada shift aktif |
+| `GET /shift/summary` | Bearer + `access_pos` | 200, ringkasan kas (`expected_cash`/`cash_sales` bernilai `null` saat `blind_close: true`) & breakdown metode bayar shift aktif |
+| `GET /discounts` | Bearer + `access_pos` | 200, daftar diskon/voucher toko yang masih aktif |
+| `POST /discounts/validate` | Bearer + `access_pos`, `code` & `subtotal` | 200, detail voucher beserta `discount_amount` |
+| `GET /customers` | Bearer + `access_pos`, `search`, `limit` | 200, daftar pelanggan toko & poin loyalitas |
+| `POST /customers` | Bearer + `access_pos`, `name` (+ `phone`/`email`) | 201, pelanggan baru toko; 422 bila nomor HP duplikat |
+| `GET /employees` | Bearer + `access_pos` | 200, daftar staf aktif beserta status PIN, registrasi wajah, dan status clock-in |
+| `POST /attendance/pin` | Bearer + `access_pos`, `pin` (6 digit), `mode` (`in`\|`out`) | 201 clock-in / 200 clock-out record absensi staf |
+| `POST /attendance/enroll-face` | Bearer + `access_pos`, `descriptor`, (`pin`\|`employee_id`) | 200, daftarkan template wajah staf untuk kiosk & mobile |
+| `POST /attendance/face` | Bearer + `access_pos`, `mode` (`in`\|`out`), (`descriptor`\|`employee_id`) | 201 clock-in / 200 clock-out absensi wajah beserta `match_score` |
 
 Token berlaku 12 jam. Server hanya menyimpan hash token SHA-256. Token kedaluwarsa, akun nonaktif, toko nonaktif, dan token akun yang telah pindah toko ditolak. Toko ditentukan dari identitas dan token, bukan `store_id` dari klien. Harga produk dikirim sebagai string desimal, tanpa harga pokok. Respons endpoint mobile memakai `Cache-Control: no-store`.
 
-Katalog `/products` dan `/categories` kini juga mengirim `variants` (id, nama, harga, stok) dan `modifiers` (id, nama, wajib, min/maks pilihan, `options` dengan id, nama, harga, `is_default`) agar kasir mobile bisa memilih varian dan tambahan. `/store/settings` mengirim `settings.tax_inclusive` selain tarif pajak dan service charge.
+Katalog `/products` mengirim `barcode`, `variants` (id, nama, harga, stok), dan `modifiers` (id, nama, wajib, min/maks pilihan, `options` dengan id, nama, harga, `is_default`). `/store/settings` mengirim `tax_inclusive`, `tax_on_service_charge`, `cash_rounding`, `blind_shift_close`, `loyalty_point_value`, dan `loyalty_idr_per_point`.
 
-`GET /shift/current` hanya membaca shift yang sudah dibuka di web, ditambah total penjualan dan jumlah transaksi berjalan. Membuka dan menutup shift tetap di web. `GET /orders` dipakai untuk riwayat dan rekonsiliasi perangkat.
+Kasir mobile dapat membuka shift (`POST /shift/open`), mencatat kas masuk/keluar (`POST /shift/cash-log`), melihat ringkasan laci (`GET /shift/summary`), serta menutup shift (`POST /shift/close`), dan memakai pelanggan, poin loyalitas, voucher diskon, split payment, maupun cetak Bluetooth SPP langsung dari perangkat. `GET /orders` dipakai untuk riwayat dan cetak ulang struk.
 
 ## Checkout idempoten
 
@@ -82,7 +96,9 @@ Bila koneksi putus setelah commit, ulangi request yang sama dengan kunci yang sa
 
 `GET /auth/user` menyertakan `can_refund` (bool) yang menunjukkan apakah akun ini boleh melakukan refund dari perangkat. Aplikasi menyembunyikan aksi refund bila nilainya `false`; server tetap menolak dengan `403` bila dipaksa.
 
-Endpoint presensi, pelanggan, diskon, printer, buka/tutup shift, dan laporan owner dari prototipe belum dirilis di mobile. Gunakan web untuk operasional tersebut.
+## Sinkronisasi Spesifikasi OpenAPI
+
+Spesifikasi lengkap skema request/response tersedia di `docs/openapi.json` dan dijaga kesesuaiannya melalui `OpenApiContractTest`.
 
 ## Refund idempoten
 

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Order;
 use App\Models\OrderItem;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -21,7 +22,7 @@ class KitchenController extends Controller
         $orders = Order::where('store_id', $user->store_id)
             ->whereIn('status', ['pending', 'processing'])
             ->with([
-                'items:id,order_id,name,quantity,notes,kitchen_status',
+                'items:id,order_id,name,quantity,notes,kitchen_status,kitchen_station',
                 'items.modifiers:id,order_item_id,name',
                 'customer:id,name',
             ])
@@ -60,6 +61,7 @@ class KitchenController extends Controller
         return Inertia::render('Kitchen/Index', [
             'orders' => $orders,
             'readyOrders' => $readyOrders,
+            'slaMinutes' => (int) ($user->store?->settings['kds_sla_minutes'] ?? 15),
         ]);
     }
 
@@ -74,32 +76,46 @@ class KitchenController extends Controller
             abort(403);
         }
 
+        if (in_array($order->status, ['completed', 'cancelled'], true)) {
+            return back()->with('error', 'Order ini sudah '.($order->status === 'completed' ? 'selesai' : 'dibatalkan').'.');
+        }
+
         $validated = $request->validate([
             'status' => ['required', 'in:processing,ready,completed'],
         ]);
 
-        if (in_array($order->status, ['cancelled', 'completed'], true)) {
-            return back()->with('error', 'Order ini sudah '.($order->status === 'completed' ? 'selesai' : 'dibatalkan').'.');
-        }
+        $error = DB::transaction(function () use ($order, $validated) {
+            $locked = Order::lockForUpdate()->findOrFail($order->id);
 
-        switch ($validated['status']) {
-            case 'processing':
-                $order->update(['status' => 'processing']);
-                $order->items()->where('kitchen_status', 'pending')->update(['kitchen_status' => 'preparing']);
-                break;
+            if (in_array($locked->status, ['cancelled', 'completed'], true)) {
+                return 'Order ini sudah '.($locked->status === 'completed' ? 'selesai' : 'dibatalkan').'.';
+            }
 
-            case 'ready':
-                $order->update(['status' => 'ready']);
-                $order->items()->update(['kitchen_status' => 'done']);
-                break;
+            switch ($validated['status']) {
+                case 'processing':
+                    $locked->update(['status' => 'processing']);
+                    $locked->items()->where('kitchen_status', 'pending')->update(['kitchen_status' => 'preparing']);
+                    break;
 
-            case 'completed':
-                if ($order->payment_status !== 'paid') {
-                    return back()->with('error', 'Order belum dibayar, tidak bisa diselesaikan.');
-                }
-                $order->items()->update(['kitchen_status' => 'done']);
-                $order->complete(); // finalises the order + credits the customer
-                break;
+                case 'ready':
+                    $locked->update(['status' => 'ready']);
+                    $locked->items()->update(['kitchen_status' => 'done']);
+                    break;
+
+                case 'completed':
+                    if ($locked->payment_status !== 'paid') {
+                        return 'Order belum dibayar, tidak bisa diselesaikan.';
+                    }
+                    $locked->items()->update(['kitchen_status' => 'done']);
+                    $locked->complete(); // finalises the order + credits the customer
+                    break;
+            }
+
+            return null;
+        });
+
+        if ($error !== null) {
+            return back()->with('error', $error);
         }
 
         return back()->with('success', "Order {$order->order_number} diperbarui.");
@@ -114,6 +130,10 @@ class KitchenController extends Controller
 
         if ($order->store_id !== $user->store_id) {
             abort(403);
+        }
+
+        if (in_array($order->status, ['completed', 'cancelled'], true)) {
+            return back()->with('error', 'Order ini sudah '.($order->status === 'completed' ? 'selesai' : 'dibatalkan').'.');
         }
 
         /** @var OrderItem|null $item */

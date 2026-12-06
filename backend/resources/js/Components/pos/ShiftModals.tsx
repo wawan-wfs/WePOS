@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Play, Power, ArrowDownToLine, ArrowUpFromLine, Clock, Wallet } from 'lucide-react';
+import { Play, Power, ArrowDownToLine, ArrowUpFromLine, Clock, Wallet, Calculator, Printer, EyeOff } from 'lucide-react';
 import { Modal, Button, Input, Segmented, SkeletonText, AnimatedNumber, SuccessCheck, cn } from '@/Components/ui';
 import { apiRequest } from '@/lib/api';
 import { formatCurrency, formatNumber, formatTime } from '@/lib/format';
@@ -62,10 +62,10 @@ interface ShiftStats {
     total_orders: number;
     completed_orders: number;
     total_sales: number;
-    cash_sales: number;
+    cash_sales: number | null;
     cash_in: number;
     cash_out: number;
-    expected_cash: number;
+    expected_cash: number | null;
 }
 
 interface ShiftInfo {
@@ -75,6 +75,7 @@ interface ShiftInfo {
 }
 
 export interface ClosedSummary {
+    shiftId?: number;
     expected: number;
     actual: number;
     difference: number;
@@ -82,7 +83,14 @@ export interface ClosedSummary {
     orders: number;
 }
 
-export const CloseShiftModal: React.FC<{ isOpen: boolean; onClose: () => void; onClosed: (summary: ClosedSummary) => void }> = ({ isOpen, onClose, onClosed }) => {
+const DENOMINATIONS = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100];
+
+export const CloseShiftModal: React.FC<{ isOpen: boolean; blindClose?: boolean; onClose: () => void; onClosed: (summary: ClosedSummary) => void }> = ({
+    isOpen,
+    blindClose: initialBlind = false,
+    onClose,
+    onClosed,
+}) => {
     const [cash, setCash] = useState('');
     const [notes, setNotes] = useState('');
     const [busy, setBusy] = useState(false);
@@ -90,6 +98,9 @@ export const CloseShiftModal: React.FC<{ isOpen: boolean; onClose: () => void; o
     const [loading, setLoading] = useState(false);
     const [stats, setStats] = useState<ShiftStats | null>(null);
     const [shift, setShift] = useState<ShiftInfo | null>(null);
+    const [blindClose, setBlindClose] = useState(initialBlind);
+    const [showCalc, setShowCalc] = useState(false);
+    const [denomCounts, setDenomCounts] = useState<Record<number, number>>({});
 
     useEffect(() => {
         if (!isOpen) return;
@@ -97,28 +108,48 @@ export const CloseShiftModal: React.FC<{ isOpen: boolean; onClose: () => void; o
         setNotes('');
         setError('');
         setStats(null);
+        setBlindClose(initialBlind);
+        setShowCalc(false);
+        setDenomCounts({});
         setLoading(true);
-        apiRequest<{ shift: ShiftInfo | null; stats?: ShiftStats }>('/shifts/current').then((res) => {
+        apiRequest<{ shift: ShiftInfo | null; stats?: ShiftStats; blind_close?: boolean }>('/shifts/current').then((res) => {
             setLoading(false);
             if (res.ok) {
                 setShift(res.data.shift ?? null);
                 setStats(res.data.stats ?? null);
+                setBlindClose(Boolean(res.data.blind_close ?? initialBlind));
             }
         });
-    }, [isOpen]);
+    }, [isOpen, initialBlind]);
 
+    const updateDenom = (denom: number, raw: string) => {
+        const count = Math.max(0, Math.trunc(Number(raw.replace(/\D/g, '')) || 0));
+        const next = { ...denomCounts, [denom]: count };
+        setDenomCounts(next);
+        const total = DENOMINATIONS.reduce((sum, d) => sum + d * (next[d] ?? 0), 0);
+        setCash(String(total));
+    };
+
+    const isMasked = blindClose || stats?.expected_cash === null;
     const expected = Number(stats?.expected_cash ?? 0);
-    const diff = cash === '' ? null : Number(cash) - expected;
+    const diff = isMasked || cash === '' ? null : Number(cash) - expected;
 
     const submit = async () => {
         if (cash === '') return;
         setBusy(true);
         setError('');
-        const res = await apiRequest<{ shift: { expected_cash: number } }>('/shifts/close', 'POST', { closing_cash: Number(cash), notes: notes.trim() || null });
+        const res = await apiRequest<{ shift: { id: number; expected_cash: number } }>('/shifts/close', 'POST', { closing_cash: Number(cash), notes: notes.trim() || null });
         setBusy(false);
         if (!res.ok) return setError(res.error ?? 'Gagal menutup shift');
         const exp = Number(res.data.shift?.expected_cash ?? expected);
-        onClosed({ expected: exp, actual: Number(cash), difference: Number(cash) - exp, sales: Number(stats?.total_sales ?? 0), orders: stats?.completed_orders ?? 0 });
+        onClosed({
+            shiftId: res.data.shift?.id ?? shift?.id,
+            expected: exp,
+            actual: Number(cash),
+            difference: Number(cash) - exp,
+            sales: Number(stats?.total_sales ?? 0),
+            orders: stats?.completed_orders ?? 0,
+        });
     };
 
     return (
@@ -128,41 +159,82 @@ export const CloseShiftModal: React.FC<{ isOpen: boolean; onClose: () => void; o
                     <SkeletonText lines={4} />
                 ) : (
                     stats && (
-                        <div className="shift-stats">
-                            <div>
-                                <span>Penjualan</span>
-                                <strong>{formatCurrency(stats.total_sales)}</strong>
-                                <small>{stats.total_orders} order</small>
+                        isMasked ? (
+                            <div className="rounded-xl border p-3.5 flex items-start gap-3" style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}>
+                                <EyeOff size={18} style={{ color: 'var(--color-primary-500)', flexShrink: 0, marginTop: 2 }} />
+                                <div className="text-sm">
+                                    <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>Mode Blind Shift Close Aktif</p>
+                                    <p className="text-xs text-muted mt-0.5">
+                                        Hitung uang fisik di laci secara akurat tanpa melihat target kas. Selisih kas akan ditampilkan setelah shift ditutup. ({stats.total_orders} order · sejak {shift ? formatTime(shift.opened_at) : '-'})
+                                    </p>
+                                </div>
                             </div>
-                            <div>
-                                <span>Tunai masuk</span>
-                                <strong>{formatCurrency(stats.cash_sales)}</strong>
-                                <small>Kas awal {formatCurrency(shift?.opening_cash ?? 0)}</small>
+                        ) : (
+                            <div className="shift-stats">
+                                <div>
+                                    <span>Penjualan</span>
+                                    <strong>{formatCurrency(stats.total_sales)}</strong>
+                                    <small>{stats.total_orders} order</small>
+                                </div>
+                                <div>
+                                    <span>Tunai masuk</span>
+                                    <strong>{formatCurrency(stats.cash_sales ?? 0)}</strong>
+                                    <small>Kas awal {formatCurrency(shift?.opening_cash ?? 0)}</small>
+                                </div>
+                                <div>
+                                    <span>Kas masuk/keluar</span>
+                                    <strong>
+                                        +{formatCurrency(stats.cash_in)} / −{formatCurrency(stats.cash_out)}
+                                    </strong>
+                                    <small>sejak {shift ? formatTime(shift.opened_at) : '-'}</small>
+                                </div>
+                                <div className="is-expected">
+                                    <span>Seharusnya di laci</span>
+                                    <strong>
+                                        <AnimatedNumber value={expected} format={formatCurrency} duration={500} />
+                                    </strong>
+                                    <small>kas awal + tunai + masuk − keluar</small>
+                                </div>
                             </div>
-                            <div>
-                                <span>Kas masuk/keluar</span>
-                                <strong>
-                                    +{formatCurrency(stats.cash_in)} / −{formatCurrency(stats.cash_out)}
-                                </strong>
-                                <small>sejak {shift ? formatTime(shift.opened_at) : '-'}</small>
-                            </div>
-                            <div className="is-expected">
-                                <span>Seharusnya di laci</span>
-                                <strong>
-                                    <AnimatedNumber value={expected} format={formatCurrency} duration={500} />
-                                </strong>
-                                <small>kas awal + tunai + masuk − keluar</small>
-                            </div>
-                        </div>
+                        )
                     )
                 )}
 
                 {error && <div className="pay-error anim-shake">{error}</div>}
 
                 <div className="pay-amount">
-                    <span>Uang di laci saat ini (Rp)</span>
+                    <div className="flex items-center justify-between mb-1">
+                        <span>Uang di laci saat ini (Rp)</span>
+                        <button
+                            type="button"
+                            className="text-xs font-medium inline-flex items-center gap-1"
+                            style={{ color: 'var(--color-primary-500)' }}
+                            onClick={() => setShowCalc((v) => !v)}
+                        >
+                            <Calculator size={13} /> {showCalc ? 'Tutup kalkulator pecahan' : 'Hitung pecahan'}
+                        </button>
+                    </div>
                     <input inputMode="numeric" placeholder="0" value={money(cash)} onChange={(e) => setCash(digits(e.target.value))} autoFocus />
                 </div>
+
+                {showCalc && (
+                    <div className="rounded-xl border p-3 grid grid-cols-2 sm:grid-cols-5 gap-2" style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-subtle)' }}>
+                        {DENOMINATIONS.map((d) => (
+                            <label key={d} className="text-xs space-y-1">
+                                <span className="block font-medium text-muted">Rp {formatNumber(d)}</span>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    inputMode="numeric"
+                                    placeholder="0"
+                                    className="input py-1 px-2 text-sm tabular-nums"
+                                    value={denomCounts[d] || ''}
+                                    onChange={(e) => updateDenom(d, e.target.value)}
+                                />
+                            </label>
+                        ))}
+                    </div>
+                )}
 
                 {diff !== null && (
                     <div className={cn('shift-diff anim-fade-down', diff === 0 ? 'is-ok' : diff > 0 ? 'is-over' : 'is-short')}>
@@ -216,6 +288,16 @@ export const ShiftClosedModal: React.FC<{ summary: ClosedSummary | null; onDone:
                 <p className="text-xs text-muted">
                     {summary.orders} transaksi · penjualan {formatCurrency(summary.sales)}
                 </p>
+                {summary.shiftId && (
+                    <Button
+                        variant="secondary"
+                        className="w-full"
+                        leftIcon={<Printer size={17} />}
+                        onClick={() => window.open(`/shifts/${summary.shiftId}/report?print=1`, '_blank', 'width=440,height=720')}
+                    >
+                        Cetak Z-Report
+                    </Button>
+                )}
                 <Button className="w-full" size="lg" onClick={onDone}>
                     Kembali ke dashboard
                 </Button>

@@ -26,7 +26,7 @@ const labelOf = (name: string) => roleLabel[name] ?? name.charAt(0).toUpperCase(
 /** Human-readable modules for the permission matrix. Unknown permissions fall into "Lainnya". */
 const modules: Array<{ title: string; items: Record<string, string> }> = [
     { title: 'Dashboard', items: { view_dashboard: 'Melihat dashboard' } },
-    { title: 'Kasir (POS)', items: { access_pos: 'Membuka POS, meja, dapur', create_order: 'Membuat pesanan', apply_discount: 'Memakai voucher / diskon', void_order: 'Membatalkan pesanan' } },
+    { title: 'Kasir (POS)', items: { access_pos: 'Membuka POS, meja, dapur', create_order: 'Membuat pesanan', apply_discount: 'Memakai voucher / diskon di kasir', manage_discounts: 'Mengelola promo & voucher', void_order: 'Membatalkan pesanan' } },
     {
         title: 'Produk & kategori',
         items: { view_products: 'Melihat produk', create_products: 'Menambah produk', edit_products: 'Mengubah produk & modifier', delete_products: 'Menghapus produk', view_categories: 'Melihat kategori', manage_categories: 'Mengelola kategori' },

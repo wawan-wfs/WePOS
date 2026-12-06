@@ -14,6 +14,7 @@ import {
     ClipboardCheck,
     Truck,
     ClipboardList,
+    FlaskConical,
     UserRound,
     Clock,
     Wallet,
@@ -22,9 +23,11 @@ import {
     Users,
     ShieldCheck,
     Bell,
-    History,
-    HardDrive,
     Settings,
+    ArrowLeftRight,
+    Building2,
+    Fingerprint,
+    ScanFace,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -65,7 +68,7 @@ export const navigation: NavSection[] = [
             { name: 'Produk', href: '/products', icon: <Package size={s} />, permission: 'view_products', keywords: 'products barang menu' },
             { name: 'Kategori', href: '/categories', icon: <Layers size={s} />, permission: 'manage_categories', keywords: 'categories' },
             { name: 'Modifier', href: '/modifiers', icon: <SlidersHorizontal size={s} />, permission: 'edit_products', keywords: 'opsi tambahan topping level' },
-            { name: 'Diskon & Voucher', href: '/discounts', icon: <Percent size={s} />, permission: 'apply_discount', keywords: 'promo kode voucher discount' },
+            { name: 'Diskon & Voucher', href: '/discounts', icon: <Percent size={s} />, permission: 'manage_discounts', keywords: 'promo kode voucher discount' },
         ],
     },
     {
@@ -73,9 +76,11 @@ export const navigation: NavSection[] = [
         permission: 'view_inventory',
         items: [
             { name: 'Stok', href: '/inventory', icon: <Boxes size={s} />, permission: 'view_inventory', keywords: 'inventory persediaan' },
+            { name: 'Bahan Baku', href: '/ingredients', icon: <FlaskConical size={s} />, permission: 'view_inventory', keywords: 'ingredients bom resep bahan baku waste' },
             { name: 'Stock Opname', href: '/stock-opname', icon: <ClipboardCheck size={s} />, permission: 'stock_opname', keywords: 'opname hitung stok' },
             { name: 'Supplier', href: '/suppliers', icon: <Truck size={s} />, permission: 'manage_inventory', keywords: 'pemasok vendor' },
             { name: 'Purchase Order', href: '/purchase-orders', icon: <ClipboardList size={s} />, permission: 'manage_inventory', keywords: 'po pembelian restock' },
+            { name: 'Transfer Stok', href: '/stock-transfers', icon: <ArrowLeftRight size={s} />, permission: 'manage_inventory', keywords: 'transfer mutasi stok cabang outlet' },
         ],
     },
     {
@@ -85,13 +90,15 @@ export const navigation: NavSection[] = [
             { name: 'Shift', href: '/shifts', icon: <Clock size={s} />, permission: 'manage_shifts', keywords: 'kas laci buka tutup' },
             { name: 'Pengeluaran', href: '/expenses', icon: <Wallet size={s} />, permission: 'manage_expenses', keywords: 'expenses biaya' },
             { name: 'Laporan', href: '/reports', icon: <FileBarChart size={s} />, permission: 'view_reports', keywords: 'reports penjualan export csv' },
+            { name: 'Laporan Cabang', href: '/reports/consolidated', icon: <Building2 size={s} />, permission: 'view_reports', keywords: 'konsolidasi cabang outlet multi store' },
             { name: 'Analitik', href: '/analytics', icon: <LineChart size={s} />, permission: 'view_reports', keywords: 'analytics grafik tren' },
         ],
     },
     {
         title: 'Tim',
-        permission: 'manage_users',
         items: [
+            { name: 'Absensi & Komisi', href: '/attendance', icon: <Fingerprint size={s} />, permission: 'access_pos', keywords: 'absen pin clock in out komisi staf' },
+            { name: 'Kiosk Presensi', href: '/attendance/kiosk', icon: <ScanFace size={s} />, permission: 'access_pos', keywords: 'kiosk wajah face recognition kamera absensi' },
             { name: 'Karyawan', href: '/employees', icon: <Users size={s} />, permission: 'manage_users', keywords: 'employees staff user' },
             { name: 'Role & Izin', href: '/roles', icon: <ShieldCheck size={s} />, permission: 'manage_roles', keywords: 'roles permissions hak akses' },
         ],
@@ -100,9 +107,7 @@ export const navigation: NavSection[] = [
         title: 'Pengaturan',
         items: [
             { name: 'Notifikasi', href: '/notifications', icon: <Bell size={s} />, keywords: 'notifications pemberitahuan', badgeKey: 'notifications' },
-            { name: 'Log Aktivitas', href: '/activity-log', icon: <History size={s} />, permission: 'manage_settings', keywords: 'activity audit riwayat' },
-            { name: 'Backup', href: '/backup', icon: <HardDrive size={s} />, permission: 'manage_settings', keywords: 'cadangan restore' },
-            { name: 'Pengaturan', href: '/settings', icon: <Settings size={s} />, permission: 'manage_settings', keywords: 'settings toko store pajak service struk tampilan tema warna loyalitas' },
+            { name: 'Pengaturan', href: '/settings', icon: <Settings size={s} />, permission: 'manage_settings', keywords: 'settings toko store pajak service struk tampilan tema warna loyalitas backup log audit' },
         ],
     },
 ];
@@ -127,6 +132,6 @@ export function isActiveRoute(url: string, href: string): boolean {
     const path = url.split('?')[0];
     if (href === '/dashboard') return path === '/dashboard' || path === '/';
     // the store profile lives at /storesetting but belongs to the Pengaturan section
-    if (href === '/settings' && (path === '/storesetting' || path.startsWith('/storesetting/'))) return true;
+    if (href === '/settings' && ['/storesetting', '/backup', '/activity-log'].some((p) => path === p || path.startsWith(`${p}/`))) return true;
     return path === href || path.startsWith(`${href}/`);
 }

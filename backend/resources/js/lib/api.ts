@@ -35,7 +35,7 @@ function firstError(data: ApiResult<unknown>['data']): string | undefined {
 
 export async function apiRequest<T = Record<string, unknown>>(
     url: string,
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'GET',
     body?: unknown
 ): Promise<ApiResult<T>> {
     try {

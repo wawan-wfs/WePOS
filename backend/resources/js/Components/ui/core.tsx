@@ -74,6 +74,9 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
     ({ className, label, error, hint, leftAddon, rightAddon, id, style, ...props }, ref) => {
         const autoId = React.useId();
         const inputId = id || `input-${autoId}`;
+        const errorId = `${inputId}-error`;
+        const hintId = `${inputId}-hint`;
+        const describedBy = error ? errorId : hint ? hintId : props['aria-describedby'];
 
         return (
             <div className="form-group">
@@ -88,6 +91,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
                         ref={ref}
                         id={inputId}
                         aria-invalid={error ? true : undefined}
+                        aria-describedby={describedBy}
                         className={cn('input', error && 'input-error', className)}
                         style={{
                             ...style,
@@ -98,7 +102,15 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
                     />
                     {rightAddon && <div className="input-addon input-addon-right">{rightAddon}</div>}
                 </div>
-                {error ? <p className="form-error anim-fade-down">{error}</p> : hint ? <p className="form-hint">{hint}</p> : null}
+                {error ? (
+                    <p id={errorId} role="alert" className="form-error anim-fade-down">
+                        {error}
+                    </p>
+                ) : hint ? (
+                    <p id={hintId} className="form-hint">
+                        {hint}
+                    </p>
+                ) : null}
             </div>
         );
     }
@@ -115,6 +127,9 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
     ({ className, label, error, hint, id, ...props }, ref) => {
         const autoId = React.useId();
         const textareaId = id || `textarea-${autoId}`;
+        const errorId = `${textareaId}-error`;
+        const hintId = `${textareaId}-hint`;
+        const describedBy = error ? errorId : hint ? hintId : props['aria-describedby'];
 
         return (
             <div className="form-group">
@@ -127,11 +142,20 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
                     ref={ref}
                     id={textareaId}
                     aria-invalid={error ? true : undefined}
+                    aria-describedby={describedBy}
                     className={cn('input', error && 'input-error', className)}
                     style={{ minHeight: '100px', resize: 'vertical' }}
                     {...props}
                 />
-                {error ? <p className="form-error anim-fade-down">{error}</p> : hint ? <p className="form-hint">{hint}</p> : null}
+                {error ? (
+                    <p id={errorId} role="alert" className="form-error anim-fade-down">
+                        {error}
+                    </p>
+                ) : hint ? (
+                    <p id={hintId} className="form-hint">
+                        {hint}
+                    </p>
+                ) : null}
             </div>
         );
     }
@@ -155,6 +179,8 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
     ({ className, label, error, options, placeholder, id, children, ...props }, ref) => {
         const autoId = React.useId();
         const selectId = id || `select-${autoId}`;
+        const errorId = `${selectId}-error`;
+        const describedBy = error ? errorId : props['aria-describedby'];
 
         return (
             <div className="form-group">
@@ -167,6 +193,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
                     ref={ref}
                     id={selectId}
                     aria-invalid={error ? true : undefined}
+                    aria-describedby={describedBy}
                     className={cn('input select', error && 'input-error', className)}
                     {...props}
                 >
@@ -179,7 +206,11 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
                           ))
                         : children}
                 </select>
-                {error && <p className="form-error anim-fade-down">{error}</p>}
+                {error && (
+                    <p id={errorId} role="alert" className="form-error anim-fade-down">
+                        {error}
+                    </p>
+                )}
             </div>
         );
     }

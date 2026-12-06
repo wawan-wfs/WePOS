@@ -1,0 +1,1485 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "WePOS Mobile API",
+    "version": "1.0.0",
+    "description": "API untuk aplikasi kasir mobile (Flutter). Autentikasi memakai bearer token dari POST /auth/login. Semua endpoint bernaung di bawah toko milik akun yang login; data toko lain tidak pernah terlihat. Checkout dan refund bersifat idempoten lewat header Idempotency-Key."
+  },
+  "servers": [
+    { "url": "/api/v1", "description": "API mobile versi 1" }
+  ],
+  "security": [{ "bearerAuth": [] }],
+  "tags": [
+    { "name": "Auth", "description": "Login, profil, logout" },
+    { "name": "Catalog", "description": "Produk, kategori, pengaturan toko" },
+    { "name": "Orders", "description": "Checkout, riwayat, detail, refund" },
+    { "name": "Shift", "description": "Buka, tutup, dan ringkasan shift kasir" },
+    { "name": "Discounts", "description": "Daftar diskon aktif dan validasi kode voucher" },
+    { "name": "Customers", "description": "Pencarian dan pendaftaran pelanggan loyalitas" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "opaque"
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "description": "Kunci idempotensi percobaan ini (huruf, angka, . _ : -). Kalau kosong, server memakai header ini atau body idempotency_key, dan menolak kalau keduanya berbeda.",
+        "schema": { "type": "string", "maxLength": 100 }
+      },
+      "Page": {
+        "name": "page",
+        "in": "query",
+        "required": false,
+        "schema": { "type": "integer", "minimum": 1, "maximum": 100000, "default": 1 }
+      },
+      "CategoryId": {
+        "name": "category_id",
+        "in": "query",
+        "required": false,
+        "schema": { "type": "integer", "minimum": 1 }
+      },
+      "OrderId": {
+        "name": "order",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["message"],
+        "properties": {
+          "message": { "type": "string", "description": "Pesan siap tampil untuk kasir." },
+          "code": { "type": "string", "description": "Kode mesin untuk penanganan khusus, mis. idempotency_key_reused, checkout_in_progress, checkout_retry, refund_in_progress." },
+          "errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "description": "Galat validasi per field."
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "required": ["id", "name", "email", "role", "is_owner", "can_refund", "store_id", "store_name"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "email": { "type": "string", "format": "email" },
+          "role": { "type": ["string", "null"], "description": "Nama role pertama, null kalau tidak ada." },
+          "is_owner": { "type": "boolean" },
+          "can_refund": { "type": "boolean" },
+          "store_id": { "type": "integer" },
+          "store_name": { "type": "string" }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "required": ["token", "token_type", "expires_in", "user"],
+        "properties": {
+          "token": { "type": "string" },
+          "token_type": { "type": "string", "const": "Bearer" },
+          "expires_in": { "type": "integer", "description": "Masa berlaku token dalam detik." },
+          "user": { "$ref": "#/components/schemas/User" }
+        }
+      },
+      "Category": {
+        "type": "object",
+        "required": ["id", "name", "products_count"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "products_count": { "type": "integer" }
+        }
+      },
+      "Variant": {
+        "type": "object",
+        "required": ["id", "name", "price", "stock"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "price": { "type": "number" },
+          "stock": { "type": "integer" }
+        }
+      },
+      "ModifierOption": {
+        "type": "object",
+        "required": ["id", "name", "price", "is_default"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "price": { "type": "number" },
+          "is_default": { "type": "boolean" }
+        }
+      },
+      "Modifier": {
+        "type": "object",
+        "required": ["id", "name", "is_required", "min_selections", "max_selections", "options"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "is_required": { "type": "boolean" },
+          "min_selections": { "type": "integer" },
+          "max_selections": { "type": "integer" },
+          "options": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ModifierOption" }
+          }
+        }
+      },
+      "Product": {
+        "type": "object",
+        "required": ["id", "name", "sku", "price", "category_id", "category", "stock", "track_stock", "has_modifiers", "has_variants", "variants", "modifiers"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "sku": { "type": ["string", "null"] },
+          "barcode": { "type": ["string", "null"] },
+          "price": { "type": "number" },
+          "category_id": { "type": ["integer", "null"] },
+          "category": {
+            "type": ["object", "null"],
+            "properties": { "name": { "type": "string" } }
+          },
+          "stock": { "type": "integer" },
+          "track_stock": { "type": "boolean" },
+          "has_modifiers": { "type": "boolean" },
+          "has_variants": { "type": "boolean" },
+          "variants": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Variant" }
+          },
+          "modifiers": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Modifier" }
+          }
+        }
+      },
+      "ProductPage": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Product" }
+          },
+          "meta": {
+            "type": "object",
+            "required": ["current_page", "last_page"],
+            "properties": {
+              "current_page": { "type": "integer" },
+              "last_page": { "type": "integer" }
+            }
+          }
+        }
+      },
+      "CategoryList": {
+        "type": "object",
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Category" }
+          }
+        }
+      },
+      "StoreSettings": {
+        "type": "object",
+        "required": ["id", "name", "address", "phone", "currency", "tax_rate", "service_charge", "settings", "receipt"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "address": { "type": ["string", "null"] },
+          "phone": { "type": ["string", "null"] },
+          "currency": { "type": "string" },
+          "tax_rate": { "type": "number" },
+          "service_charge": { "type": "number" },
+          "settings": {
+            "type": "object",
+            "required": ["tax_enabled", "tax_inclusive", "service_charge_enabled", "auto_print_receipt", "order_prefix"],
+            "properties": {
+              "tax_enabled": { "type": "boolean" },
+              "tax_inclusive": { "type": "boolean" },
+              "tax_on_service_charge": { "type": "boolean" },
+              "service_charge_enabled": { "type": "boolean" },
+              "cash_rounding": { "type": "integer" },
+              "blind_shift_close": { "type": "boolean" },
+              "kds_sla_minutes": { "type": "integer" },
+              "qris_provider": { "type": "string" },
+              "delivery_channels": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": { "type": "boolean" },
+                    "markup_pct": { "type": "number" },
+                    "commission_pct": { "type": "number" }
+                  }
+                }
+              },
+              "auto_print_receipt": { "type": "boolean" },
+              "order_prefix": { "type": ["string", "null"] },
+              "loyalty_point_value": { "type": "integer" },
+              "loyalty_idr_per_point": { "type": "integer" }
+            }
+          },
+          "receipt": {
+            "type": "object",
+            "required": ["header", "footer"],
+            "properties": {
+              "header": { "type": ["string", "null"] },
+              "footer": { "type": ["string", "null"] }
+            }
+          }
+        }
+      },
+      "PaymentInput": {
+        "type": "object",
+        "required": ["payment_method", "amount"],
+        "properties": {
+          "payment_method": { "type": "string", "enum": ["cash", "card", "transfer", "qris", "other"] },
+          "amount": { "type": "number", "exclusiveMinimum": 0 },
+          "reference": { "type": ["string", "null"], "maxLength": 100 },
+          "notes": { "type": ["string", "null"], "maxLength": 255 }
+        }
+      },
+      "CheckoutItemInput": {
+        "type": "object",
+        "required": ["product_id", "quantity"],
+        "properties": {
+          "product_id": { "type": "integer", "minimum": 1 },
+          "variant_id": { "type": ["integer", "null"], "minimum": 1 },
+          "quantity": { "type": "integer", "minimum": 1, "maximum": 999 },
+          "discount_amount": { "type": ["number", "null"], "minimum": 0 },
+          "notes": { "type": ["string", "null"], "maxLength": 255 },
+          "modifiers": {
+            "type": ["array", "null"],
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "required": ["modifier_option_id"],
+              "properties": {
+                "modifier_option_id": { "type": "integer", "minimum": 1 }
+              }
+            }
+          }
+        }
+      },
+      "CheckoutRequest": {
+        "type": "object",
+        "required": ["items", "order_type", "payments"],
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "description": "Boleh dikirim di body atau header Idempotency-Key; keduanya harus sama.",
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "maxLength": 100
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": { "$ref": "#/components/schemas/CheckoutItemInput" }
+          },
+          "order_type": { "type": "string", "enum": ["dine_in", "takeaway", "delivery"] },
+          "sales_channel": { "type": ["string", "null"], "enum": ["gofood", "grabfood", "shopeefood", null] },
+          "table_number": { "type": ["string", "null"], "maxLength": 20 },
+          "customer_id": { "type": ["integer", "null"], "minimum": 1 },
+          "discount_id": { "type": ["integer", "null"], "minimum": 1 },
+          "discount_amount": { "type": ["number", "null"], "minimum": 0 },
+          "loyalty_points": { "type": ["integer", "null"], "minimum": 0, "maximum": 1000000 },
+          "notes": { "type": ["string", "null"], "maxLength": 500 },
+          "payments": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "items": { "$ref": "#/components/schemas/PaymentInput" }
+          }
+        }
+      },
+      "OrderItem": {
+        "type": "object",
+        "required": ["id", "product_id", "name", "quantity", "unit_price", "discount_amount", "subtotal", "notes", "modifiers"],
+        "properties": {
+          "id": { "type": "integer" },
+          "product_id": { "type": "integer" },
+          "name": { "type": "string" },
+          "quantity": { "type": "integer" },
+          "unit_price": { "type": "number" },
+          "discount_amount": { "type": "number" },
+          "subtotal": { "type": "number" },
+          "notes": { "type": ["string", "null"] },
+          "modifiers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "price"],
+              "properties": {
+                "name": { "type": "string" },
+                "price": { "type": "number" }
+              }
+            }
+          }
+        }
+      },
+      "OrderPayment": {
+        "type": "object",
+        "required": ["payment_method", "amount", "tendered_amount", "reference"],
+        "properties": {
+          "payment_method": { "type": "string" },
+          "amount": { "type": "number" },
+          "tendered_amount": { "type": ["number", "null"] },
+          "reference": { "type": ["string", "null"] }
+        }
+      },
+      "Order": {
+        "type": "object",
+        "required": ["id", "order_number", "status", "payment_status", "order_type", "table_number", "notes", "subtotal", "discount_amount", "loyalty_discount", "loyalty_points_used", "tax_amount", "service_charge", "total", "paid_amount", "change_amount", "created_at", "customer", "items", "payments"],
+        "properties": {
+          "id": { "type": "integer" },
+          "order_number": { "type": "string" },
+          "status": { "type": "string", "enum": ["pending", "processing", "ready", "completed", "cancelled", "refunded"] },
+          "payment_status": { "type": "string" },
+          "order_type": { "type": "string", "enum": ["dine_in", "takeaway", "delivery"] },
+          "sales_channel": { "type": ["string", "null"] },
+          "table_number": { "type": ["string", "null"] },
+          "notes": { "type": ["string", "null"] },
+          "subtotal": { "type": "number" },
+          "discount_amount": { "type": "number" },
+          "loyalty_discount": { "type": "number" },
+          "loyalty_points_used": { "type": "integer" },
+          "tax_amount": { "type": "number" },
+          "service_charge": { "type": "number" },
+          "total": { "type": "number" },
+          "channel_commission": { "type": "number" },
+          "paid_amount": { "type": "number" },
+          "change_amount": { "type": "number" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "customer": {
+            "type": ["object", "null"],
+            "required": ["id", "name", "loyalty_points"],
+            "properties": {
+              "id": { "type": "integer" },
+              "name": { "type": "string" },
+              "loyalty_points": { "type": "integer" }
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/OrderItem" }
+          },
+          "payments": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/OrderPayment" }
+          }
+        }
+      },
+      "CheckoutResponse": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "$ref": "#/components/schemas/Order" },
+          "meta": {
+            "type": "object",
+            "required": ["replayed"],
+            "properties": {
+              "replayed": { "type": "boolean", "description": "true kalau hasil ini diputar ulang dari kunci idempotensi yang sama, bukan transaksi baru." }
+            }
+          }
+        }
+      },
+      "OrderSummary": {
+        "type": "object",
+        "required": ["id", "order_number", "status", "payment_status", "order_type", "total", "items_count", "created_at"],
+        "properties": {
+          "id": { "type": "integer" },
+          "order_number": { "type": "string" },
+          "status": { "type": "string" },
+          "payment_status": { "type": "string" },
+          "order_type": { "type": "string" },
+          "total": { "type": "number" },
+          "items_count": { "type": "integer" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "OrderList": {
+        "type": "object",
+        "required": ["data", "meta"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/OrderSummary" }
+          },
+          "meta": {
+            "type": "object",
+            "required": ["current_page", "last_page", "per_page", "total"],
+            "properties": {
+              "current_page": { "type": "integer" },
+              "last_page": { "type": "integer" },
+              "per_page": { "type": "integer" },
+              "total": { "type": "integer" }
+            }
+          }
+        }
+      },
+      "Shift": {
+        "type": "object",
+        "required": ["id", "user_id", "opened_at", "status", "opening_cash", "total_sales", "total_transactions"],
+        "properties": {
+          "id": { "type": "integer" },
+          "user_id": { "type": "integer" },
+          "opened_at": { "type": ["string", "null"], "format": "date-time" },
+          "status": { "type": "string" },
+          "opening_cash": { "type": "number" },
+          "total_sales": { "type": "number" },
+          "total_transactions": { "type": "integer" }
+        }
+      },
+      "CurrentShift": {
+        "type": "object",
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": ["shift"],
+            "properties": {
+              "shift": {
+                "description": "null kalau kasir belum membuka shift; dapat dibuka langsung lewat POST /shift/open.",
+                "oneOf": [
+                  { "$ref": "#/components/schemas/Shift" },
+                  { "type": "null" }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ShiftDetail": {
+        "type": "object",
+        "required": ["id", "user_id", "opened_at", "closed_at", "status", "opening_cash", "closing_cash", "expected_cash", "cash_difference", "total_sales", "total_transactions", "notes"],
+        "properties": {
+          "id": { "type": "integer" },
+          "user_id": { "type": "integer" },
+          "opened_at": { "type": ["string", "null"], "format": "date-time" },
+          "closed_at": { "type": ["string", "null"], "format": "date-time" },
+          "status": { "type": "string", "enum": ["open", "closed"] },
+          "opening_cash": { "type": "number" },
+          "closing_cash": { "type": ["number", "null"] },
+          "expected_cash": { "type": ["number", "null"] },
+          "cash_difference": { "type": ["number", "null"] },
+          "total_sales": { "type": "number" },
+          "total_transactions": { "type": "integer" },
+          "notes": { "type": ["string", "null"] }
+        }
+      },
+      "ShiftOpenRequest": {
+        "type": "object",
+        "required": ["opening_cash"],
+        "properties": {
+          "opening_cash": { "type": "number", "minimum": 0, "maximum": 999999999 },
+          "notes": { "type": ["string", "null"], "maxLength": 500 },
+          "device_id": { "type": ["string", "null"], "maxLength": 100 }
+        }
+      },
+      "ShiftCloseRequest": {
+        "type": "object",
+        "required": ["closing_cash"],
+        "properties": {
+          "closing_cash": { "type": "number", "minimum": 0, "maximum": 999999999 },
+          "notes": { "type": ["string", "null"], "maxLength": 500 }
+        }
+      },
+      "ShiftCashLogRequest": {
+        "type": "object",
+        "required": ["type", "amount", "reason"],
+        "properties": {
+          "type": { "type": "string", "enum": ["cash_in", "cash_out"] },
+          "amount": { "type": "number", "minimum": 0.01, "maximum": 999999999 },
+          "reason": { "type": "string", "maxLength": 255 },
+          "notes": { "type": ["string", "null"], "maxLength": 500 }
+        }
+      },
+      "ShiftCashLogEntry": {
+        "type": "object",
+        "required": ["id", "shift_id", "type", "amount", "reason", "notes", "created_at"],
+        "properties": {
+          "id": { "type": "integer" },
+          "shift_id": { "type": "integer" },
+          "type": { "type": "string", "enum": ["cash_in", "cash_out"] },
+          "amount": { "type": "number" },
+          "reason": { "type": "string" },
+          "notes": { "type": ["string", "null"] },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "ShiftSummary": {
+        "type": "object",
+        "required": ["id", "user_id", "opened_at", "status", "opening_cash", "total_sales", "total_transactions", "blind_close", "cash_sales", "non_cash_sales", "cash_in", "cash_out", "expected_cash", "payments_by_method"],
+        "properties": {
+          "id": { "type": "integer" },
+          "user_id": { "type": "integer" },
+          "opened_at": { "type": ["string", "null"], "format": "date-time" },
+          "status": { "type": "string" },
+          "opening_cash": { "type": "number" },
+          "total_sales": { "type": "number" },
+          "total_transactions": { "type": "integer" },
+          "blind_close": { "type": "boolean" },
+          "cash_sales": { "type": ["number", "null"] },
+          "non_cash_sales": { "type": "number" },
+          "cash_in": { "type": "number" },
+          "cash_out": { "type": "number" },
+          "expected_cash": { "type": ["number", "null"] },
+          "payments_by_method": {
+            "type": "object",
+            "additionalProperties": { "type": "number" }
+          }
+        }
+      },
+      "Discount": {
+        "type": "object",
+        "required": ["id", "name", "code", "type", "value", "min_order_amount", "max_discount", "valid_until"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "code": { "type": "string" },
+          "type": { "type": "string", "enum": ["percentage", "fixed"] },
+          "value": { "type": "number" },
+          "rule_type": { "type": "string", "enum": ["voucher", "auto_time", "bogo", "bundle"] },
+          "auto_apply": { "type": "boolean" },
+          "min_order_amount": { "type": ["number", "null"] },
+          "max_discount": { "type": ["number", "null"] },
+          "schedule_days": { "type": ["array", "null"], "items": { "type": "integer" } },
+          "start_time": { "type": ["string", "null"] },
+          "end_time": { "type": ["string", "null"] },
+          "buy_qty": { "type": ["integer", "null"] },
+          "get_qty": { "type": ["integer", "null"] },
+          "valid_until": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "QrisTransaction": {
+        "type": "object",
+        "required": ["id", "order_id", "provider", "external_id", "amount", "status"],
+        "properties": {
+          "id": { "type": "integer" },
+          "order_id": { "type": "integer" },
+          "provider": { "type": "string", "enum": ["manual", "midtrans", "xendit", "duitku"] },
+          "external_id": { "type": "string" },
+          "qr_string": { "type": ["string", "null"] },
+          "amount": { "type": "number" },
+          "status": { "type": "string", "enum": ["pending", "paid", "expired", "failed"] },
+          "expires_at": { "type": ["string", "null"], "format": "date-time" },
+          "paid_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "VoucherValidateRequest": {
+        "type": "object",
+        "required": ["code", "subtotal"],
+        "properties": {
+          "code": { "type": "string", "maxLength": 50 },
+          "subtotal": { "type": "number", "minimum": 0 }
+        }
+      },
+      "Customer": {
+        "type": "object",
+        "required": ["id", "name", "phone", "email", "loyalty_points", "tier", "total_transactions", "total_spent"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "phone": { "type": ["string", "null"] },
+          "email": { "type": ["string", "null"] },
+          "loyalty_points": { "type": "integer" },
+          "tier": { "type": "string" },
+          "total_transactions": { "type": "integer" },
+          "total_spent": { "type": "number" }
+        }
+      },
+      "CustomerCreateRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "maxLength": 255 },
+          "phone": { "type": ["string", "null"], "maxLength": 30 },
+          "email": { "type": ["string", "null"], "format": "email", "maxLength": 255 },
+          "notes": { "type": ["string", "null"], "maxLength": 500 }
+        }
+      },
+      "AttendancePinRequest": {
+        "type": "object",
+        "required": ["pin", "mode"],
+        "properties": {
+          "pin": { "type": "string", "pattern": "^[0-9]{6}$" },
+          "mode": { "type": "string", "enum": ["in", "out"] },
+          "notes": { "type": ["string", "null"], "maxLength": 255 }
+        }
+      },
+      "AttendanceEnrollFaceRequest": {
+        "type": "object",
+        "required": ["descriptor"],
+        "properties": {
+          "pin": { "type": ["string", "null"], "pattern": "^[0-9]{6}$" },
+          "employee_id": { "type": ["integer", "null"] },
+          "descriptor": {
+            "type": "array",
+            "minItems": 16,
+            "maxItems": 512,
+            "items": { "type": "number" }
+          },
+          "photo": { "type": ["string", "null"] }
+        }
+      },
+      "AttendanceFaceRequest": {
+        "type": "object",
+        "required": ["mode"],
+        "properties": {
+          "mode": { "type": "string", "enum": ["in", "out"] },
+          "employee_id": { "type": ["integer", "null"] },
+          "descriptor": {
+            "type": ["array", "null"],
+            "minItems": 16,
+            "maxItems": 512,
+            "items": { "type": "number" }
+          },
+          "match_score": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+          "photo": { "type": ["string", "null"] },
+          "notes": { "type": ["string", "null"], "maxLength": 255 }
+        }
+      },
+      "EmployeeSummary": {
+        "type": "object",
+        "required": ["id", "name", "has_pin", "has_face", "is_clocked_in"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "has_pin": { "type": "boolean" },
+          "has_face": { "type": "boolean" },
+          "face_photo": { "type": ["string", "null"] },
+          "is_clocked_in": { "type": "boolean" }
+        }
+      },
+      "AttendanceRecord": {
+        "type": "object",
+        "required": ["id", "user_id", "user_name", "clock_in_at", "method"],
+        "properties": {
+          "id": { "type": "integer" },
+          "user_id": { "type": "integer" },
+          "user_name": { "type": "string" },
+          "clock_in_at": { "type": ["string", "null"], "format": "date-time" },
+          "clock_out_at": { "type": ["string", "null"], "format": "date-time" },
+          "duration_minutes": { "type": ["integer", "null"] },
+          "method": { "type": "string" },
+          "match_score": { "type": ["number", "null"] },
+          "photo_path": { "type": ["string", "null"] },
+          "notes": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Token tidak ada, kedaluwarsa, atau sudah dicabut.",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+        }
+      },
+      "NotFound": {
+        "description": "Data tidak ada di toko akun ini.",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+        }
+      },
+      "ValidationError": {
+        "description": "Input tidak valid.",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "login",
+        "summary": "Masuk dan dapatkan bearer token",
+        "description": "Maksimal percobaan dibatasi throttle:mobile-login per email+IP. Akun nonaktif atau toko nonaktif ditolak dengan pesan yang sama seperti kata sandi salah.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "password"],
+                "properties": {
+                  "email": { "type": "string", "format": "email", "maxLength": 254 },
+                  "password": { "type": "string", "maxLength": 1024 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Login berhasil.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/LoginResponse" } }
+            }
+          },
+          "401": {
+            "description": "Email, kata sandi, atau akun tidak valid.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          },
+          "422": { "$ref": "#/components/responses/ValidationError" },
+          "429": { "description": "Terlalu banyak percobaan login." }
+        }
+      }
+    },
+    "/auth/user": {
+      "get": {
+        "tags": ["Auth"],
+        "operationId": "currentUser",
+        "summary": "Profil akun yang sedang login",
+        "responses": {
+          "200": {
+            "description": "Profil akun beserta tokonya.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/User" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "logout",
+        "summary": "Cabut token yang sedang dipakai",
+        "responses": {
+          "204": { "description": "Token dicabut." },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/products": {
+      "get": {
+        "tags": ["Catalog"],
+        "operationId": "listProducts",
+        "summary": "Daftar produk aktif toko, 100 per halaman",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/CategoryId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Produk aktif, diurutkan per nama.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ProductPage" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/categories": {
+      "get": {
+        "tags": ["Catalog"],
+        "operationId": "listCategories",
+        "summary": "Kategori aktif beserta jumlah produk aktif",
+        "responses": {
+          "200": {
+            "description": "Kategori aktif sesuai urutan posisi.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CategoryList" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." }
+        }
+      }
+    },
+    "/store/settings": {
+      "get": {
+        "tags": ["Catalog"],
+        "operationId": "storeSettings",
+        "summary": "Identitas dan pengaturan toko untuk struk dan pajak",
+        "responses": {
+          "200": {
+            "description": "Pengaturan toko.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/StoreSettings" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." }
+        }
+      }
+    },
+    "/orders/checkout": {
+      "post": {
+        "tags": ["Orders"],
+        "operationId": "checkoutOrder",
+        "summary": "Buat order, bayar, potong stok, dan beri poin dalam satu transaksi",
+        "description": "Harga dihitung ulang dari database; harga kiriman klien diabaikan. Stok dipotong saat lunas dan baris produk dikunci selama transaksi. Wajib ada shift terbuka untuk akun ini. Kirim Idempotency-Key agar percobaan ulang setelah koneksi putus tidak menagih dua kali: kunci yang sama dengan payload yang sama memutar ulang respons tersimpan (meta.replayed = true), payload berbeda ditolak 409.",
+        "parameters": [
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutRequest" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Order dibuat dan dibayar.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutResponse" } }
+            }
+          },
+          "200": {
+            "description": "Hasil diputar ulang dari kunci idempotensi yang sama (meta.replayed = true).",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutResponse" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." },
+          "409": {
+            "description": "Kunci dipakai payload berbeda (idempotency_key_reused), checkout serupa masih diproses (checkout_in_progress), atau order lama hilang dan checkout harus diulang (checkout_retry).",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          },
+          "422": {
+            "description": "Validasi gagal, toko tidak aktif, shift belum dibuka, pelanggan tidak ditemukan, atau aturan bisnis OrderService menolak (stok kurang, pembayaran tidak cukup, loyalitas tidak sah).",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          },
+          "500": {
+            "description": "Checkout gagal diproses; aman diulang dengan kunci yang sama.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          }
+        }
+      }
+    },
+    "/orders": {
+      "get": {
+        "tags": ["Orders"],
+        "operationId": "listOrders",
+        "summary": "Riwayat order toko, terbaru dulu",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["pending", "processing", "ready", "completed", "cancelled", "refunded"] }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Halaman order.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/OrderList" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/orders/{order}": {
+      "get": {
+        "tags": ["Orders"],
+        "operationId": "showOrder",
+        "summary": "Detail satu order beserta item dan pembayarannya",
+        "parameters": [
+          { "$ref": "#/components/parameters/OrderId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": { "data": { "$ref": "#/components/schemas/Order" } }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/orders/{order}/qris": {
+      "post": {
+        "tags": ["Orders"],
+        "operationId": "mobileOrderQrisGenerate",
+        "summary": "Buat QRIS dinamis untuk order yang belum dibayar",
+        "parameters": [
+          { "$ref": "#/components/parameters/OrderId" }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "amount": { "type": "number", "minimum": 1 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Payload QRIS dinamis berhasil dibuat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": { "data": { "$ref": "#/components/schemas/QrisTransaction" } }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/orders/{order}/qris/status": {
+      "get": {
+        "tags": ["Orders"],
+        "operationId": "mobileOrderQrisStatus",
+        "summary": "Cek status pembayaran QRIS dinamis order",
+        "parameters": [
+          { "$ref": "#/components/parameters/OrderId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Status transaksi QRIS dan payment_status order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "payment_status"],
+                  "properties": {
+                    "payment_status": { "type": "string" },
+                    "data": {
+                      "oneOf": [
+                        { "$ref": "#/components/schemas/QrisTransaction" },
+                        { "type": "null" }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/orders/{order}/refund": {
+      "post": {
+        "tags": ["Orders"],
+        "operationId": "refundOrder",
+        "summary": "Batalkan order yang sudah dibayar tepat satu kali",
+        "description": "Butuh izin refund_orders. Stok dikembalikan lewat OrderService. Idempotent dengan Idempotency-Key: kunci sama memutar ulang respons tersimpan, kunci sama dengan alasan berbeda ditolak 409.",
+        "parameters": [
+          { "$ref": "#/components/parameters/OrderId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["reason"],
+                "properties": {
+                  "idempotency_key": { "type": "string", "pattern": "^[A-Za-z0-9._:-]+$", "maxLength": 100 },
+                  "reason": { "type": "string", "minLength": 3, "maxLength": 255 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Order direfund.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutResponse" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": {
+            "description": "Akun tidak berwenang melakukan refund, atau tidak punya akses katalog mobile.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": {
+            "description": "Kunci dipakai refund berbeda (idempotency_key_reused) atau refund sedang diproses (refund_in_progress).",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          },
+          "422": {
+            "description": "Validasi gagal atau aturan OrderService menolak refund.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          }
+        }
+      }
+    },
+    "/shift/current": {
+      "get": {
+        "tags": ["Shift"],
+        "operationId": "currentShift",
+        "summary": "Shift kasir yang sedang terbuka beserta total berjalan",
+        "responses": {
+          "200": {
+            "description": "Shift terbuka, atau null kalau belum ada.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CurrentShift" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." }
+        }
+      }
+    },
+    "/shift/open": {
+      "post": {
+        "tags": ["Shift"],
+        "operationId": "openShift",
+        "summary": "Buka shift kasir baru untuk akun yang sedang login",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/ShiftOpenRequest" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Shift berhasil dibuka.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": { "data": { "$ref": "#/components/schemas/ShiftDetail" } }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/shift/close": {
+      "post": {
+        "tags": ["Shift"],
+        "operationId": "closeShift",
+        "summary": "Tutup shift aktif dan hitung selisih kas",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/ShiftCloseRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Shift ditutup.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": { "data": { "$ref": "#/components/schemas/ShiftDetail" } }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/shift/cash-log": {
+      "post": {
+        "tags": ["Shift"],
+        "operationId": "mobileShiftAddCashLog",
+        "summary": "Catat kas masuk atau kas keluar pada shift aktif",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/ShiftCashLogRequest" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Catatan kas berhasil disimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": { "data": { "$ref": "#/components/schemas/ShiftCashLogEntry" } }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/shift/summary": {
+      "get": {
+        "tags": ["Shift"],
+        "operationId": "shiftSummary",
+        "summary": "Ringkasan kas dan breakdown pembayaran shift aktif",
+        "responses": {
+          "200": {
+            "description": "Ringkasan shift terbuka, atau null kalau belum ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "oneOf": [
+                        { "$ref": "#/components/schemas/ShiftSummary" },
+                        { "type": "null" }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." }
+        }
+      }
+    },
+    "/discounts": {
+      "get": {
+        "tags": ["Discounts"],
+        "operationId": "listDiscounts",
+        "summary": "Daftar diskon dan voucher toko yang masih aktif",
+        "responses": {
+          "200": {
+            "description": "Daftar diskon aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/Discount" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." }
+        }
+      }
+    },
+    "/discounts/validate": {
+      "post": {
+        "tags": ["Discounts"],
+        "operationId": "validateVoucher",
+        "summary": "Validasi kode voucher terhadap subtotal keranjang",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/VoucherValidateRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Voucher sah beserta nominal potongan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": { "data": { "$ref": "#/components/schemas/Discount" } }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/customers": {
+      "get": {
+        "tags": ["Customers"],
+        "operationId": "listCustomers",
+        "summary": "Cari pelanggan toko beserta poin loyalitasnya",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "maxLength": 100 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1, "maximum": 50, "default": 30 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/Customer" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      },
+      "post": {
+        "tags": ["Customers"],
+        "operationId": "createCustomer",
+        "summary": "Daftarkan pelanggan baru cepat dari kasir mobile",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/CustomerCreateRequest" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Pelanggan berhasil dibuat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": { "data": { "$ref": "#/components/schemas/Customer" } }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses katalog mobile." },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/employees": {
+      "get": {
+        "summary": "Daftar staf aktif untuk kiosk dan absensi wajah",
+        "tags": ["Attendance"],
+        "operationId": "attendanceEmployees",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Daftar staf aktif di toko beserta status PIN, registrasi wajah, dan clock-in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/EmployeeSummary" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses POS." }
+        }
+      }
+    },
+    "/attendance/pin": {
+      "post": {
+        "summary": "Absensi PIN 6 digit (clock-in / clock-out)",
+        "tags": ["Attendance"],
+        "operationId": "attendancePin",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/AttendancePinRequest" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Clock-in tercatat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": { "data": { "$ref": "#/components/schemas/AttendanceRecord" } }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Clock-out tercatat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": { "data": { "$ref": "#/components/schemas/AttendanceRecord" } }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses POS." },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/attendance/enroll-face": {
+      "post": {
+        "summary": "Daftarkan template wajah staf",
+        "tags": ["Attendance"],
+        "operationId": "attendanceEnrollFace",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/AttendanceEnrollFaceRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Data wajah staf tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": { "data": { "$ref": "#/components/schemas/EmployeeSummary" } }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses POS." },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/attendance/face": {
+      "post": {
+        "summary": "Absensi pengenalan wajah (clock-in / clock-out)",
+        "tags": ["Attendance"],
+        "operationId": "attendanceFace",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/AttendanceFaceRequest" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Clock-in wajah tercatat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": { "data": { "$ref": "#/components/schemas/AttendanceRecord" } }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Clock-out wajah tercatat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": { "data": { "$ref": "#/components/schemas/AttendanceRecord" } }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "Akun tidak punya akses POS." },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    }
+  }
+}

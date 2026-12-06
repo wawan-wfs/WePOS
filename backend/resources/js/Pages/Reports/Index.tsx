@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { AreaChart, BarRow, Button, Card, CardBody, CardHeader, CardTitle, DonutChart, EmptyState, FilterChips, Input, PageHeader, Stagger, StatCard } from '@/Components/ui';
 import type { ChartPoint, DonutDatum } from '@/Components/ui/charts';
 import {
     BarChart3,
+    Bike,
+    Building2,
     CalendarRange,
     CircleDollarSign,
     Download,
@@ -33,6 +35,44 @@ interface ReportsIndexProps {
     paymentBreakdown: Record<string, number>;
     dailyRevenue: Array<{ date: string; revenue: number; transactions: number }>;
     orderTypes: Array<{ type: string; count: number; revenue: number }>;
+    pnl?: {
+        gross_sales: number;
+        discounts: number;
+        loyalty_discounts: number;
+        refunds: number;
+        refund_count: number;
+        net_sales: number;
+        cogs: number;
+        gross_profit: number;
+        gross_margin: number;
+        expenses: number;
+        channel_commissions?: number;
+        net_profit: number;
+        tax_collected: number;
+        service_charge_collected: number;
+    };
+    channelBreakdown?: Array<{
+        channel: string;
+        count: number;
+        revenue: number;
+        commission: number;
+    }>;
+    audit?: {
+        refund_count: number;
+        refund_total: number;
+        cancelled_count: number;
+        cancelled_total: number;
+        discounted_orders_count: number;
+        recent_exceptions: Array<{
+            id: number;
+            order_number: string;
+            payment_status: string;
+            total: number;
+            cashier: string;
+            reason: string;
+            created_at: string;
+        }>;
+    };
     period: string;
     range: { from: string; to: string };
 }
@@ -97,7 +137,7 @@ function bucketSeries(days: ReportsIndexProps['dailyRevenue']): ChartPoint[] {
     return [...groups.values()].map((g) => ({ label: g.label, value: g.value, sub: `${g.tx} transaksi` }));
 }
 
-export default function ReportsIndex({ stats, previous, topProducts, paymentBreakdown, dailyRevenue, orderTypes, period, range }: ReportsIndexProps) {
+export default function ReportsIndex({ stats, previous, topProducts, paymentBreakdown, dailyRevenue, orderTypes, pnl, channelBreakdown = [], audit, period, range }: ReportsIndexProps) {
     const [from, setFrom] = useState(range.from);
     const [to, setTo] = useState(range.to);
 
@@ -105,6 +145,7 @@ export default function ReportsIndex({ stats, previous, topProducts, paymentBrea
 
     const suffix = presetSuffix[period] ?? presetSuffix.custom;
     const exportHref = period === 'custom' ? `/export/sales?from=${range.from}&to=${range.to}` : `/export/sales?period=${period}`;
+    const exportPnlHref = period === 'custom' ? `/export/pnl?from=${range.from}&to=${range.to}` : `/export/pnl?period=${period}`;
 
     const series = useMemo(() => bucketSeries(dailyRevenue), [dailyRevenue]);
     const bestDay = useMemo(() => dailyRevenue.reduce<(typeof dailyRevenue)[number] | null>((best, d) => (d.revenue > (best?.revenue ?? 0) ? d : best), null), [dailyRevenue]);
@@ -133,11 +174,18 @@ export default function ReportsIndex({ stats, previous, topProducts, paymentBrea
                     title="Laporan penjualan"
                     subtitle={`${shortDate(range.from)}${range.from === range.to ? '' : ` – ${shortDate(range.to)}`} • hanya order lunas yang tidak dibatalkan`}
                     actions={
-                        <a href={exportHref}>
-                            <Button variant="secondary" leftIcon={<Download size={18} />}>
-                                Ekspor CSV
-                            </Button>
-                        </a>
+                        <div className="flex items-center gap-2">
+                            <Link href="/reports/consolidated">
+                                <Button variant="secondary" leftIcon={<Building2 size={16} />}>
+                                    Laporan Cabang
+                                </Button>
+                            </Link>
+                            <a href={exportHref}>
+                                <Button variant="secondary" leftIcon={<Download size={18} />}>
+                                    Ekspor CSV
+                                </Button>
+                            </a>
+                        </div>
                     }
                 />
             }
@@ -162,8 +210,8 @@ export default function ReportsIndex({ stats, previous, topProducts, paymentBrea
             </Card>
 
             <Stagger className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
-                <StatCard label="Pendapatan" count={stats.revenue} format={formatCurrency} icon={<CircleDollarSign size={22} />} iconColor="success" change={delta(stats.revenue, previous.revenue, suffix)} sparkline={dailyRevenue.map((d) => d.revenue)} />
-                <StatCard label="Transaksi" count={stats.transactions} icon={<Receipt size={22} />} iconColor="primary" change={delta(stats.transactions, previous.transactions, suffix)} sparkline={dailyRevenue.map((d) => d.transactions)} />
+                <StatCard label="Pendapatan" count={stats.revenue} format={formatCurrency} icon={<CircleDollarSign size={22} />} iconColor="success" change={delta(stats.revenue, previous.revenue, suffix)} />
+                <StatCard label="Transaksi" count={stats.transactions} icon={<Receipt size={22} />} iconColor="primary" change={delta(stats.transactions, previous.transactions, suffix)} />
                 <StatCard label="Rata-rata order" count={stats.avg_order} format={formatCurrency} icon={<TrendingUp size={22} />} iconColor="warning" change={delta(stats.avg_order, previous.avg_order, suffix)} />
                 <StatCard label="Item terjual" count={stats.items_sold} icon={<ShoppingBag size={22} />} iconColor="primary" change={delta(stats.items_sold, previous.items_sold, suffix)} />
                 <StatCard label="Pengeluaran" count={stats.expenses} format={formatCurrency} icon={<Wallet size={22} />} iconColor="danger" change={delta(stats.expenses, previous.expenses, suffix)} hint={stats.discounts > 0 ? `Diskon diberikan ${formatCurrency(stats.discounts)}` : undefined} />
@@ -284,6 +332,142 @@ export default function ReportsIndex({ stats, previous, topProducts, paymentBrea
                             )}
                         </CardBody>
                     </Card>
+
+                    {pnl && (
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle>Laporan Laba Rugi (P&amp;L) &amp; Pajak</CardTitle>
+                                    <a href={exportPnlHref}>
+                                        <Button size="sm" variant="secondary" leftIcon={<Download size={14} />}>
+                                            Ekspor P&amp;L
+                                        </Button>
+                                    </a>
+                                </CardHeader>
+                                <CardBody>
+                                    <dl className="order-dl">
+                                        <div>
+                                            <dt>Penjualan kotor (Gross sales)</dt>
+                                            <dd className="tabular-nums">{formatCurrency(pnl.gross_sales)}</dd>
+                                        </div>
+                                        <div>
+                                            <dt>Diskon promo</dt>
+                                            <dd className="tabular-nums text-danger">-{formatCurrency(pnl.discounts)}</dd>
+                                        </div>
+                                        {pnl.loyalty_discounts > 0 && (
+                                            <div>
+                                                <dt>Tukar poin loyalitas</dt>
+                                                <dd className="tabular-nums text-danger">-{formatCurrency(pnl.loyalty_discounts)}</dd>
+                                            </div>
+                                        )}
+                                        <div>
+                                            <dt>Penjualan bersih (Net sales)</dt>
+                                            <dd className="font-semibold tabular-nums">{formatCurrency(pnl.net_sales)}</dd>
+                                        </div>
+                                        <div>
+                                            <dt>HPP / COGS</dt>
+                                            <dd className="tabular-nums text-danger">-{formatCurrency(pnl.cogs)}</dd>
+                                        </div>
+                                        <div>
+                                            <dt>Laba kotor (Margin {pnl.gross_margin}%)</dt>
+                                            <dd className="font-semibold tabular-nums">{formatCurrency(pnl.gross_profit)}</dd>
+                                        </div>
+                                        <div>
+                                            <dt>Biaya operasional</dt>
+                                            <dd className="tabular-nums text-danger">-{formatCurrency(pnl.expenses)}</dd>
+                                        </div>
+                                        {(pnl.channel_commissions ?? 0) > 0 && (
+                                            <div>
+                                                <dt>Komisi channel delivery</dt>
+                                                <dd className="tabular-nums text-danger">-{formatCurrency(pnl.channel_commissions ?? 0)}</dd>
+                                            </div>
+                                        )}
+                                        <div className="is-total">
+                                            <dt>Laba bersih (Net profit)</dt>
+                                            <dd className="tabular-nums" style={{ color: pnl.net_profit >= 0 ? 'var(--color-success-500)' : 'var(--color-danger-500)' }}>
+                                                {formatCurrency(pnl.net_profit)}
+                                            </dd>
+                                        </div>
+                                        <div>
+                                            <dt>Pajak terkumpul (PPN / PB1)</dt>
+                                            <dd className="tabular-nums">{formatCurrency(pnl.tax_collected)}</dd>
+                                        </div>
+                                        <div>
+                                            <dt>Service charge terkumpul</dt>
+                                            <dd className="tabular-nums">{formatCurrency(pnl.service_charge_collected)}</dd>
+                                        </div>
+                                    </dl>
+                                </CardBody>
+                            </Card>
+
+                            {audit && (
+                                <Card>
+                                    <CardHeader>
+                                        <CardTitle>Audit Void, Refund &amp; Diskon</CardTitle>
+                                    </CardHeader>
+                                    <CardBody>
+                                        <div className="grid grid-cols-3 gap-3 mb-4">
+                                            <div className="p-3 rounded-lg border" style={{ borderColor: 'var(--border-color)' }}>
+                                                <p className="text-xs text-muted">Refund</p>
+                                                <strong className="tabular-nums">{audit.refund_count}×</strong>
+                                                <p className="text-xs text-muted tabular-nums">{formatCurrency(audit.refund_total)}</p>
+                                            </div>
+                                            <div className="p-3 rounded-lg border" style={{ borderColor: 'var(--border-color)' }}>
+                                                <p className="text-xs text-muted">Void / Batal</p>
+                                                <strong className="tabular-nums">{audit.cancelled_count}×</strong>
+                                                <p className="text-xs text-muted tabular-nums">{formatCurrency(audit.cancelled_total)}</p>
+                                            </div>
+                                            <div className="p-3 rounded-lg border" style={{ borderColor: 'var(--border-color)' }}>
+                                                <p className="text-xs text-muted">Order berdiskon</p>
+                                                <strong className="tabular-nums">{audit.discounted_orders_count}×</strong>
+                                                <p className="text-xs text-muted tabular-nums">{formatCurrency(pnl.discounts)}</p>
+                                            </div>
+                                        </div>
+
+                                        {audit.recent_exceptions.length === 0 ? (
+                                            <p className="text-sm text-muted">Tidak ada transaksi void atau refund pada periode ini.</p>
+                                        ) : (
+                                            <div className="space-y-2">
+                                                {audit.recent_exceptions.map((ex) => (
+                                                    <div key={ex.id} className="flex items-center justify-between gap-3 py-2 border-b text-sm" style={{ borderColor: 'var(--border-color)' }}>
+                                                        <div className="min-w-0">
+                                                            <strong>{ex.order_number}</strong> • <span className="text-muted">{ex.cashier}</span>
+                                                            <p className="text-xs text-muted truncate">{ex.reason}</p>
+                                                        </div>
+                                                        <span className="font-semibold tabular-nums">{formatCurrency(ex.total)}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </CardBody>
+                                </Card>
+                            )}
+                        </div>
+                    )}
+
+                    {channelBreakdown.length > 0 && (
+                        <Card className="mt-6">
+                            <CardHeader>
+                                <CardTitle>
+                                    <Bike size={18} className="title-icon" /> Performa Channel Delivery
+                                </CardTitle>
+                            </CardHeader>
+                            <CardBody>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                    {channelBreakdown.map((ch) => (
+                                        <div key={ch.channel} className="p-3 rounded-lg border" style={{ borderColor: 'var(--border-color)' }}>
+                                            <div className="flex items-center justify-between mb-1">
+                                                <strong className="capitalize">{ch.channel}</strong>
+                                                <span className="text-xs text-muted">{formatNumber(ch.count)} order</span>
+                                            </div>
+                                            <p className="text-base font-semibold tabular-nums">{formatCurrency(ch.revenue)}</p>
+                                            <p className="text-xs text-danger tabular-nums">Komisi: -{formatCurrency(ch.commission)}</p>
+                                        </div>
+                                    ))}
+                                </div>
+                            </CardBody>
+                        </Card>
+                    )}
                 </>
             )}
         </AuthenticatedLayout>

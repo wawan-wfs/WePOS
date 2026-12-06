@@ -1,9 +1,9 @@
 import React from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Avatar, Badge, Button, Card, CardBody, CardHeader, CardTitle, DonutChart, EmptyState, PageHeader, Stagger, StatCard, Table } from '@/Components/ui';
+import { Badge, Button, Card, CardBody, CardHeader, CardTitle, DonutChart, EmptyState, PageHeader, Stagger, StatCard, Table } from '@/Components/ui';
 import type { DonutDatum } from '@/Components/ui/charts';
-import { ArrowDownCircle, ArrowLeft, ArrowUpCircle, Banknote, CircleDollarSign, Clock, Eye, Receipt, Scale, ShoppingBag } from 'lucide-react';
+import { ArrowDownCircle, ArrowLeft, ArrowUpCircle, Banknote, CircleDollarSign, Clock, Eye, Printer, Receipt, Scale, ShoppingBag } from 'lucide-react';
 import { useNow } from '@/hooks/useMotion';
 import { formatCurrency, formatCurrencyCompact, formatDateTime, orderStatusMeta, paymentMethodLabel, paymentStatusMeta, timeAgo } from '@/lib/format';
 import { DifferenceBadge, formatDuration } from '@/Components/ShiftBits';
@@ -131,6 +131,7 @@ export default function ShowShift({ shift, orders, stats }: ShowShiftProps) {
             title={`Shift #${shift.id}`}
             header={
                 <PageHeader
+                    breadcrumbs={[{ label: 'Shift', href: '/shifts' }, { label: `Shift #${shift.id}` }]}
                     icon={<Clock size={24} />}
                     title={`Shift #${shift.id}`}
                     subtitle={`${shift.user?.name ?? '—'} • ${formatDateTime(shift.opened_at)}${shift.closed_at ? ` → ${formatDateTime(shift.closed_at)}` : ''}`}
@@ -139,6 +140,13 @@ export default function ShowShift({ shift, orders, stats }: ShowShiftProps) {
                             <Badge variant={isOpen ? 'success' : 'neutral'} dot>
                                 {isOpen ? 'Aktif' : 'Selesai'} • {formatDuration(shift.opened_at, shift.closed_at, now)}
                             </Badge>
+                            <Button
+                                variant="secondary"
+                                leftIcon={<Printer size={18} />}
+                                onClick={() => window.open(`/shifts/${shift.id}/report?print=1`, '_blank', 'width=440,height=720')}
+                            >
+                                Cetak Z-Report
+                            </Button>
                             <Link href="/shifts">
                                 <Button variant="secondary" leftIcon={<ArrowLeft size={18} />}>
                                     Kembali

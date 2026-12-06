@@ -15,7 +15,7 @@ import {
     cn,
     useConfirm,
 } from '@/Components/ui';
-import { LayoutGrid, Users, Plus, MoreVertical, ShoppingCart, Eye, Sparkles, Clock, CalendarClock, BellRing, Trash2, CheckCircle2, Utensils, QrCode, Printer } from 'lucide-react';
+import { LayoutGrid, Users, Plus, MoreVertical, ShoppingCart, Eye, Sparkles, Clock, CalendarClock, BellRing, Trash2, CheckCircle2, Utensils, QrCode, Printer, ArrowLeft, ArrowRight, Save, Move } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useNow } from '@/hooks/useMotion';
 import { formatCurrency, timeAgo } from '@/lib/format';
@@ -150,7 +150,14 @@ export default function TablesIndex({ tables, activeOrders, canManage }: TablesP
     const [addOpen, setAddOpen] = useState(false);
     const [qrTable, setQrTable] = useState<TableRow | null>(null);
     const [qrImage, setQrImage] = useState('');
+    const [reordering, setReordering] = useState(false);
+    const [orderedTables, setOrderedTables] = useState<TableRow[]>(tables);
+    const [savingPositions, setSavingPositions] = useState(false);
     const now = useNow(60_000);
+
+    useEffect(() => {
+        setOrderedTables(tables);
+    }, [tables]);
 
     useEffect(() => {
         if (!qrTable?.order_url) {
@@ -173,8 +180,40 @@ export default function TablesIndex({ tables, activeOrders, canManage }: TablesP
         win.print();
     };
 
-    const zones = useMemo(() => [...new Set(tables.map((t) => t.zone))], [tables]);
-    const visible = zone ? tables.filter((t) => t.zone === zone) : tables;
+    const activeList = reordering ? orderedTables : tables;
+    const zones = useMemo(() => [...new Set(activeList.map((t) => t.zone))], [activeList]);
+    const visible = zone ? activeList.filter((t) => t.zone === zone) : activeList;
+
+    const shiftTable = (tableId: number, dir: -1 | 1) => {
+        setOrderedTables((prev) => {
+            const idx = prev.findIndex((t) => t.id === tableId);
+            const target = idx + dir;
+            if (idx < 0 || target < 0 || target >= prev.length) return prev;
+            const copy = [...prev];
+            const [item] = copy.splice(idx, 1);
+            copy.splice(target, 0, item);
+            return copy;
+        });
+    };
+
+    const saveLayoutOrder = () => {
+        setSavingPositions(true);
+        router.post(
+            '/tables/positions',
+            {
+                tables: orderedTables.map((t, index) => ({
+                    id: t.id,
+                    position_x: (index % 4) * 180,
+                    position_y: Math.floor(index / 4) * 180,
+                })),
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => setReordering(false),
+                onFinish: () => setSavingPositions(false),
+            }
+        );
+    };
 
     const counts = useMemo(
         () => ({
@@ -214,6 +253,22 @@ export default function TablesIndex({ tables, activeOrders, canManage }: TablesP
                             <Button variant="secondary" onClick={() => router.reload({ only: ['tables', 'activeOrders'] })} leftIcon={<Clock size={16} />}>
                                 Segarkan
                             </Button>
+                            {canManage && tables.length > 1 && (
+                                reordering ? (
+                                    <>
+                                        <Button variant="secondary" onClick={() => { setOrderedTables(tables); setReordering(false); }}>
+                                            Batal
+                                        </Button>
+                                        <Button onClick={saveLayoutOrder} isLoading={savingPositions} leftIcon={<Save size={16} />}>
+                                            Simpan posisi
+                                        </Button>
+                                    </>
+                                ) : (
+                                    <Button variant="secondary" onClick={() => setReordering(true)} leftIcon={<Move size={16} />}>
+                                        Atur denah
+                                    </Button>
+                                )
+                            )}
                             {canManage && (
                                 <Button onClick={() => setAddOpen(true)} leftIcon={<Plus size={18} />}>
                                     Tambah meja
@@ -252,7 +307,19 @@ export default function TablesIndex({ tables, activeOrders, canManage }: TablesP
             ) : (
                 <div className="table-floor">
                     {visible.map((table, i) => (
-                        <TableCard key={table.id} table={table} orders={activeOrders[table.name] ?? []} canManage={canManage} index={i} onShowQr={setQrTable} />
+                        <div key={table.id} className="space-y-2">
+                            <TableCard table={table} orders={activeOrders[table.name] ?? []} canManage={canManage} index={i} onShowQr={setQrTable} />
+                            {reordering && (
+                                <div className="flex items-center justify-center gap-2">
+                                    <Button size="sm" variant="secondary" onClick={() => shiftTable(table.id, -1)} leftIcon={<ArrowLeft size={14} />}>
+                                        Geser kiri
+                                    </Button>
+                                    <Button size="sm" variant="secondary" onClick={() => shiftTable(table.id, 1)} rightIcon={<ArrowRight size={14} />}>
+                                        Geser kanan
+                                    </Button>
+                                </div>
+                            )}
+                        </div>
                     ))}
                 </div>
             )}

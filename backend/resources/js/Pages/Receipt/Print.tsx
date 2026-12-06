@@ -58,12 +58,19 @@ export default function ReceiptPrint({ order, store }: ReceiptPrintProps) {
 
     const lines: Line[] = useMemo(
         () =>
-            (order.items ?? []).map((i: any) => ({
+            ((order.items ?? []) as Array<{
+                name: string;
+                quantity: number | string;
+                unit_price: number | string;
+                subtotal: number | string;
+                notes?: string | null;
+                modifiers?: Array<{ name: string; price: number | string }>;
+            }>).map((i) => ({
                 name: i.name,
                 qty: Number(i.quantity) || 0,
                 unit: Number(i.unit_price) || 0,
                 subtotal: Number(i.subtotal) || 0,
-                mods: (i.modifiers ?? []).map((m: any) => ({ name: m.name, price: Number(m.price) || 0 })),
+                mods: (i.modifiers ?? []).map((m) => ({ name: m.name, price: Number(m.price) || 0 })),
                 notes: i.notes,
             })),
         [order.items]

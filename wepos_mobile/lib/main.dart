@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,25 +17,36 @@ Future<void> main() async {
   runApp(MyApp(api: api));
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   const MyApp({super.key, required this.api});
   final ApiService api;
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
 
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => AuthProvider(api: api)),
+        ChangeNotifierProvider(create: (_) => AuthProvider(api: widget.api)),
         ChangeNotifierProvider(create: (_) => ThemeProvider()),
       ],
       child: Consumer<ThemeProvider>(
         builder: (context, themeProvider, _) => MaterialApp(
+          navigatorKey: _navigatorKey,
           title: 'WePOS',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: themeProvider.themeMode,
-          home: _AuthWrapper(api: api),
+          home: _AuthWrapper(
+            api: widget.api,
+            navigatorKey: _navigatorKey,
+          ),
         ),
       ),
     );
@@ -42,8 +54,9 @@ class MyApp extends StatelessWidget {
 }
 
 class _AuthWrapper extends StatefulWidget {
-  const _AuthWrapper({required this.api});
+  const _AuthWrapper({required this.api, required this.navigatorKey});
   final ApiService api;
+  final GlobalKey<NavigatorState> navigatorKey;
 
   @override
   State<_AuthWrapper> createState() => _AuthWrapperState();
@@ -51,6 +64,7 @@ class _AuthWrapper extends StatefulWidget {
 
 class _AuthWrapperState extends State<_AuthWrapper> {
   bool _ready = false;
+  bool _wasAuthenticated = false;
 
   @override
   void initState() {
@@ -68,7 +82,14 @@ class _AuthWrapperState extends State<_AuthWrapper> {
     if (!_ready) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    return context.watch<AuthProvider>().isAuthenticated
+    final isAuthenticated = context.watch<AuthProvider>().isAuthenticated;
+    if (_wasAuthenticated && !isAuthenticated) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.navigatorKey.currentState?.popUntil((route) => route.isFirst);
+      });
+    }
+    _wasAuthenticated = isAuthenticated;
+    return isAuthenticated
         ? CashierScreen(api: widget.api)
         : const LoginScreen();
   }

@@ -16,16 +16,33 @@ class ApiService {
       _dio = dio ?? Dio(BaseOptions(
         connectTimeout: const Duration(seconds: 15),
         receiveTimeout: const Duration(seconds: 15),
-      ));
+      )) {
+    _dio.interceptors.add(
+      InterceptorsWrapper(
+        onError: (error, handler) {
+          final isAuthRequest = error.requestOptions.headers.containsKey('Authorization');
+          if (isAuthRequest && error.response?.statusCode == 401) {
+            _onUnauthorized?.call();
+          }
+          handler.next(error);
+        },
+      ),
+    );
+  }
 
   final Dio _dio;
   final MobileSessionStore _store;
+  void Function()? _onUnauthorized;
   Future<void> _storage = Future<void>.value();
   Uri? _origin;
   String? _token;
   int _generation = 0;
   Uri? get origin => _origin;
   bool get isAuthenticated => _token != null;
+
+  void setUnauthorizedHandler(void Function()? handler) {
+    _onUnauthorized = handler;
+  }
 
   Future<void> init(SharedPreferences prefs) async {
     _origin = await AppConfig.loadOrigin(prefs);
@@ -42,7 +59,7 @@ class ApiService {
 
   Future<void> _serializeStorage(Future<void> Function() operation) {
     final run = _storage.then((_) => operation());
-    _storage = run.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    _storage = run.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return run;
   }
 
@@ -218,21 +235,57 @@ class ApiService {
     return get('/employees');
   }
 
-  Future<Response> faceCheckIn(int employeeId, String mode) async {
+  Future<Response> faceCheckIn(
+    int? employeeId,
+    String mode, {
+    List<double>? descriptor,
+    double? matchScore,
+    String? photo,
+    String? notes,
+  }) async {
     return post(
       '/attendance/face',
-      data: {'employee_id': employeeId, 'mode': mode},
+      data: {
+        'mode': mode,
+        if (employeeId != null) 'employee_id': employeeId,
+        if (descriptor != null && descriptor.isNotEmpty)
+          'descriptor': descriptor,
+        if (matchScore != null) 'match_score': matchScore,
+        if (photo != null && photo.isNotEmpty) 'photo': photo,
+        if (notes != null && notes.isNotEmpty) 'notes': notes,
+      },
+    );
+  }
+
+  Future<Response> enrollFace({
+    int? employeeId,
+    String? pin,
+    required List<double> descriptor,
+    String? photo,
+  }) async {
+    return post(
+      '/attendance/enroll-face',
+      data: {
+        if (employeeId != null) 'employee_id': employeeId,
+        if (pin != null && pin.isNotEmpty) 'pin': pin,
+        'descriptor': descriptor,
+        if (photo != null && photo.isNotEmpty) 'photo': photo,
+      },
     );
   }
 
   Future<Response> pinCheckIn(
-    String employeeCode,
     String pin,
-    String mode,
-  ) async {
+    String mode, {
+    String? notes,
+  }) async {
     return post(
       '/attendance/pin',
-      data: {'employee_code': employeeCode, 'pin': pin, 'mode': mode},
+      data: {
+        'pin': pin,
+        'mode': mode,
+        if (notes != null && notes.isNotEmpty) 'notes': notes,
+      },
     );
   }
 
@@ -276,5 +329,33 @@ class ApiService {
 
   Future<Response> getShiftSummary() async {
     return get('/shift/summary');
+  }
+
+  Future<Response> generateOrderQris(int orderId, {double? amount}) async {
+    return post(
+      '/orders/$orderId/qris',
+      data: {if (amount != null) 'amount': amount},
+    );
+  }
+
+  Future<Response> getOrderQrisStatus(int orderId) async {
+    return get('/orders/$orderId/qris/status');
+  }
+
+  Future<Response> addCashLog({
+    required String type,
+    required double amount,
+    required String reason,
+    String? notes,
+  }) async {
+    return post(
+      '/shift/cash-log',
+      data: {
+        'type': type,
+        'amount': amount,
+        'reason': reason,
+        if (notes != null && notes.isNotEmpty) 'notes': notes,
+      },
+    );
   }
 }

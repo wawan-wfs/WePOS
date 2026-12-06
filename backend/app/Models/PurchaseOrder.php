@@ -88,39 +88,90 @@ class PurchaseOrder extends Model
     }
 
     /**
-     * Mark as received: books every line into stock (ledger entry of type `in`),
-     * refreshes the product's latest cost price and the supplier stats.
-     * Idempotent — receiving twice does nothing.
+     * Receive all remaining PO lines at once. Idempotent.
      */
     public function markReceived(?int $userId = null): void
     {
-        if ($this->status === 'received') {
-            return;
-        }
+        $this->receiveItems(null, $userId);
+    }
 
-        \DB::transaction(function () use ($userId) {
-            $this->update([
-                'status' => 'received',
-                'received_date' => now(),
-            ]);
+    /**
+     * Receive full or partial quantities (`[po_item_id => qty_now]`), book stock,
+     * and update weighted average product cost_price.
+     *
+     * @param  array<int, int>|null  $receivedMap
+     */
+    public function receiveItems(?array $receivedMap = null, ?int $userId = null): void
+    {
+        \DB::transaction(function () use ($receivedMap, $userId) {
+            $po = self::lockForUpdate()->findOrFail($this->id);
+            if (in_array($po->status, ['received', 'cancelled'], true)) {
+                return;
+            }
 
-            foreach ($this->items()->with('product')->get() as $item) {
+            $receivedAny = false;
+            $items = $po->items()->get();
+
+            foreach ($items as $item) {
                 $remaining = max(0, (int) $item->quantity - (int) $item->received_quantity);
-                $product = $item->product;
+                if ($remaining <= 0) {
+                    continue;
+                }
 
-                if ($product && $remaining > 0) {
+                $qtyNow = $receivedMap === null
+                    ? $remaining
+                    : min($remaining, max(0, (int) ($receivedMap[$item->id] ?? 0)));
+
+                if ($qtyNow <= 0) {
+                    continue;
+                }
+
+                $receivedAny = true;
+                $product = Product::lockForUpdate()->find($item->product_id);
+                if ($product) {
+                    $unitCost = (float) $item->unit_price;
+                    $currentStock = max(0, (int) $product->stock_quantity);
+                    $currentCost = (float) ($product->cost_price ?? 0);
+
                     if ($product->track_stock) {
-                        $product->adjustStock($remaining, 'in', "Penerimaan {$this->po_number}", $userId ?? $this->user_id, 'purchase_order', $this->id);
+                        $product->adjustStock(
+                            $qtyNow,
+                            'in',
+                            "Penerimaan {$po->po_number}",
+                            $userId ?? $po->user_id,
+                            'purchase_order',
+                            $po->id
+                        );
                     }
-                    if ((float) $item->unit_price > 0) {
-                        $product->update(['cost_price' => $item->unit_price]);
+
+                    if ($unitCost > 0) {
+                        $newCost = ($currentStock > 0 && $currentCost > 0)
+                            ? round((($currentStock * $currentCost) + ($qtyNow * $unitCost)) / ($currentStock + $qtyNow), 2)
+                            : round($unitCost, 2);
+                        $product->update(['cost_price' => $newCost]);
                     }
                 }
 
-                $item->update(['received_quantity' => $item->quantity]);
+                $item->update([
+                    'received_quantity' => (int) $item->received_quantity + $qtyNow,
+                ]);
             }
 
-            $this->supplier?->updateStats();
+            $freshItems = $po->items()->get();
+            $allReceived = $freshItems->every(fn ($i) => (int) $i->received_quantity >= (int) $i->quantity);
+
+            if ($allReceived) {
+                $po->update([
+                    'status' => 'received',
+                    'received_date' => now(),
+                ]);
+            } elseif ($receivedAny) {
+                $po->update(['status' => 'partial']);
+            }
+
+            $po->supplier?->updateStats();
         });
+
+        $this->refresh();
     }
 }

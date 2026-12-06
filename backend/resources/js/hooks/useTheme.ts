@@ -66,6 +66,15 @@ export function applyDefaultTheme(pref?: string | null) {
     listeners.forEach((l) => l());
 }
 
+/** Clear explicit user override so store default / OS preference applies cleanly. */
+export function clearUserThemeOverride() {
+    try {
+        window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+        /* ignore */
+    }
+}
+
 /**
  * Shared theme state (one source of truth for every component) persisted in localStorage.
  * The initial value is also applied by the inline script in app.blade.php to avoid a flash.

@@ -1,11 +1,19 @@
 import 'package:dio/dio.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user.dart';
 import '../services/api_service.dart';
+import '../services/offline_cache.dart';
 
 class AuthProvider with ChangeNotifier {
-  AuthProvider({ApiService? api}) : _api = api ?? ApiService();
+  AuthProvider({ApiService? api}) : _api = api ?? ApiService() {
+    _api.setUnauthorizedHandler(() {
+      if (_user != null && !_disposed) {
+        expireSession();
+      }
+    });
+  }
 
   final ApiService _api;
   User? _user;
@@ -23,6 +31,7 @@ class AuthProvider with ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _api.setUnauthorizedHandler(null);
     super.dispose();
   }
 
@@ -33,7 +42,7 @@ class AuthProvider with ChangeNotifier {
   Future<bool> init() async {
     try {
       await _api.restoreToken();
-      if (_api.isAuthenticated) return loadUser();
+      if (_api.isAuthenticated) return await loadUser();
     } catch (_) {
       _error = 'Sesi perangkat tidak bisa dibuka. Silakan masuk lagi.';
       _changed();
@@ -60,7 +69,12 @@ class AuthProvider with ChangeNotifier {
     _error = null;
     _changed();
     try {
-      _user = User.fromJson(await _api.login(email, password));
+      final userJson = await _api.login(email, password);
+      _user = User.fromJson(userJson);
+      final origin = _api.origin?.toString();
+      if (origin != null) {
+        await OfflineCache.saveUser(origin, userJson);
+      }
       return true;
     } on DioException catch (exception) {
       _error = switch (exception.response?.statusCode) {
@@ -80,15 +94,32 @@ class AuthProvider with ChangeNotifier {
   }
 
   Future<bool> loadUser() async {
+    final origin = _api.origin?.toString();
     try {
       final response = await _api.getProfile();
-      _user = User.fromJson(Map<String, dynamic>.from(response.data as Map));
+      final userJson = Map<String, dynamic>.from(response.data as Map);
+      _user = User.fromJson(userJson);
+      _error = null;
+      if (origin != null) {
+        await OfflineCache.saveUser(origin, userJson);
+      }
       _changed();
       return true;
     } on DioException catch (exception) {
       if (exception.response?.statusCode == 401) {
         await expireSession();
       } else {
+        if (origin != null) {
+          final cached = await OfflineCache.loadUser(origin);
+          if (cached != null) {
+            try {
+              _user = User.fromJson(cached);
+              _error = null;
+              _changed();
+              return true;
+            } catch (_) {}
+          }
+        }
         _error = 'Server tidak tersambung. Masuk kembali saat online.';
         _changed();
       }
@@ -100,8 +131,10 @@ class AuthProvider with ChangeNotifier {
   }
 
   Future<void> expireSession() async {
+    final origin = _api.origin?.toString();
     try {
       await _api.clearToken();
+      if (origin != null) await OfflineCache.clearUser(origin);
     } catch (_) {
       // The in-memory session is already cleared.
     } finally {
@@ -113,12 +146,15 @@ class AuthProvider with ChangeNotifier {
 
   Future<void> logout() async {
     if (_isLoading) return;
+    final origin = _api.origin?.toString();
     _isLoading = true;
     _changed();
     try {
       await _api.revokeSession();
+      if (origin != null) await OfflineCache.clearUser(origin);
       _error = null;
     } catch (_) {
+      if (origin != null) await OfflineCache.clearUser(origin);
       _error = 'Keluar dari aplikasi. Pencabutan sesi di server belum terkonfirmasi.';
     } finally {
       _user = null;

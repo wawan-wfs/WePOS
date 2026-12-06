@@ -65,6 +65,10 @@ class ActivityObserver
 
     private function write(Model $model, string $action, string $verb, array $properties = []): void
     {
+        if (app()->runningInConsole() && !app()->runningUnitTests()) {
+            return;
+        }
+
         if (!Auth::check()) {
             return;
         }

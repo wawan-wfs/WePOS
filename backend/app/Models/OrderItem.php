@@ -18,15 +18,18 @@ class OrderItem extends Model
         'name',
         'quantity',
         'unit_price',
+        'cost_price',
         'discount_amount',
         'tax_amount',
         'subtotal',
         'notes',
         'kitchen_status',
+        'kitchen_station',
     ];
 
     protected $casts = [
         'unit_price' => 'decimal:2',
+        'cost_price' => 'decimal:2',
         'discount_amount' => 'decimal:2',
         'tax_amount' => 'decimal:2',
         'subtotal' => 'decimal:2',
